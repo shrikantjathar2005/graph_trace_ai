@@ -55,6 +55,7 @@ class GraphWriter:
         self,
         snapshot_graph: ResolvedSnapshotGraph,
         manifest: SnapshotManifest,
+        mark_completed: bool = True,
     ) -> PersistenceResult:
         """
         Persists a complete ResolvedSnapshotGraph into Neo4j following the
@@ -63,6 +64,9 @@ class GraphWriter:
         Args:
             snapshot_graph: Resolved snapshot graph from Task 3.
             manifest: Snapshot manifest from Task 1.
+            mark_completed: If True, marks snapshot COMPLETED immediately. If False,
+                            leaves snapshot in STAGING status for coordinated
+                            external persistence (e.g. source file promotion).
 
         Returns:
             PersistenceResult containing counts and status.
@@ -72,7 +76,7 @@ class GraphWriter:
         repository_id = f"repo:{manifest.repository_name}"
         now_iso = datetime.now(timezone.utc).isoformat()
 
-        logger.info("Beginning persistence for snapshot '%s' (repo '%s').", snapshot_id, repository_id)
+        logger.info("Beginning persistence for snapshot '%s' (repo '%s', mark_completed=%s).", snapshot_id, repository_id, mark_completed)
 
         try:
             # 1. Stage Repository and Snapshot nodes
@@ -90,29 +94,31 @@ class GraphWriter:
             # 3. Persist Relationships and Unresolved References
             total_rels_created, unresolved_count = self._persist_all_relationships(snapshot_graph)
 
-            # 4. Mark Snapshot as Completed
+            # 4. Mark Snapshot as Completed (only if requested)
             duration_ms = (time.perf_counter() - start_time) * 1000
-            self._complete_snapshot(
-                snapshot_id=snapshot_id,
-                node_count=total_nodes_created,
-                rel_count=total_rels_created,
-                unresolved_count=unresolved_count,
-                updated_at=datetime.now(timezone.utc).isoformat(),
-            )
+            if mark_completed:
+                self.complete_snapshot(
+                    snapshot_id=snapshot_id,
+                    node_count=total_nodes_created,
+                    rel_count=total_rels_created,
+                    unresolved_count=unresolved_count,
+                    updated_at=datetime.now(timezone.utc).isoformat(),
+                )
 
             logger.info(
-                "Successfully persisted snapshot '%s' in %.2fms (%d nodes, %d rels, %d unresolved).",
+                "Successfully persisted snapshot '%s' in %.2fms (%d nodes, %d rels, %d unresolved, completed=%s).",
                 snapshot_id,
                 duration_ms,
                 total_nodes_created,
                 total_rels_created,
                 unresolved_count,
+                mark_completed,
             )
 
             return PersistenceResult(
                 snapshot_id=snapshot_id,
                 repository_id=repository_id,
-                status=SnapshotStatus.COMPLETED,
+                status=SnapshotStatus.COMPLETED if mark_completed else SnapshotStatus.STAGING,
                 nodes_created=total_nodes_created,
                 relationships_created=total_rels_created,
                 unresolved_relationships_recorded=unresolved_count,
@@ -126,7 +132,7 @@ class GraphWriter:
 
             # Record failure in snapshot node so partial data is not presented as completed
             try:
-                self._fail_snapshot(
+                self.fail_snapshot(
                     snapshot_id=snapshot_id,
                     error_message=error_msg,
                     updated_at=datetime.now(timezone.utc).isoformat(),
@@ -144,6 +150,52 @@ class GraphWriter:
                 duration_ms=duration_ms,
                 error_message=error_msg,
             )
+
+    def complete_snapshot(
+        self,
+        snapshot_id: str,
+        node_count: int,
+        rel_count: int,
+        unresolved_count: int,
+        updated_at: Optional[str] = None,
+    ) -> None:
+        """Mark snapshot as COMPLETED with verified counts."""
+        self.repository.execute_write(
+            queries.UPDATE_SNAPSHOT_COMPLETION,
+            {
+                "snapshot_id": snapshot_id,
+                "status": SnapshotStatus.COMPLETED.value,
+                "node_count": node_count,
+                "relationship_count": rel_count,
+                "unresolved_count": unresolved_count,
+                "updated_at": updated_at or datetime.now(timezone.utc).isoformat(),
+                "error_message": None,
+            },
+        )
+
+    def fail_snapshot(
+        self,
+        snapshot_id: str,
+        error_message: str,
+        updated_at: Optional[str] = None,
+    ) -> None:
+        """Mark snapshot as FAILED with error details."""
+        self.repository.execute_write(
+            queries.UPDATE_SNAPSHOT_COMPLETION,
+            {
+                "snapshot_id": snapshot_id,
+                "status": SnapshotStatus.FAILED.value,
+                "node_count": 0,
+                "relationship_count": 0,
+                "unresolved_count": 0,
+                "updated_at": updated_at or datetime.now(timezone.utc).isoformat(),
+                "error_message": error_message,
+            },
+        )
+
+    # Aliases for backward compatibility
+    _complete_snapshot = complete_snapshot
+    _fail_snapshot = fail_snapshot
 
     def _stage_snapshot(
         self,

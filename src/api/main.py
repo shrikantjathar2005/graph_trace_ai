@@ -49,11 +49,41 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             factory.config.sanitized_uri,
             factory.config.database,
         )
+
+        # Idempotent startup reconciliation: check for abandoned staging or inconsistent snapshots
+        try:
+            from src.api.dependencies import get_source_store
+            from src.integrations.neo4j.repository import Neo4jRepository
+            from src.graph.graph_writer import GraphWriter
+            from src.graph.graph_reader import GraphReader
+
+            source_store = get_source_store()
+            repo = Neo4jRepository(factory)
+            reader = GraphReader(repo)
+            writer = GraphWriter(repo)
+
+            recon = source_store.reconcile_on_startup(reader=reader, writer=writer)
+            if recon["cleaned_staging_count"] > 0 or recon["cleaned_orphaned_dirs_count"] > 0 or recon["marked_failed_snapshots_count"] > 0:
+                logger.info(
+                    "Startup reconciliation: cleaned %d staging dirs, %d orphaned dirs, marked %d inconsistent snapshots failed.",
+                    recon["cleaned_staging_count"],
+                    recon["cleaned_orphaned_dirs_count"],
+                    recon["marked_failed_snapshots_count"],
+                )
+        except Exception as recon_err:
+            logger.debug("Startup reconciliation completed with note: %s", recon_err)
+
     except Exception as e:
         logger.warning(
             "Neo4j connectivity verification failed during startup: %s. System running in degraded mode.",
             e,
         )
+        # Attempt local-only staging directory cleanup in offline mode
+        try:
+            from src.api.dependencies import get_source_store
+            get_source_store().reconcile_on_startup(reader=None, writer=None)
+        except Exception:
+            pass
     yield
     logger.info("Shutting down GraphTrace AI API backend...")
     reset_driver_factory()

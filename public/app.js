@@ -493,6 +493,11 @@ function inspectorContent(n) {
           </div>
         </div>
         ${details && details.docstring ? `<h4>Docstring</h4><div class="inline-source">${esc(details.docstring)}</div>` : ""}
+        ${selectedEntitySource && selectedEntitySource.is_truncated ? `
+          <div class="source-truncation-banner">
+            <span>⚠️ Source truncated: showing lines ${esc(String(selectedEntitySource.slice_start_line))}–${esc(String(selectedEntitySource.slice_end_line))} of ${selectedEntitySource.target_end_line ? `target lines ${esc(String(selectedEntitySource.target_start_line))}–${esc(String(selectedEntitySource.target_end_line))}` : `${selectedEntitySource.total_lines} total lines`}.</span>
+          </div>
+        ` : ""}
         <div class="source-code-viewer" id="source-code-viewer">
           ${selectedEntitySourceLoading ? `
             <div class="source-loading"><span class="spinner"></span> Loading persistent source code...</div>

@@ -121,8 +121,8 @@ This guide explains the internal modules of GraphTrace AI, their specific respon
 * **Package**: `src/api` (`main.py`, `dependencies.py`, `routes/`, `schemas/`), `src/services/pipeline_service.py`, `src/services/source_store.py`
 * **Key Components**:
   - `FastAPI Application` (`src/api/main.py`): App instance with lifespan context manager, CORS middleware, centralized exception handling, and request logging.
-  - `PipelineService` (`src/services/pipeline_service.py`): Top-level coordinator automating ZIP upload -> secure ingestion -> Tree-sitter AST extraction -> symbol resolution -> batch Neo4j UNWIND persistence -> persistent source store commit -> snapshot status transition.
-  - `SourceStore` (`src/services/source_store.py`): Isolated persistent snapshot storage service retaining source files in `data/snapshots/<snapshot_id>/src/` with SHA-256 verification and coordinate-bounded slicing.
+  - `PipelineService` (`src/services/pipeline_service.py`): Top-level coordinator automating ZIP upload -> secure ingestion -> Tree-sitter AST extraction -> symbol resolution -> staged Neo4j UNWIND persistence -> persistent source store commit & verification -> Neo4j snapshot status completion transition with compensating rollback on errors.
+  - `SourceStore` (`src/services/source_store.py`): Isolated persistent snapshot storage service retaining source files in `data/snapshots/<snapshot_id>/src/` with SHA-256 verification, coordinate-bounded slicing, truncation guards (line limits & byte caps), and startup reconciliation.
   - `Dependencies` (`src/api/dependencies.py`): Dependency injection providers for connection pooling, repository access, and source storage.
   - `API Routers` (`src/api/routes/`): Modular REST route handlers (`health`, `repositories`, `snapshots`, `entities`, `traversal`).
   - `DTO Schemas` (`src/api/schemas/`): Request parameter models and frozen Pydantic response DTOs.

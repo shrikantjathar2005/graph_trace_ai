@@ -229,6 +229,7 @@ def get_snapshot_entity_source(
     snapshot_id: str,
     entity_id: str = Query(..., description="Target entity identifier (e.g. func:snap1:file.py:name)"),
     context_lines: int = Query(10, ge=0, le=50, description="Lines of context before and after target entity"),
+    max_lines: int = Query(500, ge=1, le=1000, description="Maximum lines of source to return"),
     reader: GraphReader = Depends(get_graph_reader),
     source_store: SourceStore = Depends(get_source_store),
 ) -> SourceCodeResponse:
@@ -286,6 +287,7 @@ def get_snapshot_entity_source(
             start_line=entity.start_line,
             end_line=entity.end_line,
             context_lines=context_lines,
+            max_lines=max_lines,
         )
     except SourceNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
@@ -323,4 +325,7 @@ def get_snapshot_entity_source(
         source_hash=slice_result.source_hash,
         sha256_hash=slice_result.source_hash,
         encoding=slice_result.encoding,
+        is_truncated=slice_result.is_truncated,
+        target_truncated=slice_result.target_truncated,
+        truncation_reason=slice_result.truncation_reason,
     )

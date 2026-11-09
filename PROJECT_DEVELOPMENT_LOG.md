@@ -2,14 +2,60 @@
 
 ## Project Status
 
-Current Milestone: M2.3 — Persistent Source Storage & Code Viewer  
-Status: Completed (182 tests passing, 0 warnings)  
+Current Milestone: M2.3 — Persistent Source Storage & Code Viewer (Closure Audit Verified)  
+Status: Completed (188 tests passing, 0 warnings)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 09 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 016 — Milestone 2.3 Closure Audit: Snapshot Lifecycle Invariant, Startup Reconciliation, and Source Response Limits
+Date: 09 November 2026  
+Status: Completed  
+Objective:
+Audit the completed persistent source storage and code viewer implementation (base commit `d94ca06`), verifying snapshot lifecycle guarantees, crash recovery/reconciliation mechanisms, response size limits with explicit truncation metadata, restart persistence, snapshot isolation, and security controls.
+
+Work Completed:
+1. Snapshot Lifecycle Invariant & Race Condition Elimination (`src/graph/graph_writer.py`, `src/services/pipeline_service.py`):
+   - Refactored `persist_snapshot()` with a `mark_completed: bool = True` parameter and added public `complete_snapshot()` and `fail_snapshot()` methods.
+   - Enforced strict staged persistence order in `PipelineService`: Neo4j nodes and edges are written leaving the snapshot in `status = 'staging'`. Persistent source storage is committed and verified (`source_store.has_snapshot()`) before `graph_writer.complete_snapshot()` transitions the Neo4j snapshot to `completed`.
+   - Prevented race conditions where API readers or traversals could observe a completed graph snapshot before its source files were promoted and verified.
+   - On error, compensating rollback invokes `source_store.discard_snapshot()` and transitions the Neo4j snapshot to `failed`.
+2. Startup Reconciliation & Crash Recovery (`src/services/source_store.py`, `src/api/main.py`):
+   - Implemented `SourceStore.reconcile_on_startup(reader, writer)` invoked within the FastAPI lifespan startup context manager.
+   - Automatically detects and purges abandoned `.staging_<snapshot_id>` directories left behind by abnormal termination (e.g. `SIGKILL`, crash, power loss).
+   - Removes orphaned permanent snapshot storage directories for snapshots marked `failed` in Neo4j.
+   - Detects Neo4j snapshots marked `completed` whose physical files are missing or corrupted on disk, safely updating their status to `failed` to prevent phantom responses.
+3. Source Response-Size Limits & Truncation Metadata (`src/services/source_store.py`, `src/api/routes/snapshots.py`, `src/api/schemas/response.py`):
+   - Added `max_lines` query parameter (default 500, clamped between 1 and 1000).
+   - Enforced a hard response size ceiling of 256 KB (`MAX_RESPONSE_BYTES = 262_144`).
+   - Extended `SourceSliceResult` and `SourceCodeResponse` with explicit truncation metadata: `is_truncated: bool`, `target_truncated: bool`, and `truncation_reason: Optional[str]`.
+   - Guaranteed that truncated responses preserve whole line boundaries without broken UTF-8 byte sequences.
+4. Frontend Truncation Awareness (`public/app.js`, `public/styles.css`):
+   - Added a `.source-truncation-banner` alerting developers when a source slice has been truncated due to exceeding the line or byte limit, showing actual slice lines vs target span.
+5. Persistent Source Retrieval & Isolation Across Backend Restarts:
+   - Added live integration test (`test_live_source_persistence_across_app_restarts_and_snapshot_isolation` in `tests/integration/test_api_live_integration.py`).
+   - Verified that new API instances can retrieve persistent source code without re-uploading, and that distinct snapshots retain total file isolation even when sharing identical filenames.
+6. Test Suite Expansion & Quality Verification:
+   - Authored 5 new unit tests in `tests/unit/test_source_store.py` (`TestSourceStoreLimitsAndReconciliation`) covering line truncation, byte truncation, staging cleanup, orphaned directory removal, and missing source reconciliation.
+   - Full test suite expanded from 182 to **188 passing tests** across 14 test modules (0 failures, 0 warnings).
+
+Files Modified:
+- `src/graph/graph_writer.py`: Added staged snapshot completion controls (`mark_completed`, `complete_snapshot`, `fail_snapshot`).
+- `src/services/pipeline_service.py`: Staged persistence with source verification before Neo4j completion.
+- `src/services/source_store.py`: Startup reconciliation, response size caps, line truncation, and truncation metadata.
+- `src/api/main.py`: Connected startup reconciliation to app lifespan.
+- `src/api/routes/snapshots.py`: Added `max_lines` parameter and truncation metadata passing.
+- `src/api/schemas/response.py`: Updated `SourceCodeResponse` with truncation fields.
+- `public/app.js`: Rendered `.source-truncation-banner`.
+- `public/styles.css`: Added styles for source truncation notification banner.
+- `tests/unit/test_source_store.py`: Added 5 new tests for truncation and reconciliation.
+- `tests/integration/test_api_live_integration.py`: Added restart persistence and snapshot isolation test.
+- `ARCHITECTURE.md`, `API_DOCUMENTATION.md`, `MODULE_GUIDE.md`, `DEVELOPMENT_GUIDE.md`, `CHANGELOG.md`: Updated architecture and API documentation with accurate staged persistence terminology.
+
+---
 
 ### Entry 015 — Milestone 2.3: Persistent Source Storage & Code Viewer
 Date: 09 November 2026  

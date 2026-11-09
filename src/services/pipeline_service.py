@@ -12,6 +12,7 @@ import time
 import uuid
 import logging
 import shutil
+from datetime import datetime, timezone
 from typing import Optional
 from pydantic import BaseModel, ConfigDict
 
@@ -176,42 +177,18 @@ class PipelineService:
                 snapshot_graph.unresolved_relationships_count,
             )
 
-            # 5. Neo4j Knowledge Graph Batch Persistence
+            # 5. Neo4j Knowledge Graph Batch Persistence (staged persistence, not yet marked completed)
             persist_res = self.graph_writer.persist_snapshot(
                 snapshot_graph=snapshot_graph,
                 manifest=manifest,
+                mark_completed=False,
             )
 
-            duration_ms = (time.perf_counter() - start_time) * 1000
-
-            if persist_res.status == SnapshotStatus.COMPLETED:
-                # Atomically commit staged source storage
-                self.source_store.commit_snapshot(snapshot_id)
-                # Clean up temporary extraction directory
-                shutil.rmtree(temp_extract_root, ignore_errors=True)
-
-                logger.info(
-                    "Pipeline completed successfully for snapshot '%s' in %.2f ms",
-                    snapshot_id,
-                    duration_ms,
-                )
-                return PipelineExecutionResult(
-                    status="completed",
-                    repository_id=repo_id,
-                    snapshot_id=snapshot_id,
-                    repository_name=repo_name,
-                    content_hash=manifest.content_hash,
-                    total_files_scanned=manifest.total_files_scanned,
-                    total_nodes_created=persist_res.nodes_created,
-                    total_relationships_created=persist_res.relationships_created,
-                    duration_ms=duration_ms,
-                    error_message=None,
-                )
-            else:
-                # Compensating cleanup on persistence failure
+            if persist_res.status == SnapshotStatus.FAILED:
+                # Compensating cleanup on graph persistence failure
                 self.source_store.discard_snapshot(snapshot_id)
                 shutil.rmtree(temp_extract_root, ignore_errors=True)
-
+                duration_ms = (time.perf_counter() - start_time) * 1000
                 logger.error(
                     "Persistence failed for snapshot '%s': %s",
                     snapshot_id,
@@ -230,14 +207,70 @@ class PipelineService:
                     error_message=persist_res.error_message,
                 )
 
-        except Exception as e:
-            self.source_store.discard_snapshot(snapshot_id)
-            if "temp_extract_root" in locals() and temp_extract_root.exists():
-                shutil.rmtree(temp_extract_root, ignore_errors=True)
+            # 6. Source Storage: Promote staged source storage to permanent
+            self.source_store.commit_snapshot(snapshot_id)
 
+            # 7. Verification Invariant: Ensure persistent source artifacts exist on disk before completing in Neo4j
+            if not self.source_store.has_snapshot(snapshot_id):
+                raise SourceStoreError(
+                    f"Source store verification failed: artifacts missing for snapshot '{snapshot_id}'."
+                )
+
+            # 8. Mark Snapshot as COMPLETED in Neo4j (now both stores are verified and consistent!)
+            self.graph_writer.complete_snapshot(
+                snapshot_id=snapshot_id,
+                node_count=persist_res.nodes_created,
+                rel_count=persist_res.relationships_created,
+                unresolved_count=persist_res.unresolved_relationships_recorded,
+                updated_at=datetime.now(timezone.utc).isoformat(),
+            )
+
+            # 9. Clean up temporary extraction directory
+            shutil.rmtree(temp_extract_root, ignore_errors=True)
+
+            duration_ms = (time.perf_counter() - start_time) * 1000
+            logger.info(
+                "Pipeline completed successfully for snapshot '%s' in %.2f ms (source & graph verified)",
+                snapshot_id,
+                duration_ms,
+            )
+            return PipelineExecutionResult(
+                status="completed",
+                repository_id=repo_id,
+                snapshot_id=snapshot_id,
+                repository_name=repo_name,
+                content_hash=manifest.content_hash,
+                total_files_scanned=manifest.total_files_scanned,
+                total_nodes_created=persist_res.nodes_created,
+                total_relationships_created=persist_res.relationships_created,
+                duration_ms=duration_ms,
+                error_message=None,
+            )
+
+        except Exception as e:
             duration_ms = (time.perf_counter() - start_time) * 1000
             err_msg = str(e)
             logger.exception("Ingestion pipeline failed for snapshot '%s': %s", snapshot_id, err_msg)
+
+            # Compensating rollback: mark snapshot as FAILED in Neo4j
+            try:
+                self.graph_writer.fail_snapshot(
+                    snapshot_id=snapshot_id,
+                    error_message=err_msg,
+                    updated_at=datetime.now(timezone.utc).isoformat(),
+                )
+            except Exception as fail_err:
+                logger.error("Could not record failure status in Neo4j for snapshot '%s': %s", snapshot_id, fail_err)
+
+            # Compensating rollback: discard staged or partial source files
+            try:
+                self.source_store.discard_snapshot(snapshot_id)
+            except Exception as discard_err:
+                logger.error("Could not discard source store for snapshot '%s': %s", snapshot_id, discard_err)
+
+            if "temp_extract_root" in locals() and temp_extract_root.exists():
+                shutil.rmtree(temp_extract_root, ignore_errors=True)
+
             return PipelineExecutionResult(
                 status="failed",
                 repository_id=repo_id,

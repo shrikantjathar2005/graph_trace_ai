@@ -95,8 +95,8 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
 - Coordinates between parsers, graph storage, and reasoning components.
 - Examples:
   - `IngestionService`: Unpacks repositories, filters out noise (e.g. `node_modules`, `venv`, secrets), generates file manifests.
-  - `SourceStore`: Retains original repository source code in isolated, persistent snapshot storage (`data/snapshots/<snapshot_id>/src/`) with SHA-256 integrity verification, atomic staging/commit lifecycle, symlink rejection, path traversal protection, and coordinate-bounded slice retrieval with contextual lines.
-  - `PipelineService`: Orchestrates the end-to-end repository ingestion, parsing, resolution, graph persistence, and persistent source storage workflow.
+  - `SourceStore`: Retains original repository source code in isolated, persistent snapshot storage (`data/snapshots/<snapshot_id>/src/`) with SHA-256 integrity verification, staged persistence with compensating rollback lifecycle, symlink rejection, path traversal protection, startup reconciliation (cleaning abandoned staging dirs and flagging missing artifacts), and coordinate-bounded slice retrieval with configurable context lines, maximum line limits, and response byte caps.
+  - `PipelineService`: Orchestrates the end-to-end repository ingestion, parsing, resolution, graph persistence, and persistent source storage workflow using staged persistence with compensating rollback: Neo4j graph data is written in `STAGING` mode, persistent source files are committed and verified on disk, and only then is the Neo4j snapshot marked `COMPLETED` and made visible to graph readers. On failure, compensating rollback cleans uncommitted directories and transitions the snapshot to `FAILED`.
   - `TraceabilityService`: Finds complete paths connecting a requirement to implementing classes, calling functions, and validating unit tests.
   - `ChangeImpactService`: Performs BFS/DFS graph traversal to compute potential blast radius when a file or function changes.
 
@@ -178,3 +178,7 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
 4. **Zero-Cost & Local-First (₹0 Budget)**:
    - System is 100% operational on local developer machines using open-source components (Neo4j Community, Ollama open models).
    - Zero external cloud subscriptions, pay-per-token API charges, or vendor lock-in. No credit card required.
+5. **Staged Persistence with Compensating Rollback**:
+   - Dual-state persistence across the local filesystem (`SourceStore`) and Neo4j is coordinated via staged transitions rather than distributed two-phase commit (2PC) transactions.
+   - A snapshot becomes `COMPLETED` and visible to graph queries only after both graph entities and verified source files exist on disk.
+   - Any interruption triggers automatic rollback and backend startup reconciliation to guarantee consistency.

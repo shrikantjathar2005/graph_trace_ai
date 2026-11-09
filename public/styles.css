@@ -286,4 +286,6 @@ table td strong{color:var(--ink)}
 :root[data-theme="dark"] .code-line.line-target-highlight .line-number{color:#8ecdf5}
 .source-footer-meta{font-size:8px;color:var(--muted);padding:4px 2px;display:flex;justify-content:space-between;border-top:1px dashed var(--line);margin-top:4px}
 .source-loading,.source-unavailable{padding:24px 16px;text-align:center;color:var(--muted);font-size:11px}
+.source-truncation-banner{padding:6px 10px;background:#fff8e9;border:1px solid #f1e1ba;color:#8a6d34;border-radius:6px;font-size:9px;line-height:1.4}
+:root[data-theme="dark"] .source-truncation-banner{background:#342a1b;border-color:#51402a;color:#ddc28e}
 

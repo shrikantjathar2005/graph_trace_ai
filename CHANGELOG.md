@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-11-09
+
+### Fixed
+- **Milestone 2.3 Closure Audit: Snapshot Lifecycle Invariant, Startup Reconciliation, and Source Limits**:
+  - `src/services/pipeline_service.py` & `src/graph/graph_writer.py`: Enforced snapshot completion ordering invariant. Neo4j snapshot completion (`completed`) is deferred until persistent source files are committed and verified on disk, eliminating race conditions for API readers and traversals.
+  - Replaced all inaccurate distributed transaction claims with precise "staged persistence with compensating rollback" terminology.
+  - `src/services/source_store.py`: Added `reconcile_on_startup()` to automatically clean abandoned `.staging_*` directories, remove orphaned directories for failed snapshots, and flag Neo4j completed snapshots missing on disk as failed.
+  - Connected startup reconciliation to the FastAPI lifespan handler in `src/api/main.py`.
+  - Added bounded response slicing: clamped `max_lines` (1–1000, default 500) and enforced a 256 KB response ceiling with explicit line-boundary truncation.
+  - `src/api/schemas/response.py` & `src/api/routes/snapshots.py`: Added `is_truncated`, `target_truncated`, and `truncation_reason` to `SourceCodeResponse`.
+  - `public/app.js` & `public/styles.css`: Added `.source-truncation-banner` alerting the user in the UI when lines or bytes are clamped.
+  - `tests/integration/test_api_live_integration.py`: Added live test verifying source retrieval across app restarts and total cross-snapshot file isolation.
+  - `tests/unit/test_source_store.py`: Added 5 unit tests for limits, byte capping, and startup reconciliation.
+  - Test suite expanded from 182 to 188 passing tests (+6 tests, 0 warnings).
+
 ## [0.8.0] - 2026-11-09
 
 ### Added

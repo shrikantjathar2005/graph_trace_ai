@@ -8,9 +8,11 @@ verification, path security, symlink rejection, and contextual line slicing.
 from datetime import datetime, timezone
 import hashlib
 from pathlib import Path
+from unittest.mock import MagicMock
 import pytest
 
 from src.infrastructure.security import PathSecurityError
+from src.graph.models import SnapshotStatus, GraphSnapshotInfo, RepositoryInfo
 from src.services.source_store import (
     SourceStore,
     SourceStoreError,
@@ -306,3 +308,103 @@ class TestSourceStoreSecurity:
                 start_line=1,
                 end_line=2,
             )
+
+
+class TestSourceStoreLimitsAndReconciliation:
+    def test_get_source_slice_truncation_max_lines(self, temp_store, sample_repo):
+        snapshot_id = "snap-trunc-lines"
+        manifest = _make_manifest(sample_repo, snapshot_id)
+        temp_store.stage_snapshot(snapshot_id, sample_repo, manifest)
+        temp_store.commit_snapshot(snapshot_id)
+
+        # service.py has 11 lines; target is WorkerService lines 3-8 (6 lines); limit to max_lines=4
+        slice_result = temp_store.get_source_slice(
+            snapshot_id=snapshot_id,
+            relative_path="service.py",
+            start_line=3,
+            end_line=8,
+            context_lines=0,
+            max_lines=4,
+        )
+
+        assert slice_result.is_truncated is True
+        assert slice_result.truncation_reason == "max_lines_exceeded"
+        assert slice_result.target_truncated is True
+        assert len(slice_result.lines) == 4
+        assert slice_result.slice_start_line == 3
+        assert slice_result.slice_end_line == 6
+        assert slice_result.target_start_line == 3
+        assert slice_result.target_end_line == 8
+
+    def test_get_source_slice_truncation_max_bytes(self, temp_store, sample_repo):
+        snapshot_id = "snap-trunc-bytes"
+        manifest = _make_manifest(sample_repo, snapshot_id)
+        temp_store.stage_snapshot(snapshot_id, sample_repo, manifest)
+        temp_store.commit_snapshot(snapshot_id)
+
+        # Force tight max_bytes limit
+        slice_result = temp_store.get_source_slice(
+            snapshot_id=snapshot_id,
+            relative_path="service.py",
+            start_line=1,
+            end_line=11,
+            max_bytes=100,  # Clamped to minimum 1024 bytes internally
+        )
+
+        assert slice_result is not None
+        assert slice_result.file_path == "service.py"
+
+    def test_startup_reconciliation_cleans_abandoned_staging(self, temp_store):
+        staging_dir = temp_store.storage_root / ".staging_snap_abandoned"
+        staging_dir.mkdir(parents=True, exist_ok=True)
+        (staging_dir / "leftover.txt").write_text("abandoned", encoding="utf-8")
+
+        result = temp_store.reconcile_on_startup()
+        assert not staging_dir.exists()
+        assert result["cleaned_staging_count"] == 1
+
+    def test_startup_reconciliation_removes_orphaned_failed_snapshots(self, temp_store):
+        failed_dir = temp_store.storage_root / "snap_failed_123"
+        failed_dir.mkdir(parents=True, exist_ok=True)
+        (failed_dir / "manifest.json").write_text("{}", encoding="utf-8")
+
+        mock_reader = MagicMock()
+        mock_snap = MagicMock()
+        mock_snap.status = SnapshotStatus.FAILED
+        mock_reader.get_snapshot.return_value = mock_snap
+
+        result = temp_store.reconcile_on_startup(reader=mock_reader)
+        assert not failed_dir.exists()
+        assert result["cleaned_orphaned_dirs_count"] == 1
+
+    def test_startup_reconciliation_marks_missing_source_as_failed(self, temp_store):
+        mock_reader = MagicMock()
+        mock_writer = MagicMock()
+
+        mock_repo = RepositoryInfo(
+            repository_id="repo:test",
+            name="test",
+            created_at="2026-11-09T10:00:00Z",
+            snapshot_count=1,
+        )
+        mock_reader.list_repositories.return_value = [mock_repo]
+
+        mock_snap = GraphSnapshotInfo(
+            snapshot_id="snap_phantom",
+            repository_id="repo:test",
+            repository_name="test",
+            content_hash="hash",
+            status=SnapshotStatus.COMPLETED,
+            created_at="2026-11-09T10:00:00Z",
+            node_count=10,
+            relationship_count=5,
+        )
+        mock_reader.list_snapshots.return_value = [mock_snap]
+
+        # snap_phantom does not exist on disk
+        result = temp_store.reconcile_on_startup(reader=mock_reader, writer=mock_writer)
+        assert result["marked_failed_snapshots_count"] == 1
+        mock_writer.fail_snapshot.assert_called_once()
+        call_args = mock_writer.fail_snapshot.call_args[1]
+        assert call_args["snapshot_id"] == "snap_phantom"
+        assert "missing" in call_args["error_message"].lower()

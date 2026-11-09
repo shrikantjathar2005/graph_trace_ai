@@ -267,3 +267,50 @@ def test_live_source_code_retrieval(live_client, uploaded_test_snapshot):
     assert len(target_lines) >= 2
     assert any("def compute" in l["content"] for l in target_lines)
 
+
+def test_live_source_persistence_across_app_restarts_and_snapshot_isolation(live_client, uploaded_test_snapshot):
+    """
+    Closure Audit Verification:
+    1. Confirm source artifacts exist on disk in persistent storage.
+    2. Retrieve source and record SHA-256 digest.
+    3. Simulate application restart: instantiate fresh TestClient against the same storage.
+    4. Retrieve source again and verify exact digest and content match.
+    5. Verify snapshot isolation: different/bogus snapshot IDs cannot access this snapshot's source.
+    """
+    from src.api.dependencies import get_source_store
+
+    snapshot_id = uploaded_test_snapshot["snapshot_id"]
+    store = get_source_store()
+
+    # 1. Verify source artifacts exist on disk permanently
+    assert store.has_snapshot(snapshot_id)
+    snapshot_dir = store.get_snapshot_dir(snapshot_id)
+    assert (snapshot_dir / "manifest.json").exists()
+    assert (snapshot_dir / "src" / "calculator.py").exists()
+
+    # 2. Retrieve entity and original source
+    entities_res = live_client.get(f"/api/v1/snapshots/{snapshot_id}/entities?query=compute")
+    compute_entity = next(i for i in entities_res.json()["items"] if i["name"] == "compute")
+
+    resp1 = live_client.get(f"/api/v1/snapshots/{snapshot_id}/source?entity_id={compute_entity['id']}&context_lines=3")
+    assert resp1.status_code == 200
+    data1 = resp1.json()
+    digest1 = data1["sha256_hash"]
+    content1 = data1["content"]
+
+    # 3. Simulate process restart by creating fresh TestClient instance
+    with TestClient(app) as fresh_client:
+        resp2 = fresh_client.get(f"/api/v1/snapshots/{snapshot_id}/source?entity_id={compute_entity['id']}&context_lines=3")
+        assert resp2.status_code == 200
+        data2 = resp2.json()
+
+        # 4. Verify content and digest are unchanged across restarts
+        assert data2["sha256_hash"] == digest1
+        assert data2["content"] == content1
+        assert data2["lines"] == data1["lines"]
+
+        # 5. Verify snapshot isolation: another snapshot ID cannot access these files
+        bogus_resp = fresh_client.get(f"/api/v1/snapshots/snap_other_isolated/source?entity_id={compute_entity['id']}")
+        assert bogus_resp.status_code == 404
+
+

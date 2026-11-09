@@ -258,6 +258,9 @@ class SourceCodeResponse(BaseModel):
     source_hash: str = Field(..., description="SHA-256 cryptographic digest of the complete file.")
     sha256_hash: str = Field(..., description="Alias for source_hash.")
     encoding: str = Field("utf-8", description="Character encoding used.")
+    is_truncated: bool = Field(default=False, description="True if returned lines were truncated due to size/line limits.")
+    target_truncated: bool = Field(default=False, description="True if target symbol itself extends beyond the returned window.")
+    truncation_reason: Optional[str] = Field(default=None, description="Reason for truncation if is_truncated is True.")
 
 
 class ErrorResponse(BaseModel):

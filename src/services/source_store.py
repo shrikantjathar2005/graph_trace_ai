@@ -23,7 +23,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_STORAGE_DIR = Path("data/snapshots")
 DEFAULT_CONTEXT_LINES = 10
 MAX_ALLOWED_CONTEXT_LINES = 50
-MAX_ALLOWED_SOURCE_LINES = 2000
+DEFAULT_MAX_LINES = 500
+MAX_ALLOWED_SOURCE_LINES = 1000
+MAX_RESPONSE_BYTES = 256 * 1024  # 256 KB max slice text
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB per individual source file limit
 
 
@@ -75,6 +77,9 @@ class SourceSliceResult(BaseModel):
     lines: List[SourceLineItem] = Field(..., description="Structured line-by-line items for UI rendering.")
     source_hash: str = Field(..., description="SHA-256 cryptographic digest of the complete original source file.")
     encoding: str = Field(..., description="Character encoding used to decode source text.")
+    is_truncated: bool = Field(default=False, description="True if the returned lines were truncated due to line or byte limits.")
+    target_truncated: bool = Field(default=False, description="True if the target symbol itself extends past the returned window.")
+    truncation_reason: Optional[str] = Field(default=None, description="Reason for truncation (e.g. 'max_lines_exceeded', 'max_bytes_exceeded').")
 
     @property
     def slice_start_line(self) -> int:
@@ -321,7 +326,8 @@ class SourceStore:
         start_line: Optional[int] = None,
         end_line: Optional[int] = None,
         context_lines: int = DEFAULT_CONTEXT_LINES,
-        max_lines: int = MAX_ALLOWED_SOURCE_LINES,
+        max_lines: int = DEFAULT_MAX_LINES,
+        max_bytes: int = MAX_RESPONSE_BYTES,
     ) -> SourceSliceResult:
         """
         Retrieve a slice of source code for a specific file within a committed snapshot.
@@ -336,14 +342,16 @@ class SourceStore:
             start_line: 1-based start line of the entity (optional).
             end_line: 1-based end line of the entity (optional).
             context_lines: Lines of context to include before and after the entity (clamped 0-50).
-            max_lines: Upper bound on total lines returned.
+            max_lines: Upper bound on total lines returned (clamped 1-1000).
+            max_bytes: Upper bound on total response text size in bytes (clamped up to 256KB).
 
         Returns:
-            SourceSliceResult containing line-by-line items, content string, and file metadata.
+            SourceSliceResult containing line-by-line items, content string, truncation flags, and file metadata.
 
         Raises:
             SourceNotFoundError: If snapshot or file is missing from source storage.
             SourcePathSecurityError: If relative_path attempts directory traversal or uses symlinks.
+            SourceIntegrityError: If stored file fails SHA-256 integrity verification against manifest.
             SourceStoreError: If file exceeds size limits or cannot be decoded.
         """
         if not self.has_snapshot(snapshot_id):
@@ -424,29 +432,49 @@ class SourceStore:
             )
 
         clamped_context = max(0, min(context_lines, MAX_ALLOWED_CONTEXT_LINES))
+        effective_max_lines = max(1, min(max_lines, MAX_ALLOWED_SOURCE_LINES))
+        effective_max_bytes = max(1024, min(max_bytes, MAX_RESPONSE_BYTES))
 
         # Determine target boundaries
         has_target = start_line is not None and start_line > 0
         if has_target:
             t_start = max(1, min(start_line, total_lines))
             t_end = max(t_start, min(end_line if end_line and end_line > 0 else t_start, total_lines))
-            window_start = max(1, t_start - clamped_context)
-            window_end = min(total_lines, t_end + clamped_context)
+            desired_start = max(1, t_start - clamped_context)
+            desired_end = min(total_lines, t_end + clamped_context)
         else:
             t_start = None
             t_end = None
-            window_start = 1
-            window_end = min(total_lines, max_lines)
+            desired_start = 1
+            desired_end = min(total_lines, total_lines)
+
+        window_start = desired_start
+        window_end = desired_end
+
+        is_truncated = False
+        truncation_reason: Optional[str] = None
 
         # Enforce maximum lines returned
-        if (window_end - window_start + 1) > max_lines:
-            window_end = window_start + max_lines - 1
+        if (window_end - window_start + 1) > effective_max_lines:
+            window_end = window_start + effective_max_lines - 1
+            is_truncated = True
+            truncation_reason = "max_lines_exceeded"
 
         line_items: List[SourceLineItem] = []
         slice_text_lines: List[str] = []
+        accumulated_bytes = 0
 
         for line_num in range(window_start, window_end + 1):
             line_content = raw_lines[line_num - 1]
+            line_bytes = len(line_content.encode("utf-8")) + 1
+
+            if accumulated_bytes + line_bytes > effective_max_bytes and len(line_items) > 0:
+                is_truncated = True
+                truncation_reason = "max_bytes_exceeded"
+                window_end = line_num - 1
+                break
+
+            accumulated_bytes += line_bytes
             is_target = bool(has_target and t_start is not None and t_end is not None and (t_start <= line_num <= t_end))
             line_items.append(
                 SourceLineItem(
@@ -456,6 +484,8 @@ class SourceStore:
                 )
             )
             slice_text_lines.append(line_content)
+
+        target_truncated = bool(has_target and t_end is not None and window_end < t_end)
 
         return SourceSliceResult(
             snapshot_id=snapshot_id,
@@ -469,4 +499,96 @@ class SourceStore:
             lines=line_items,
             source_hash=source_hash,
             encoding=encoding,
+            is_truncated=is_truncated,
+            target_truncated=target_truncated,
+            truncation_reason=truncation_reason,
         )
+
+    def reconcile_on_startup(
+        self,
+        reader: Optional[Any] = None,
+        writer: Optional[Any] = None,
+    ) -> Dict[str, int]:
+        """
+        Idempotent startup reconciliation between persistent source storage and Neo4j snapshots.
+
+        Purpose:
+            1. Cleans abandoned source staging directories (.staging_<snap>) left by abrupt shutdowns.
+            2. Removes orphaned permanent source directories for snapshots marked FAILED in Neo4j.
+            3. Detects snapshots marked COMPLETED in Neo4j whose source artifacts are missing on disk,
+               and marks them FAILED to prevent exposing inconsistent snapshots.
+            4. Cleans abandoned temporary extraction directories.
+            5. Logs recovery outcomes cleanly without exposing source code contents or credentials.
+        """
+        cleaned_staging = 0
+        cleaned_orphans = 0
+        marked_failed = 0
+
+        # 1. Clean abandoned staging directories in storage root
+        if self.storage_root.exists():
+            for item in self.storage_root.iterdir():
+                if item.is_dir() and item.name.startswith(".staging_"):
+                    snap_id = item.name[len(".staging_"):]
+                    should_remove = True
+                    if reader is not None:
+                        try:
+                            snap = reader.get_snapshot(snap_id)
+                            # If snapshot is completed in Neo4j but was left in staging, promote it if final_dir missing
+                            if snap and getattr(snap, "status", None) == "completed":
+                                final_dir = self.get_snapshot_dir(snap_id)
+                                if not final_dir.exists():
+                                    item.rename(final_dir)
+                                    should_remove = False
+                                    logger.info("Startup reconciliation: promoted unpromoted staging directory for completed snapshot '%s'", snap_id)
+                        except Exception as e:
+                            logger.debug("Could not inspect snapshot '%s' during staging reconciliation: %s", snap_id, e)
+
+                    if should_remove:
+                        shutil.rmtree(item, ignore_errors=True)
+                        cleaned_staging += 1
+                        logger.info("Startup reconciliation: removed abandoned staging directory for snapshot '%s'", snap_id)
+
+        # 2. Clean orphaned permanent source directories for failed snapshots
+        if reader is not None and self.storage_root.exists():
+            for item in self.storage_root.iterdir():
+                if item.is_dir() and not item.name.startswith("."):
+                    snap_id = item.name
+                    try:
+                        snap = reader.get_snapshot(snap_id)
+                        if snap is not None:
+                            status_val = snap.status.value if hasattr(snap.status, "value") else str(snap.status)
+                            if status_val.lower() == "failed":
+                                shutil.rmtree(item, ignore_errors=True)
+                                cleaned_orphans += 1
+                                logger.info("Startup reconciliation: removed orphaned source directory for failed snapshot '%s'", snap_id)
+                    except Exception as e:
+                        logger.debug("Could not check snapshot status for dir '%s': %s", snap_id, e)
+
+        # 3. Detect completed snapshots in Neo4j with missing source artifacts on disk
+        if reader is not None and writer is not None:
+            try:
+                repos = reader.list_repositories()
+                for repo in repos:
+                    snapshots = reader.list_snapshots(repo.repository_id)
+                    for snap in snapshots:
+                        status_str = snap.status.value if hasattr(snap.status, "value") else str(snap.status)
+                        if status_str.lower() == "completed":
+                            if not self.has_snapshot(snap.snapshot_id):
+                                writer.fail_snapshot(
+                                    snapshot_id=snap.snapshot_id,
+                                    error_message="Startup reconciliation: persistent source artifacts missing from disk",
+                                    updated_at=datetime.now(timezone.utc).isoformat(),
+                                )
+                                marked_failed += 1
+                                logger.warning(
+                                    "Startup reconciliation: marked inconsistent snapshot '%s' as FAILED (missing source artifacts on disk)",
+                                    snap.snapshot_id,
+                                )
+            except Exception as e:
+                logger.debug("Could not verify completed snapshots during reconciliation: %s", e)
+
+        return {
+            "cleaned_staging_count": cleaned_staging,
+            "cleaned_orphaned_dirs_count": cleaned_orphans,
+            "marked_failed_snapshots_count": marked_failed,
+        }

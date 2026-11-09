@@ -293,3 +293,30 @@ Open `http://127.0.0.1:8000/` in any modern web browser:
 4. **Detect Cycles**: Click "Detect Cycles" to run Cypher bounded cycle detection (1-5 hops) with canonical rotation deduplication over `CALLS` or `IMPORTS`.
 5. **Trace Paths**: Click "Trace Path Between Entities" to compute the shortest evidentiary path between two symbols.
 
+---
+
+## 10. Persistent Source Storage & Code Inspection (Milestone 2.3)
+
+GraphTrace AI stores uploaded repository source files in permanent local storage (`data/snapshots/<snapshot_id>/src/`) with cryptographically verified manifests (`manifest.json`).
+
+### Snapshot Lifecycle & Compensating Rollback
+Dual-state consistency between the local filesystem and Neo4j is guaranteed via staged persistence:
+1. **Extraction & Manifesting**: The repository archive is safely uncompressed into an isolated temporary directory. Files are hashed (SHA-256) and cataloged.
+2. **Staging**: Unpacked source files are staged into `data/snapshots/.staging_<snapshot_id>`.
+3. **Graph Persistence**: Neo4j nodes and edges are persisted using parameterized batch `UNWIND` queries while the snapshot node remains in `staging` state (`status = 'staging'`).
+4. **Promotion & Verification**: `SourceStore` promotes the staging directory to `data/snapshots/<snapshot_id>` and explicitly verifies directory and manifest presence.
+5. **Completion Transition**: Only after source artifacts are verified on disk does `GraphWriter` update the Neo4j snapshot status to `completed`, exposing it to graph readers and REST clients.
+6. **Compensating Rollback**: If an error occurs at any stage, `SourceStore.discard_snapshot()` purges the staging/permanent files and `GraphWriter.fail_snapshot()` transitions the Neo4j snapshot to `failed`.
+
+### Startup Reconciliation
+If the backend process is terminated abruptly (e.g., `SIGKILL` or power failure) mid-pipeline:
+- Abandoned staging directories (`.staging_*`) are automatically detected and purged on server startup (`SourceStore.reconcile_on_startup`).
+- Orphaned permanent storage directories corresponding to non-completed Neo4j snapshots are cleaned.
+- Any Neo4j snapshot marked `completed` that lacks its underlying persistent source files is reconciled and flagged as `failed`.
+
+### Safe Bounded Slicing & UI Viewer
+- **Slicing**: Retrieves target symbol spans with configurable context lines ($0 \le \text{context} \le 50$) and maximum line count ($1 \le \text{max\_lines} \le 1000$, default 500).
+- **Byte Capping**: Payloads exceeding 256 KB are automatically truncated at line boundaries with explicit `is_truncated` and `truncation_reason` metadata.
+- **Frontend Security**: Rendered entirely through DOM `textContent` (zero `innerHTML`), eliminating cross-site scripting (XSS) risks.
+
+
