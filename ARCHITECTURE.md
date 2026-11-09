@@ -72,10 +72,18 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
 ## 2. Layer Responsibilities & Boundaries
 
 ### 2.1 API Layer (`src/api`)
-- Handles HTTP requests and responses using FastAPI.
-- Validates request payloads with Pydantic schemas.
-- Maps domain and service errors to standard HTTP status codes.
-- No business logic or Cypher queries are written here.
+- Production-grade local REST API built with FastAPI mounted under `/api/v1`.
+- **Application Orchestration**:
+  - `PipelineService` (`src/services/pipeline_service.py`): Coordinates the complete transformation pipeline (ZIP Upload -> Secure Extraction -> Sanitized Manifest -> Tree-sitter AST Parsing -> Symbol Resolution -> Batch UNWIND Persistence -> Snapshot Completion).
+- **Lifespan Management**:
+  - Implements async `lifespan(app: FastAPI)` context manager verifying Neo4j connectivity at startup and gracefully terminating connection pools upon server shutdown.
+- **Dependency Injection**:
+  - `src/api/dependencies.py` provides request-scoped inversion of control for `Neo4jDriverFactory`, `Neo4jRepository`, `GraphReader`, `TraversalService`, and `PipelineService`.
+- **Centralized Error Handling**:
+  - Maps domain and infrastructure exceptions (`GraphConnectionError`, `GraphQueryError`, `PathSecurityError`, `ZipExtractionError`, `ValueError`, `RequestValidationError`, `HTTPException`) to uniform JSON payloads without leaking credentials or internal stack traces.
+- **CORS & Network Security**:
+  - Explicitly restricts CORS to local origin ports (`3000`, `5173`, `8000`), rejecting wildcards when credentials are enabled.
+  - Binds strictly to `127.0.0.1` locally, preventing external network exposure.
 
 ### 2.2 Domain Layer (`src/domain`)
 - Defines core entities: `Artifact`, `SourceFile`, `CodeSymbol`, `Requirement`, `TestCase`, `GraphNode`, `GraphEdge`, and `ProvenanceMetadata`.

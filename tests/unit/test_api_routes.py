@@ -1,0 +1,608 @@
+"""
+Unit tests for GraphTrace AI FastAPI application and REST endpoints.
+
+Tests all route behaviors, schemas, query parameters, dependency overrides,
+and centralized exception handling without requiring live Neo4j database.
+"""
+
+from io import BytesIO
+import zipfile
+from unittest.mock import MagicMock
+import pytest
+from fastapi.testclient import TestClient
+
+from src.api.main import app
+from src.api.dependencies import (
+    get_driver_factory,
+    get_graph_reader,
+    get_traversal_service,
+    get_pipeline_service,
+)
+from src.graph.models import (
+    CallerNode,
+    DependencyEdge,
+    EntityGraphNode,
+    EvidenceRelationship,
+    GraphMetrics,
+    GraphSnapshotInfo,
+    RepositoryInfo,
+    SnapshotStatus,
+)
+from src.services.pipeline_service import PipelineExecutionResult
+from src.traversal.models import (
+    ClassHierarchyNode,
+    ClassHierarchyResult,
+    CycleDetectionResult,
+    DependencyCycle,
+    DependencyGraphResult,
+    EntityPath,
+    PathResult,
+    TraversalDirection,
+    TraversedEdge,
+    TraversedEntity,
+)
+from src.integrations.neo4j.driver import GraphConnectionError
+from src.integrations.neo4j.repository import GraphQueryError
+from src.infrastructure.security import PathSecurityError
+from src.services.zip_extractor import ZipExtractionError
+
+
+@pytest.fixture
+def mock_driver_factory():
+    factory = MagicMock()
+    factory.config.database = "neo4j"
+    factory.config.sanitized_uri = "bolt://localhost:7687"
+    factory.verify_connectivity.return_value = True
+    server_info = MagicMock()
+    server_info.agent = "Neo4j/2026.10.2"
+    factory.driver.get_server_info.return_value = server_info
+    return factory
+
+
+@pytest.fixture
+def mock_reader():
+    return MagicMock()
+
+
+@pytest.fixture
+def mock_traversal():
+    return MagicMock()
+
+
+@pytest.fixture
+def mock_pipeline():
+    return MagicMock()
+
+
+@pytest.fixture
+def client(mock_driver_factory, mock_reader, mock_traversal, mock_pipeline):
+    """
+    TestClient with mocked application dependencies.
+    """
+    app.dependency_overrides[get_driver_factory] = lambda: mock_driver_factory
+    app.dependency_overrides[get_graph_reader] = lambda: mock_reader
+    app.dependency_overrides[get_traversal_service] = lambda: mock_traversal
+    app.dependency_overrides[get_pipeline_service] = lambda: mock_pipeline
+
+    with TestClient(app) as test_client:
+        yield test_client
+
+    app.dependency_overrides.clear()
+
+
+# ==================== Health Endpoint Tests ====================
+
+
+def test_health_endpoint_healthy(client, mock_driver_factory):
+    response = client.get("/api/v1/health")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "healthy"
+    assert data["neo4j_connected"] is True
+    assert data["neo4j_version"] == "Neo4j/2026.10.2"
+    assert data["database"] == "neo4j"
+    assert "timestamp" in data
+
+
+def test_health_endpoint_degraded(client, mock_driver_factory):
+    mock_driver_factory.verify_connectivity.side_effect = Exception("Connection refused")
+    response = client.get("/api/v1/health")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "degraded"
+    assert data["neo4j_connected"] is False
+    assert data["neo4j_version"] is None
+
+
+# ==================== Repositories Endpoints Tests ====================
+
+
+def test_list_repositories(client, mock_reader):
+    mock_reader.list_repositories.return_value = [
+        RepositoryInfo(
+            repository_id="repo:service_a",
+            name="service_a",
+            created_at="2026-11-09T10:00:00Z",
+            snapshot_count=2,
+        )
+    ]
+    response = client.get("/api/v1/repositories")
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data) == 1
+    assert data[0]["repository_id"] == "repo:service_a"
+    assert data[0]["name"] == "service_a"
+    assert data[0]["snapshot_count"] == 2
+
+
+def test_list_snapshots_for_repository(client, mock_reader):
+    mock_reader.list_snapshots.return_value = [
+        GraphSnapshotInfo(
+            snapshot_id="snap_123",
+            repository_id="repo:service_a",
+            repository_name="service_a",
+            content_hash="abc123hash",
+            status=SnapshotStatus.COMPLETED,
+            created_at="2026-11-09T10:05:00Z",
+            node_count=45,
+            relationship_count=60,
+        )
+    ]
+    response = client.get("/api/v1/repositories/repo:service_a/snapshots")
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data) == 1
+    assert data[0]["snapshot_id"] == "snap_123"
+    assert data[0]["node_count"] == 45
+
+
+def test_upload_repository_success(client, mock_pipeline):
+    mock_pipeline.process_zip_archive.return_value = PipelineExecutionResult(
+        status="completed",
+        repository_id="repo:demo_repo",
+        snapshot_id="snap_upload_01",
+        repository_name="demo_repo",
+        content_hash="hash999",
+        total_files_scanned=5,
+        total_nodes_created=12,
+        total_relationships_created=8,
+        duration_ms=45.2,
+    )
+
+    zip_bytes = BytesIO()
+    with zipfile.ZipFile(zip_bytes, "w") as zf:
+        zf.writestr("module.py", "def hello(): pass")
+    zip_bytes.seek(0)
+
+    response = client.post(
+        "/api/v1/repositories/upload",
+        files={"file": ("demo_repo.zip", zip_bytes, "application/zip")},
+        data={"repository_name": "demo_repo"},
+    )
+    assert response.status_code == 201
+    data = response.json()
+    assert data["status"] == "completed"
+    assert data["repository_id"] == "repo:demo_repo"
+    assert data["nodes_created"] == 12
+
+
+def test_upload_repository_non_zip_rejected(client):
+    response = client.post(
+        "/api/v1/repositories/upload",
+        files={"file": ("script.py", b"print(1)", "text/plain")},
+    )
+    assert response.status_code == 400
+    data = response.json()
+    assert "Invalid file format" in data["detail"]
+
+
+def test_upload_repository_pipeline_failure(client, mock_pipeline):
+    mock_pipeline.process_zip_archive.return_value = PipelineExecutionResult(
+        status="failed",
+        repository_id="repo:fail",
+        snapshot_id="snap_fail",
+        repository_name="fail",
+        content_hash="",
+        total_files_scanned=0,
+        total_nodes_created=0,
+        total_relationships_created=0,
+        duration_ms=10.0,
+        error_message="Syntax tree corrupt",
+    )
+
+    zip_bytes = BytesIO()
+    with zipfile.ZipFile(zip_bytes, "w") as zf:
+        zf.writestr("file.py", "invalid")
+    zip_bytes.seek(0)
+
+    response = client.post(
+        "/api/v1/repositories/upload",
+        files={"file": ("fail.zip", zip_bytes, "application/zip")},
+    )
+    assert response.status_code == 500
+    data = response.json()
+    assert "Syntax tree corrupt" in data["detail"]
+
+
+# ==================== Snapshots Endpoints Tests ====================
+
+
+def test_get_snapshot_metrics(client, mock_reader):
+    mock_reader.get_snapshot.return_value = GraphSnapshotInfo(
+        snapshot_id="snap_abc",
+        repository_id="repo:sample",
+        repository_name="sample",
+        content_hash="h1",
+        status=SnapshotStatus.COMPLETED,
+        created_at="2026-11-09T00:00:00Z",
+    )
+    mock_reader.count_nodes_and_relationships.return_value = GraphMetrics(
+        snapshot_id="snap_abc",
+        node_counts={"Function": 10, "Class": 2},
+        relationship_counts={"CALLS": 5},
+        total_nodes=12,
+        total_relationships=5,
+    )
+
+    response = client.get("/api/v1/snapshots/snap_abc/metrics")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["snapshot_id"] == "snap_abc"
+    assert data["total_nodes"] == 12
+    assert data["node_counts"]["Function"] == 10
+
+
+def test_get_snapshot_metrics_not_found(client, mock_reader):
+    mock_reader.get_snapshot.return_value = None
+    response = client.get("/api/v1/snapshots/snap_nonexistent/metrics")
+    assert response.status_code == 404
+
+
+def test_get_snapshot_entities_search_and_paginate(client, mock_reader):
+    mock_reader.get_snapshot.return_value = GraphSnapshotInfo(
+        snapshot_id="snap_abc",
+        repository_id="repo:sample",
+        repository_name="sample",
+        content_hash="h1",
+        status=SnapshotStatus.COMPLETED,
+        created_at="2026-11-09T00:00:00Z",
+    )
+    mock_reader.search_entities.return_value = (
+        [
+            EntityGraphNode(
+                id="func:snap_abc:core.py:calculate",
+                label="Function",
+                name="calculate",
+                qualified_name="core.calculate",
+                file_path="core.py",
+                start_line=10,
+                end_line=25,
+                symbol_key="func:core.py:calculate",
+                snapshot_id="snap_abc",
+            )
+        ],
+        1,
+    )
+
+    response = client.get("/api/v1/snapshots/snap_abc/entities?query=calc&skip=0&limit=10")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 1
+    assert len(data["items"]) == 1
+    assert data["items"][0]["name"] == "calculate"
+
+
+# ==================== Entity Details & Traversal Endpoints Tests ====================
+
+
+def test_get_entity_detail_success(client, mock_reader):
+    mock_reader.get_entity.return_value = EntityGraphNode(
+        id="func:snap1:foo.py:bar",
+        label="Function",
+        name="bar",
+        qualified_name="foo.bar",
+        file_path="foo.py",
+        start_line=5,
+        end_line=10,
+        symbol_key="func:foo.py:bar",
+        snapshot_id="snap1",
+    )
+    response = client.get("/api/v1/entities/func:snap1:foo.py:bar")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["id"] == "func:snap1:foo.py:bar"
+    assert data["type"] == "Function"
+
+
+def test_get_entity_detail_not_found(client, mock_reader):
+    mock_reader.get_entity.return_value = None
+    response = client.get("/api/v1/entities/func:missing")
+    assert response.status_code == 404
+
+
+def test_get_entity_callers(client, mock_reader):
+    mock_reader.get_entity.return_value = EntityGraphNode(
+        id="func:snap1:a.py:target",
+        label="Function",
+        name="target",
+        snapshot_id="snap1",
+    )
+    mock_reader.find_incoming_callers.return_value = [
+        CallerNode(
+            caller_id="func:snap1:a.py:caller_fn",
+            caller_name="caller_fn",
+            caller_type="Function",
+            caller_file="a.py",
+            caller_start_line=1,
+            call_site_line=2,
+            relationship_id="rel_c1",
+            confidence=1.0,
+        )
+    ]
+    response = client.get("/api/v1/entities/func:snap1:a.py:target/callers")
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data) == 1
+    assert data[0]["caller_name"] == "caller_fn"
+    assert data[0]["confidence"] == 1.0
+
+
+def test_get_entity_callees(client, mock_reader):
+    mock_reader.get_entity.return_value = EntityGraphNode(
+        id="func:snap1:a.py:main",
+        label="Function",
+        name="main",
+        snapshot_id="snap1",
+    )
+    mock_reader.find_outgoing_dependencies.return_value = [
+        DependencyEdge(
+            target_id="func:snap1:a.py:helper",
+            target_name="helper",
+            target_type="Function",
+            relationship_type="CALLS",
+            target_file="a.py",
+            target_start_line=10,
+            relationship_id="rel_callee_1",
+        )
+    ]
+    response = client.get("/api/v1/entities/func:snap1:a.py:main/callees")
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data) == 1
+    assert data[0]["target_name"] == "helper"
+    assert data[0]["relationship_type"] == "CALLS"
+
+
+def test_get_entity_dependencies(client, mock_reader, mock_traversal):
+    mock_reader.get_entity.return_value = EntityGraphNode(
+        id="func:snap1:a.py:main",
+        label="Function",
+        name="main",
+        snapshot_id="snap1",
+    )
+    mock_traversal.traverse.return_value = DependencyGraphResult(
+        root_entity_id="func:snap1:a.py:main",
+        snapshot_id="snap1",
+        direction=TraversalDirection.OUTGOING,
+        max_depth_reached=2,
+        total_entities=3,
+        total_edges=2,
+        entities=(
+            TraversedEntity(id="func:snap1:a.py:main", label="Function", name="main", depth=0),
+            TraversedEntity(id="func:snap1:a.py:helper", label="Function", name="helper", depth=1),
+        ),
+        edges=(
+            TraversedEdge(
+                source_id="func:snap1:a.py:main",
+                target_id="func:snap1:a.py:helper",
+                relationship_type="CALLS",
+                relationship_id="rel_edge_1",
+                depth=1,
+                evidence=EvidenceRelationship(
+                    relationship_id="rel_edge_1",
+                    source_entity_id="func:snap1:a.py:main",
+                    target_entity_id="func:snap1:a.py:helper",
+                    relationship_type="CALLS",
+                    source_file="a.py",
+                    start_line=2,
+                    end_line=2,
+                    extraction_method="tree_sitter_ast",
+                    resolution_status="resolved",
+                    relationship_nature="deterministic",
+                    confidence=1.0,
+                    snapshot_id="snap1",
+                ),
+            ),
+        ),
+    )
+    response = client.get("/api/v1/entities/func:snap1:a.py:main/dependencies?max_depth=2")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["root_entity_id"] == "func:snap1:a.py:main"
+    assert data["total_entities"] == 3
+    assert len(data["edges"]) == 1
+
+
+def test_get_class_hierarchy(client, mock_reader, mock_traversal):
+    mock_reader.get_entity.return_value = EntityGraphNode(
+        id="class:snap1:models.py:Child",
+        label="Class",
+        name="Child",
+        snapshot_id="snap1",
+    )
+    mock_traversal.get_class_hierarchy.return_value = ClassHierarchyResult(
+        class_id="class:snap1:models.py:Child",
+        class_name="Child",
+        snapshot_id="snap1",
+        direct_parents=(
+            ClassHierarchyNode(class_id="class:snap1:models.py:Parent", class_name="Parent", distance=1),
+        ),
+        ancestors=(
+            ClassHierarchyNode(class_id="class:snap1:models.py:Parent", class_name="Parent", distance=1),
+        ),
+        direct_children=(),
+        descendants=(),
+        edges=(
+            TraversedEdge(
+                source_id="class:snap1:models.py:Child",
+                target_id="class:snap1:models.py:Parent",
+                relationship_type="EXTENDS",
+                relationship_id="rel_ext_1",
+                depth=1,
+                evidence=EvidenceRelationship(
+                    relationship_id="rel_ext_1",
+                    source_entity_id="class:snap1:models.py:Child",
+                    target_entity_id="class:snap1:models.py:Parent",
+                    relationship_type="EXTENDS",
+                    source_file="models.py",
+                    start_line=5,
+                    end_line=5,
+                    extraction_method="tree_sitter_ast",
+                    resolution_status="resolved",
+                    relationship_nature="deterministic",
+                    confidence=1.0,
+                    snapshot_id="snap1",
+                ),
+            ),
+        ),
+    )
+    response = client.get("/api/v1/entities/class:snap1:models.py:Child/hierarchy")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["class_name"] == "Child"
+    assert len(data["direct_parents"]) == 1
+    assert data["direct_parents"][0]["class_name"] == "Parent"
+
+
+# ==================== Traversal Routes Tests ====================
+
+
+def test_traversal_path_finding(client, mock_traversal):
+    edge = TraversedEdge(
+        source_id="func:snap1:a.py:src",
+        target_id="func:snap1:b.py:dst",
+        relationship_type="CALLS",
+        relationship_id="rel_edge_path",
+        depth=1,
+        evidence=EvidenceRelationship(
+            relationship_id="rel_edge_path",
+            source_entity_id="func:snap1:a.py:src",
+            target_entity_id="func:snap1:b.py:dst",
+            relationship_type="CALLS",
+            source_file="a.py",
+            start_line=1,
+            end_line=1,
+            extraction_method="tree_sitter_ast",
+            resolution_status="resolved",
+            relationship_nature="deterministic",
+            confidence=1.0,
+            snapshot_id="snap1",
+        ),
+    )
+    mock_traversal.find_paths.return_value = PathResult(
+        start_entity_id="func:snap1:a.py:src",
+        target_entity_id="func:snap1:b.py:dst",
+        snapshot_id="snap1",
+        paths=(
+            EntityPath(
+                start_entity_id="func:snap1:a.py:src",
+                target_entity_id="func:snap1:b.py:dst",
+                length=1,
+                nodes=(
+                    TraversedEntity(id="func:snap1:a.py:src", label="Function", name="src", depth=0),
+                    TraversedEntity(id="func:snap1:b.py:dst", label="Function", name="dst", depth=1),
+                ),
+                edges=(edge,),
+            ),
+        ),
+        total_paths_found=1,
+        shortest_path_length=1,
+    )
+    response = client.get(
+        "/api/v1/traversal/path?start_entity_id=func:snap1:a.py:src&target_entity_id=func:snap1:b.py:dst&snapshot_id=snap1"
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total_paths_found"] == 1
+    assert data["shortest_path_length"] == 1
+
+
+def test_traversal_cycle_detection(client, mock_traversal):
+    mock_traversal.detect_cycles.return_value = CycleDetectionResult(
+        snapshot_id="snap1",
+        relationship_type="CALLS",
+        cycles=(
+            DependencyCycle(
+                cycle_id="cycle_123",
+                length=2,
+                relationship_type="CALLS",
+                entity_ids=("func:snap1:a.py:fn_a", "func:snap1:a.py:fn_b", "func:snap1:a.py:fn_a"),
+                edges=(),
+            ),
+        ),
+        total_cycles=1,
+        has_cycles=True,
+    )
+    response = client.get("/api/v1/traversal/cycles?snapshot_id=snap1&relationship_type=CALLS")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["has_cycles"] is True
+    assert data["total_cycles"] == 1
+    assert len(data["cycles"]) == 1
+
+
+# ==================== Exception Handlers & Security Tests ====================
+
+
+def test_exception_handler_value_error(client, mock_traversal):
+    mock_traversal.detect_cycles.side_effect = ValueError("Invalid relationship type 'HACK'")
+    response = client.get("/api/v1/traversal/cycles?snapshot_id=snap1&relationship_type=HACK")
+    assert response.status_code == 400
+    data = response.json()
+    assert data["code"] == "INVALID_ARGUMENT"
+    assert "Invalid relationship type" in data["detail"]
+
+
+def test_exception_handler_path_security(client, mock_pipeline):
+    mock_pipeline.process_zip_archive.side_effect = PathSecurityError("Path traversal escape detected")
+    zip_bytes = BytesIO()
+    with zipfile.ZipFile(zip_bytes, "w") as zf:
+        zf.writestr("secrets.py", "dummy")
+    zip_bytes.seek(0)
+
+    response = client.post(
+        "/api/v1/repositories/upload",
+        files={"file": ("repo.zip", zip_bytes, "application/zip")},
+    )
+    assert response.status_code == 400
+    data = response.json()
+    assert data["code"] == "PATH_SECURITY_VIOLATION"
+
+
+def test_exception_handler_zip_extraction(client, mock_pipeline):
+    mock_pipeline.process_zip_archive.side_effect = ZipExtractionError("Unsafe symlink detected")
+    zip_bytes = BytesIO()
+    with zipfile.ZipFile(zip_bytes, "w") as zf:
+        zf.writestr("dummy.txt", "content")
+    zip_bytes.seek(0)
+
+    response = client.post(
+        "/api/v1/repositories/upload",
+        files={"file": ("repo.zip", zip_bytes, "application/zip")},
+    )
+    assert response.status_code == 400
+    data = response.json()
+    assert data["code"] == "ZIP_EXTRACTION_ERROR"
+
+
+def test_cors_middleware_headers(client):
+    response = client.options(
+        "/api/v1/health",
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://localhost:3000"
+    assert response.headers["access-control-allow-credentials"] == "true"

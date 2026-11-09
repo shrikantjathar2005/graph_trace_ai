@@ -208,3 +208,63 @@ CALL (s) {
 }
 RETURN collect({type: rel_type, count: rel_count}) AS relationships
 """
+
+LIST_ALL_REPOSITORIES = """
+MATCH (r:Repository)
+OPTIONAL MATCH (r)-[:HAS_SNAPSHOT]->(s:Snapshot)
+RETURN r.id AS repository_id,
+       r.name AS name,
+       r.created_at AS created_at,
+       count(s) AS snapshot_count
+ORDER BY r.name ASC
+"""
+
+GET_ENTITY_BY_ID = """
+MATCH (n {id: $entity_id})
+WHERE (n:SourceFile OR n:Module OR n:Class OR n:Function OR n:Method)
+RETURN n.id AS id,
+       n.name AS name,
+       n.qualified_name AS qualified_name,
+       labels(n)[0] AS type,
+       n.file_path AS file_path,
+       n.start_line AS start_line,
+       n.end_line AS end_line,
+       n.symbol_key AS symbol_key,
+       n.snapshot_id AS snapshot_id,
+       n.docstring AS docstring
+LIMIT 1
+"""
+
+SEARCH_ENTITIES_BY_SNAPSHOT = """
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+MATCH (n)
+WHERE (n:SourceFile OR n:Module OR n:Class OR n:Function OR n:Method)
+  AND n.snapshot_id = s.id
+  AND ($entity_type IS NULL OR labels(n)[0] = $entity_type)
+  AND ($file_path IS NULL OR n.file_path CONTAINS $file_path)
+  AND ($query IS NULL OR toLower(n.name) CONTAINS toLower($query) OR toLower(coalesce(n.qualified_name, '')) CONTAINS toLower($query))
+RETURN n.id AS id,
+       n.name AS name,
+       n.qualified_name AS qualified_name,
+       labels(n)[0] AS type,
+       n.file_path AS file_path,
+       n.start_line AS start_line,
+       n.end_line AS end_line,
+       n.symbol_key AS symbol_key,
+       n.snapshot_id AS snapshot_id,
+       n.docstring AS docstring
+ORDER BY n.name ASC
+SKIP $skip
+LIMIT $limit
+"""
+
+COUNT_ENTITIES_BY_SNAPSHOT = """
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+MATCH (n)
+WHERE (n:SourceFile OR n:Module OR n:Class OR n:Function OR n:Method)
+  AND n.snapshot_id = s.id
+  AND ($entity_type IS NULL OR labels(n)[0] = $entity_type)
+  AND ($file_path IS NULL OR n.file_path CONTAINS $file_path)
+  AND ($query IS NULL OR toLower(n.name) CONTAINS toLower($query) OR toLower(coalesce(n.qualified_name, '')) CONTAINS toLower($query))
+RETURN count(n) AS total
+"""

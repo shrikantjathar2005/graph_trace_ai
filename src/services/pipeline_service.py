@@ -1,0 +1,225 @@
+"""
+End-to-end ingestion pipeline orchestration service for GraphTrace AI.
+
+Coordinates the complete transformation pipeline:
+Archive Upload -> Ingestion -> Manifest -> Tree-sitter AST Parsing -> Entity Resolution ->
+Relationship Building -> Neo4j Batch Persistence -> Snapshot Completion.
+"""
+
+from pathlib import Path
+import tempfile
+import time
+import uuid
+import logging
+from typing import Optional
+from pydantic import BaseModel, ConfigDict
+
+from src.services.ingestion import IngestionService
+from src.parsers.base import ParsingOrchestrator
+from src.parsers.python.parser import PythonAstParser
+from src.resolution.relationship_builder import RelationshipBuilder
+from src.graph.graph_writer import GraphWriter
+from src.graph.models import SnapshotStatus, PersistenceResult
+from src.integrations.neo4j.repository import Neo4jRepository
+
+logger = logging.getLogger(__name__)
+
+
+class PipelineExecutionResult(BaseModel):
+    """
+    Detailed result of executing the end-to-end ingestion and persistence pipeline.
+
+    Attributes:
+        status: Final status ('completed' or 'failed').
+        repository_id: Normalized repository identifier (e.g. 'repo:my_service').
+        snapshot_id: Unique snapshot identifier.
+        repository_name: Human-readable repository label.
+        content_hash: SHA-256 reproducible content digest of repository files.
+        total_files_scanned: Total files processed during extraction.
+        total_nodes_created: Total nodes persisted into Neo4j.
+        total_relationships_created: Total relationships persisted into Neo4j.
+        duration_ms: Total elapsed execution time in milliseconds.
+        error_message: Optional diagnostic error message if execution failed.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    status: str
+    repository_id: str
+    snapshot_id: str
+    repository_name: str
+    content_hash: str
+    total_files_scanned: int
+    total_nodes_created: int
+    total_relationships_created: int
+    duration_ms: float
+    error_message: Optional[str] = None
+
+
+class PipelineService:
+    """
+    Application service orchestrating repository ingestion, AST parsing,
+    snapshot-wide entity resolution, and Neo4j graph persistence.
+    """
+
+    def __init__(
+        self,
+        repository: Neo4jRepository,
+        storage_base_dir: Optional[Path] = None,
+    ):
+        """
+        Initialize PipelineService with database access and local storage root.
+
+        Purpose:
+            Set up the pipeline coordinator with required infrastructure dependencies.
+        Arguments:
+            repository: Neo4jRepository instance for transactional graph persistence.
+            storage_base_dir: Base directory on local disk to store unpacked snapshots.
+        Return Value:
+            None.
+        Exceptions Raised:
+            None.
+        Preconditions:
+            repository must be initialized.
+        Postconditions:
+            PipelineService instance ready to process repository archives.
+        """
+        self.repository = repository
+        self.storage_base_dir = storage_base_dir or (Path.home() / ".graphtrace" / "snapshots")
+        self.storage_base_dir.mkdir(parents=True, exist_ok=True)
+        self.ingestion_service = IngestionService()
+        self.orchestrator = ParsingOrchestrator([PythonAstParser()])
+        self.relationship_builder = RelationshipBuilder()
+        self.graph_writer = GraphWriter(repository)
+
+    def process_zip_archive(
+        self,
+        zip_path: Path,
+        repository_name: Optional[str] = None,
+    ) -> PipelineExecutionResult:
+        """
+        Execute the complete ingestion and persistence pipeline for a repository ZIP archive.
+
+        Purpose:
+            Safely ingest, parse, resolve, and persist code graph artifacts from an uploaded ZIP.
+        Arguments:
+            zip_path: Path to the local ZIP archive.
+            repository_name: Optional label for repository; defaults to zip file stem.
+        Return Value:
+            PipelineExecutionResult summarizing the outcome and created graph entities.
+        Exceptions Raised:
+            Exception: Re-raises critical unexpected failures after recording failed status.
+        Preconditions:
+            zip_path must exist and be readable. Target Neo4j instance must be accessible.
+        Postconditions:
+            On success, creates a completed snapshot in Neo4j. On failure, records failed status
+            on the snapshot node, preserving previous completed snapshots without corruption.
+        """
+        start_time = time.perf_counter()
+        repo_name = repository_name or zip_path.stem
+        repo_id = f"repo:{repo_name}"
+        snapshot_id = f"snap_{uuid.uuid4().hex[:12]}"
+
+        logger.info(
+            "Starting pipeline for repository '%s' (snapshot: %s) from '%s'",
+            repo_name,
+            snapshot_id,
+            zip_path,
+        )
+
+        try:
+            # 1. Ingestion: Secure Extraction, Filtering, and Manifest Generation
+            manifest, extract_target = self.ingestion_service.ingest_zip(
+                zip_path=zip_path,
+                repository_name=repo_name,
+                storage_base_dir=self.storage_base_dir,
+                snapshot_id=snapshot_id,
+            )
+            logger.info(
+                "Ingestion complete: %d indexed files, content_hash: %s",
+                manifest.indexed_files_count,
+                manifest.content_hash,
+            )
+
+            # 2. Parsing: Tree-sitter AST Extraction
+            extraction_result = self.orchestrator.parse_snapshot(
+                manifest=manifest,
+                repo_root=extract_target,
+            )
+            logger.info(
+                "AST parsing complete: %d classes, %d functions, %d methods, %d calls",
+                extraction_result.total_classes,
+                extraction_result.total_functions,
+                extraction_result.total_methods,
+                extraction_result.total_calls,
+            )
+
+            # 3. Entity Resolution & Relationship Building
+            snapshot_graph = self.relationship_builder.build_snapshot_graph(extraction_result)
+            logger.info(
+                "Relationship building complete: %d total relationships (%d deterministic, %d unresolved)",
+                snapshot_graph.total_relationships,
+                snapshot_graph.deterministic_relationships_count,
+                snapshot_graph.unresolved_relationships_count,
+            )
+
+            # 4. Neo4j Knowledge Graph Batch Persistence
+            persist_res = self.graph_writer.persist_snapshot(
+                snapshot_graph=snapshot_graph,
+                manifest=manifest,
+            )
+
+            duration_ms = (time.perf_counter() - start_time) * 1000
+
+            if persist_res.status == SnapshotStatus.COMPLETED:
+                logger.info(
+                    "Pipeline completed successfully for snapshot '%s' in %.2f ms",
+                    snapshot_id,
+                    duration_ms,
+                )
+                return PipelineExecutionResult(
+                    status="completed",
+                    repository_id=repo_id,
+                    snapshot_id=snapshot_id,
+                    repository_name=repo_name,
+                    content_hash=manifest.content_hash,
+                    total_files_scanned=manifest.total_files_scanned,
+                    total_nodes_created=persist_res.nodes_created,
+                    total_relationships_created=persist_res.relationships_created,
+                    duration_ms=duration_ms,
+                    error_message=None,
+                )
+            else:
+                logger.error(
+                    "Persistence failed for snapshot '%s': %s",
+                    snapshot_id,
+                    persist_res.error_message,
+                )
+                return PipelineExecutionResult(
+                    status="failed",
+                    repository_id=repo_id,
+                    snapshot_id=snapshot_id,
+                    repository_name=repo_name,
+                    content_hash=manifest.content_hash,
+                    total_files_scanned=manifest.total_files_scanned,
+                    total_nodes_created=0,
+                    total_relationships_created=0,
+                    duration_ms=duration_ms,
+                    error_message=persist_res.error_message,
+                )
+
+        except Exception as e:
+            duration_ms = (time.perf_counter() - start_time) * 1000
+            err_msg = str(e)
+            logger.exception("Ingestion pipeline failed for snapshot '%s': %s", snapshot_id, err_msg)
+            return PipelineExecutionResult(
+                status="failed",
+                repository_id=repo_id,
+                snapshot_id=snapshot_id,
+                repository_name=repo_name,
+                content_hash="",
+                total_files_scanned=0,
+                total_nodes_created=0,
+                total_relationships_created=0,
+                duration_ms=duration_ms,
+                error_message=err_msg,
+            )

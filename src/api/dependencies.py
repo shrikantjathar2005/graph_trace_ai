@@ -1,0 +1,89 @@
+"""
+FastAPI dependency injection providers for GraphTrace AI.
+
+Manages application service lifecycles, Neo4j connection pooling, and request-scoped
+service injection without coupling endpoints to infrastructure details.
+"""
+
+from typing import Optional
+from fastapi import Depends
+
+from src.integrations.neo4j.config import get_neo4j_config, Neo4jConfig
+from src.integrations.neo4j.driver import Neo4jDriverFactory
+from src.integrations.neo4j.repository import Neo4jRepository
+from src.graph.graph_reader import GraphReader
+from src.traversal.traversal_service import TraversalService
+from src.services.pipeline_service import PipelineService
+
+# Global driver factory instance managed across application lifespan
+_driver_factory: Optional[Neo4jDriverFactory] = None
+
+
+def get_driver_factory() -> Neo4jDriverFactory:
+    """
+    Retrieve or initialize the global Neo4jDriverFactory singleton.
+
+    Purpose:
+        Provide a managed connection factory across the application lifetime.
+    Arguments:
+        None.
+    Return Value:
+        Active Neo4jDriverFactory instance.
+    Exceptions Raised:
+        GraphConnectionError: If connection cannot be established.
+    Preconditions:
+        None.
+    Postconditions:
+        Returns initialized driver factory with configured connection pool.
+    """
+    global _driver_factory
+    if _driver_factory is None:
+        config = get_neo4j_config()
+        _driver_factory = Neo4jDriverFactory(config)
+    return _driver_factory
+
+
+def reset_driver_factory() -> None:
+    """
+    Close and reset the global driver factory during application shutdown.
+    """
+    global _driver_factory
+    if _driver_factory is not None:
+        _driver_factory.close()
+        _driver_factory = None
+
+
+def get_neo4j_repository(
+    factory: Neo4jDriverFactory = Depends(get_driver_factory),
+) -> Neo4jRepository:
+    """
+    Dependency provider for Neo4jRepository.
+    """
+    return Neo4jRepository(factory)
+
+
+def get_graph_reader(
+    repository: Neo4jRepository = Depends(get_neo4j_repository),
+) -> GraphReader:
+    """
+    Dependency provider for GraphReader.
+    """
+    return GraphReader(repository)
+
+
+def get_traversal_service(
+    repository: Neo4jRepository = Depends(get_neo4j_repository),
+) -> TraversalService:
+    """
+    Dependency provider for TraversalService.
+    """
+    return TraversalService(repository)
+
+
+def get_pipeline_service(
+    repository: Neo4jRepository = Depends(get_neo4j_repository),
+) -> PipelineService:
+    """
+    Dependency provider for PipelineService.
+    """
+    return PipelineService(repository)

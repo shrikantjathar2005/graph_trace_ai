@@ -1,8 +1,12 @@
 # GraphTrace AI — Backend Dependencies (Zero-Cost Policy Compliant)
-# All dependencies are free, open source (MIT/Apache 2.0), and operate locally.
+# All dependencies are free, open source (MIT/Apache 2.0/BSD), and operate locally.
 
 pydantic>=2.10.0,<3.0.0
 pytest>=8.0.0,<10.0.0
 tree-sitter==0.26.0
 tree-sitter-python==0.25.0
 neo4j==6.4.1
+fastapi==0.162.2
+uvicorn==0.54.0
+python-multipart==0.0.33
+httpx==0.28.1

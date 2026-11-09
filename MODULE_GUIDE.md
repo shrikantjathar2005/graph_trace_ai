@@ -112,6 +112,20 @@ This guide explains the internal modules of GraphTrace AI, their specific respon
   3. Display clickable provenance inspector: selecting an edge shows the source file, line span, and confidence.
   4. Provide clean project management (ZIP upload, status bar, error reports).
 
+### Module 5: Application API & Pipeline Orchestration Layer (`Full Stack Backend`)
+* **Package**: `src/api` (`main.py`, `dependencies.py`, `routes/`, `schemas/`), `src/services/pipeline_service.py`
+* **Key Components**:
+  - `FastAPI Application` (`src/api/main.py`): App instance with lifespan context manager, CORS middleware, centralized exception handling, and request logging.
+  - `PipelineService` (`src/services/pipeline_service.py`): Top-level coordinator automating ZIP upload -> secure ingestion -> Tree-sitter AST extraction -> symbol resolution -> batch Neo4j UNWIND persistence -> snapshot status transition.
+  - `Dependencies` (`src/api/dependencies.py`): Dependency injection providers for connection pooling and repository access.
+  - `API Routers` (`src/api/routes/`): Modular REST route handlers (`health`, `repositories`, `snapshots`, `entities`, `traversal`).
+  - `DTO Schemas` (`src/api/schemas/`): Request parameter models and frozen Pydantic response DTOs.
+* **Responsibilities**:
+  1. Expose all GraphTrace AI capabilities through validated REST endpoints under `/api/v1`.
+  2. Orchestrate repository uploads end-to-end without coupling HTTP layer to persistence logic.
+  3. Enforce strict parameter validation and prevent security boundary bypasses.
+  4. Ensure zero credential leakage across logs and error payloads.
+
 ---
 
 ## 3. Communication Contracts Between Modules

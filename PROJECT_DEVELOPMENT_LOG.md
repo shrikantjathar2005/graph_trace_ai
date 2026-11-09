@@ -2,14 +2,85 @@
 
 ## Project Status
 
-Current Milestone: M1 — Repository Intelligence  
-Status: Completed (Tasks 1, 2, 3, 4, 5, & All Quality Gates Complete)  
+Current Milestone: M2.1 — FastAPI Application & Backend API Layer  
+Status: Completed (Pipeline Orchestration, API v1 Routes, & Integration Verification Complete)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 09 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 012 — Milestone 2.1: FastAPI Application & Backend API Layer
+Date: 09 November 2026  
+Status: Completed  
+Objective:
+Build a production-oriented local FastAPI REST API layer (`127.0.0.1:8000`) exposing GraphTrace AI capabilities. Coordinate end-to-end repository ingestion, Tree-sitter parsing, snapshot-wide entity resolution, Neo4j graph persistence, and multi-hop dependency intelligence through validated REST endpoints with strict zero-cost and security policies.
+
+Work Completed:
+1. Application Lifecycle & Configuration:
+   - Configured `src/api/main.py` with modern async `lifespan(app: FastAPI)` context manager verifying Neo4j connectivity at startup and gracefully shutting down connection pools.
+   - Bounded host binding to `127.0.0.1:8000` to prevent unintended external exposure.
+   - Enforced CORS policy restricting access strictly to local origins (`http://localhost:3000`, `http://127.0.0.1:3000`, `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:8000`, `http://127.0.0.1:8000`) with explicit HTTP methods and credentials enabled.
+   - Implemented request logging middleware capturing method, path, status code, and latency in milliseconds.
+   - Centralized exception handlers mapping `GraphConnectionError` (503), `GraphQueryError` (500), `PathSecurityError` (400), `ZipExtractionError` (400), `ValueError` (400), `RequestValidationError` (422), and `HTTPException` into structured `ErrorResponse` payloads with zero credential leakage.
+2. Ingestion Pipeline Orchestration:
+   - Implemented `PipelineService` (`src/services/pipeline_service.py`): Top-level coordinator linking archive unpacking (`IngestionService`), AST extraction (`ParsingOrchestrator`), symbol resolution (`RelationshipBuilder`), batch UNWIND persistence (`GraphWriter`), and status transitions (`SnapshotStatus.COMPLETED` or `FAILED`).
+3. Dependency Injection Architecture:
+   - Implemented `src/api/dependencies.py` managing application singletons and request-scoped injection for `Neo4jDriverFactory`, `Neo4jRepository`, `GraphReader`, `TraversalService`, and `PipelineService`.
+4. REST API Route Implementation:
+   - Implemented modular routers in `src/api/routes/`:
+     - `GET /api/v1/health`: System health and Neo4j connectivity readiness probe.
+     - `POST /api/v1/repositories/upload`: ZIP upload and end-to-end pipeline execution returning `PipelineUploadResponse`.
+     - `GET /api/v1/repositories`: List registered repositories and snapshot counts.
+     - `GET /api/v1/repositories/{repository_id}/snapshots`: List snapshot history for a repository.
+     - `GET /api/v1/snapshots/{snapshot_id}/metrics`: Grouped node and relationship counts.
+     - `GET /api/v1/snapshots/{snapshot_id}/entities`: Paginated entity query with label, substring search, and file path filters.
+     - `GET /api/v1/entities/{entity_id}`: Granular code symbol metadata lookup.
+     - `GET /api/v1/entities/{entity_id}/dependencies`: Multi-hop incoming, outgoing, or bidirectional traversal.
+     - `GET /api/v1/entities/{entity_id}/callers`: Direct incoming callers.
+     - `GET /api/v1/entities/{entity_id}/callees`: Direct outgoing callees.
+     - `GET /api/v1/entities/{entity_id}/hierarchy`: Superclass and subclass inheritance tree.
+     - `GET /api/v1/traversal/path`: Directed connective path discovery between two entities.
+     - `GET /api/v1/traversal/cycles`: Closed dependency cycle detection.
+5. Testing & Verification:
+   - Authored 22 unit tests in `tests/unit/test_api_routes.py` covering all routes, dependency overrides, schema validation, and exception handling.
+   - Authored 9 end-to-end integration tests in `tests/integration/test_api_live_integration.py` against running local Neo4j Community Edition validating ZIP upload, snapshot indexing, entity search, callers, callees, multi-hop dependencies, hierarchy exploration, and cycle detection.
+   - Verified 100% pass rate across entire test suite: 155 passed in 2.10s.
+
+Technical Decisions:
+- Fast & Type-Safe DTOs: Used Pydantic v2 schemas (`frozen=True` on responses, strict bounds on query filters).
+- Path Parameter Flexibility: Configured `{entity_id:path}` and `{repository_id:path}` in Starlette/FastAPI routes to support colon- and slash-delimited URI identifiers (`func:snap1:file.py:name`) without routing truncation.
+- Resilient Health Check: Degraded database status reports gracefully with 200 OK diagnostic status rather than crashing health monitoring infrastructure.
+- Zero-Cost Stack: Added FastAPI, Uvicorn, Python-Multipart, and HTTPX (all BSD/MIT open-source) with zero paid services.
+
+Files Created / Modified:
+- `requirements.txt`: Added fastapi, uvicorn, python-multipart, httpx.
+- `src/graph/queries.py`: Added repository and entity search queries.
+- `src/graph/models.py`: Added RepositoryInfo and snapshot_id fields.
+- `src/graph/graph_reader.py`: Added repository listing, entity lookup, and paginated search.
+- `src/services/pipeline_service.py`: Implemented end-to-end pipeline coordinator.
+- `src/api/main.py`: FastAPI app entrypoint, lifespan, CORS, and error handlers.
+- `src/api/dependencies.py`: Dependency injection providers.
+- `src/api/schemas/request.py`: Pydantic request filter models.
+- `src/api/schemas/response.py`: Pydantic response DTOs.
+- `src/api/routes/health.py`: Health check endpoint.
+- `src/api/routes/repositories.py`: Repository upload and listing endpoints.
+- `src/api/routes/snapshots.py`: Snapshot metrics and entity search endpoints.
+- `src/api/routes/entities.py`: Entity detail, callers, callees, dependencies, and hierarchy endpoints.
+- `src/api/routes/traversal.py`: Path finding and cycle detection endpoints.
+- `src/api/routes/__init__.py`: API v1 router aggregator.
+- `src/api/__init__.py`: Application exports.
+- `tests/unit/test_api_routes.py`: 22 API unit tests.
+- `tests/integration/test_api_live_integration.py`: 9 live Neo4j API integration tests.
+- `API_DOCUMENTATION.md`: Updated with complete v1 REST API specifications.
+- `ARCHITECTURE.md`: Documented API layer and pipeline orchestration.
+- `MODULE_GUIDE.md`: Documented Module 5 (Application API layer).
+- `DEVELOPMENT_GUIDE.md`: Added instructions for running Uvicorn and testing REST endpoints.
+- `CHANGELOG.md`: Logged Milestone 2.1 release.
+
+Next Milestone:
+M2.2 — Interactive Frontend Knowledge Graph Explorer & Visualizer.
 
 ### Entry 011 — Milestone 1 (Task 5): Graph Traversal & Dependency Intelligence Engine
 Date: 09 November 2026  

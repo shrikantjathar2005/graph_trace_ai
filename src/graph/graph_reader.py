@@ -11,6 +11,7 @@ import logging
 
 from src.graph.models import (
     GraphSnapshotInfo,
+    RepositoryInfo,
     EntityGraphNode,
     EvidenceRelationship,
     CallerNode,
@@ -203,3 +204,86 @@ class GraphReader:
             total_nodes=sum(node_counts.values()),
             total_relationships=sum(rel_counts.values()),
         )
+
+    def list_repositories(self) -> List[RepositoryInfo]:
+        """
+        List all indexed repositories stored in Neo4j.
+        """
+        records = self.repository.execute_read(queries.LIST_ALL_REPOSITORIES)
+        return [
+            RepositoryInfo(
+                repository_id=rec["repository_id"],
+                name=rec["name"],
+                created_at=rec.get("created_at"),
+                snapshot_count=rec.get("snapshot_count") or 0,
+            )
+            for rec in records
+        ]
+
+    def get_entity(self, entity_id: str) -> Optional[EntityGraphNode]:
+        """
+        Retrieve details of an entity by its snapshot-qualified ID.
+        """
+        records = self.repository.execute_read(
+            queries.GET_ENTITY_BY_ID,
+            {"entity_id": entity_id},
+        )
+        if not records:
+            return None
+        rec = records[0]
+        return EntityGraphNode(
+            id=rec["id"],
+            label=rec["type"],
+            name=rec["name"],
+            qualified_name=rec.get("qualified_name"),
+            file_path=rec.get("file_path"),
+            start_line=rec.get("start_line"),
+            end_line=rec.get("end_line"),
+            symbol_key=rec.get("symbol_key"),
+            snapshot_id=rec.get("snapshot_id"),
+            docstring=rec.get("docstring"),
+        )
+
+    def search_entities(
+        self,
+        snapshot_id: str,
+        entity_type: Optional[str] = None,
+        query: Optional[str] = None,
+        file_path: Optional[str] = None,
+        skip: int = 0,
+        limit: int = 50,
+    ) -> tuple[List[EntityGraphNode], int]:
+        """
+        Search and paginate entities within a completed snapshot.
+
+        Returns:
+            Tuple of (entities_list, total_matching_count).
+        """
+        params = {
+            "snapshot_id": snapshot_id,
+            "entity_type": entity_type,
+            "query": query,
+            "file_path": file_path,
+            "skip": max(0, skip),
+            "limit": max(1, min(limit, 200)),
+        }
+        records = self.repository.execute_read(queries.SEARCH_ENTITIES_BY_SNAPSHOT, params)
+        count_records = self.repository.execute_read(queries.COUNT_ENTITIES_BY_SNAPSHOT, params)
+        total = count_records[0]["total"] if count_records else len(records)
+
+        entities = [
+            EntityGraphNode(
+                id=rec["id"],
+                label=rec["type"],
+                name=rec["name"],
+                qualified_name=rec.get("qualified_name"),
+                file_path=rec.get("file_path"),
+                start_line=rec.get("start_line"),
+                end_line=rec.get("end_line"),
+                symbol_key=rec.get("symbol_key"),
+                snapshot_id=rec.get("snapshot_id"),
+                docstring=rec.get("docstring"),
+            )
+            for rec in records
+        ]
+        return entities, total

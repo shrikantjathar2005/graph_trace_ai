@@ -142,20 +142,36 @@ All function signatures and class attributes must use strict Python type hints (
 
 ---
 
-## 4. Running Tests & Quality Verification
+## 4. Running the Application & Tests
+
+### Starting the Local FastAPI Backend Server
+```bash
+# Ensure virtual environment is active and local Neo4j is running
+source .venv/bin/activate
+neo4j start
+
+# Run FastAPI development server with auto-reload (bound strictly to local interface)
+uvicorn src.api.main:app --host 127.0.0.1 --port 8000 --reload
+```
+Once started, the following interfaces are available locally:
+* **Interactive API Documentation (Swagger UI)**: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+* **Alternative API Documentation (ReDoc)**: [http://127.0.0.1:8000/redoc](http://127.0.0.1:8000/redoc)
+* **Health Check**: [http://127.0.0.1:8000/api/v1/health](http://127.0.0.1:8000/api/v1/health)
+
+### Running Tests & Quality Verification
 
 ```bash
-# Run all unit and integration tests
-pytest
+# Run complete test suite (unit + integration)
+pytest -v
+
+# Run API unit tests specifically
+pytest tests/unit/test_api_routes.py -v
+
+# Run live Neo4j integration tests (requires running local Neo4j)
+pytest tests/integration/test_api_live_integration.py -v
 
 # Run tests with coverage report
 pytest --cov=src --cov-report=term-missing
-
-# Run type checking
-mypy src
-
-# Run linter
-ruff check src
 ```
 
 ---

@@ -1,127 +1,447 @@
-# GraphTrace AI — API Documentation
+# GraphTrace AI — REST API Documentation (v1)
 
-This document describes the REST API endpoints provided by the GraphTrace AI backend.
+This document provides complete, production-grade documentation for the GraphTrace AI REST API exposed by the local FastAPI application layer.
 
-All endpoints adhere to standard HTTP status codes and return responses in standard JSON format.
-
-Base URL: `http://localhost:8000/api/v1`
+* **Base URL**: `http://127.0.0.1:8000/api/v1`
+* **Interactive Documentation (Swagger UI)**: `http://127.0.0.1:8000/docs`
+* **Alternative Documentation (ReDoc)**: `http://127.0.0.1:8000/redoc`
+* **OpenAPI Specification**: `http://127.0.0.1:8000/openapi.json`
+* **Standard Response Format**: UTF-8 JSON (`application/json`)
+* **Security & CORS**: Restricted to explicit localhost/127.0.0.1 development ports (`3000`, `5173`, `8000`).
 
 ---
 
-## 1. Health & System Status
+## 1. System Health
 
-### `GET /health`
-Returns system status, database connection state, and active snapshot information.
+### `GET /api/v1/health`
+Verifies application process health, configuration, and Neo4j database connectivity.
 
-**Response:** `200 OK`
+* **Headers**: None
+* **Query Parameters**: None
+* **Status Codes**:
+  - `200 OK`: Operational status returned (`status: "healthy"` or `"degraded"` if database is unreachable).
+
+#### Example Response
 ```json
 {
   "status": "healthy",
   "version": "1.0.0",
   "neo4j_connected": true,
-  "timestamp": "2026-11-09T12:00:00Z"
+  "neo4j_version": "Neo4j/2026.10.2",
+  "database": "neo4j",
+  "timestamp": "2026-11-09T10:15:30.123456+00:00"
 }
 ```
 
 ---
 
-## 2. Ingestion & Project Management (`Member 1 & 2`)
+## 2. Repository Ingestion & Snapshot Management
 
-### `POST /projects/ingest`
-Uploads a repository ZIP file for static analysis and Knowledge Graph population.
+### `POST /api/v1/repositories/upload`
+Uploads a repository ZIP archive and coordinates the end-to-end processing pipeline:
+1. Secure sandbox archive extraction & zip bomb validation
+2. File classification & secret detection
+3. Snapshot manifest creation
+4. Tree-sitter AST symbol and call site extraction
+5. Snapshot-wide entity resolution and relationship building
+6. Neo4j batch persistence with transactional UNWIND
 
 * **Content-Type**: `multipart/form-data`
-* **Parameters**:
-  - `file`: ZIP archive of the source code and artifacts
-  - `project_name`: Name identifier for the project
+* **Form Fields**:
+  - `file` *(UploadFile, required)*: Local repository ZIP archive.
+  - `repository_name` *(string, optional)*: Custom repository name override (defaults to archive filename stem).
+* **Status Codes**:
+  - `201 Created`: Ingestion, parsing, resolution, and persistence succeeded.
+  - `400 Bad Request`: Invalid file format (non-ZIP), security violation, or secret detected.
+  - `500 Internal Server Error`: Pipeline orchestration error.
 
-**Response:** `202 Accepted`
+#### Example Response
 ```json
 {
-  "project_id": "proj_123",
-  "snapshot_id": "snapshot_proj_123_20261109",
-  "status": "processing",
-  "message": "Repository uploaded. Ingestion and AST parsing queued."
+  "status": "completed",
+  "repository_id": "repo:my_service",
+  "snapshot_id": "snap_9a8b7c6d5e4f",
+  "repository_name": "my_service",
+  "content_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "total_files_scanned": 15,
+  "nodes_created": 42,
+  "relationships_created": 68,
+  "duration_ms": 342.15,
+  "message": "Repository successfully ingested, parsed, and persisted to knowledge graph.",
+  "error_message": null
 }
 ```
 
-### `GET /projects/{project_id}/manifest`
-Retrieves the file manifest of the latest snapshot, detailing indexed files, skipped files, and unsupported formats.
+---
 
-**Response:** `200 OK`
+### `GET /api/v1/repositories`
+Lists all indexed repositories registered in the knowledge graph.
+
+* **Query Parameters**: None
+* **Status Codes**: `200 OK`
+
+#### Example Response
+```json
+[
+  {
+    "repository_id": "repo:my_service",
+    "name": "my_service",
+    "created_at": "2026-11-09T08:30:00.000000+00:00",
+    "snapshot_count": 2
+  }
+]
+```
+
+---
+
+### `GET /api/v1/repositories/{repository_id}/snapshots`
+Lists all ingested snapshots for a designated repository.
+
+* **Path Parameters**:
+  - `repository_id` *(string, required)*: Repository identifier (e.g. `repo:my_service`).
+* **Status Codes**: `200 OK`
+
+#### Example Response
+```json
+[
+  {
+    "snapshot_id": "snap_9a8b7c6d5e4f",
+    "repository_id": "repo:my_service",
+    "repository_name": "my_service",
+    "content_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "status": "completed",
+    "created_at": "2026-11-09T08:30:00.000000+00:00",
+    "node_count": 42,
+    "relationship_count": 68,
+    "error_message": null
+  }
+]
+```
+
+---
+
+## 3. Snapshot Metrics & Entity Inspection
+
+### `GET /api/v1/snapshots/{snapshot_id}/metrics`
+Returns aggregate node and relationship distributions for a completed snapshot.
+
+* **Path Parameters**:
+  - `snapshot_id` *(string, required)*: Snapshot identifier.
+* **Status Codes**:
+  - `200 OK`: Metrics returned.
+  - `404 Not Found`: Snapshot does not exist.
+
+#### Example Response
 ```json
 {
-  "snapshot_id": "snapshot_proj_123_20261109",
-  "total_files": 42,
-  "indexed_files": 38,
-  "skipped_files": [
-    {"path": "package-lock.json", "reason": "Ignored dependency lockfile"},
-    {"path": ".env", "reason": "Security rule: credential/env file ignored"}
+  "snapshot_id": "snap_9a8b7c6d5e4f",
+  "node_counts": {
+    "SourceFile": 15,
+    "Class": 6,
+    "Function": 12,
+    "Method": 9
+  },
+  "relationship_counts": {
+    "CONTAINS": 15,
+    "DEFINES": 18,
+    "CONTAINS_METHOD": 9,
+    "CALLS": 16,
+    "IMPORTS": 8,
+    "EXTENDS": 2
+  },
+  "total_nodes": 42,
+  "total_relationships": 68
+}
+```
+
+---
+
+### `GET /api/v1/snapshots/{snapshot_id}/entities`
+Queries, filters, and paginates code entities defined within a snapshot.
+
+* **Path Parameters**:
+  - `snapshot_id` *(string, required)*: Snapshot identifier.
+* **Query Parameters**:
+  - `entity_type` *(string, optional)*: Filter by label (`Class`, `Function`, `Method`, `SourceFile`).
+  - `query` *(string, optional)*: Case-insensitive substring match on `name` or `qualified_name`.
+  - `file_path` *(string, optional)*: Filter entities by source file path substring.
+  - `skip` *(int, default 0)*: Number of matching records to skip.
+  - `limit` *(int, default 50, max 200)*: Maximum records to return.
+* **Status Codes**:
+  - `200 OK`: Paginated list returned.
+  - `404 Not Found`: Snapshot does not exist.
+
+#### Example Response
+```json
+{
+  "total": 1,
+  "skip": 0,
+  "limit": 50,
+  "items": [
+    {
+      "id": "func:snap_9a8b7c6d5e4f:src/auth.py:verify_token",
+      "name": "verify_token",
+      "qualified_name": "src.auth.verify_token",
+      "type": "Function",
+      "file_path": "src/auth.py",
+      "start_line": 20,
+      "end_line": 35,
+      "symbol_key": "func:src/auth.py:verify_token",
+      "snapshot_id": "snap_9a8b7c6d5e4f",
+      "docstring": "Verify JWT signature and expiry."
+    }
   ]
 }
 ```
 
 ---
 
-## 3. Knowledge Graph Exploration (`Member 2`)
+### `GET /api/v1/entities/{entity_id}`
+Retrieves detailed metadata, file coordinates, and qualified name for an individual entity.
 
-### `GET /graph/nodes`
-Searches for nodes in the Knowledge Graph by label, name, or source path.
+* **Path Parameters**:
+  - `entity_id` *(string, required, path-encoded)*: Unique snapshot-qualified entity ID.
+* **Status Codes**:
+  - `200 OK`: Entity details returned.
+  - `404 Not Found`: Entity not found.
+
+#### Example Response
+```json
+{
+  "id": "func:snap_9a8b7c6d5e4f:src/auth.py:verify_token",
+  "name": "verify_token",
+  "qualified_name": "src.auth.verify_token",
+  "type": "Function",
+  "file_path": "src/auth.py",
+  "start_line": 20,
+  "end_line": 35,
+  "symbol_key": "func:src/auth.py:verify_token",
+  "snapshot_id": "snap_9a8b7c6d5e4f",
+  "docstring": "Verify JWT signature and expiry."
+}
+```
+
+---
+
+## 4. Dependency Traversal & Intelligence
+
+### `GET /api/v1/entities/{entity_id}/dependencies`
+Performs multi-hop graph traversal starting from an entity, exploring outgoing, incoming, or bidirectional dependencies up to a bounded depth.
+
+* **Path Parameters**:
+  - `entity_id` *(string, required)*: Root entity identifier.
+* **Query Parameters**:
+  - `snapshot_id` *(string, optional)*: Snapshot ID (inferred from entity if omitted).
+  - `direction` *(string, default "outgoing")*: `"outgoing"`, `"incoming"`, or `"both"`.
+  - `max_depth` *(int, default 1, min 1, max 10)*: Maximum hop depth.
+  - `relationship_types` *(list of strings, optional)*: Allowed edge types (`CALLS`, `IMPORTS`, `EXTENDS`).
+  - `include_heuristic` *(bool, default false)*: Whether to include heuristic edges.
+  - `limit` *(int, default 100, max 1000)*: Result bounding limit.
+* **Status Codes**: `200 OK`, `400 Bad Request`, `404 Not Found`.
+
+#### Example Response
+```json
+{
+  "root_entity_id": "func:snap1:service.py:main",
+  "snapshot_id": "snap1",
+  "direction": "outgoing",
+  "max_depth_reached": 2,
+  "total_entities": 2,
+  "total_edges": 2,
+  "entities": [
+    {
+      "id": "func:snap1:service.py:helper",
+      "name": "helper",
+      "label": "Function",
+      "file_path": "service.py",
+      "start_line": 15,
+      "end_line": 20,
+      "symbol_key": "func:service.py:helper",
+      "depth": 1
+    }
+  ],
+  "edges": [
+    {
+      "relationship_id": "rel:snap1:calls:service.py:main:12:8:helper",
+      "source_id": "func:snap1:service.py:main",
+      "target_id": "func:snap1:service.py:helper",
+      "relationship_type": "CALLS",
+      "depth": 1,
+      "evidence": {
+        "relationship_id": "rel:snap1:calls:service.py:main:12:8:helper",
+        "source_entity_id": "func:snap1:service.py:main",
+        "target_entity_id": "func:snap1:service.py:helper",
+        "relationship_type": "CALLS",
+        "source_file": "service.py",
+        "start_line": 12,
+        "end_line": 12,
+        "start_column": 8,
+        "end_column": 14,
+        "extraction_method": "static_symbol_resolution",
+        "resolution_status": "deterministic",
+        "relationship_nature": "deterministic",
+        "confidence": 1.0,
+        "snapshot_id": "snap1",
+        "metadata": {}
+      }
+    }
+  ]
+}
+```
+
+---
+
+### `GET /api/v1/entities/{entity_id}/callers`
+Retrieves direct incoming callers that invoke the target function or method.
+
+* **Path Parameters**:
+  - `entity_id` *(string, required)*: Target function/method ID.
+* **Query Parameters**:
+  - `snapshot_id` *(string, optional)*: Target snapshot ID.
+* **Status Codes**: `200 OK`, `404 Not Found`.
+
+#### Example Response
+```json
+[
+  {
+    "caller_id": "func:snap1:handler.py:handle_request",
+    "caller_name": "handle_request",
+    "caller_type": "Function",
+    "caller_file": "handler.py",
+    "caller_start_line": 5,
+    "call_site_line": 12,
+    "call_site_column": 8,
+    "relationship_id": "rel:snap1:calls:handler.py:handle_request:12:8:target",
+    "confidence": 1.0
+  }
+]
+```
+
+---
+
+### `GET /api/v1/entities/{entity_id}/callees`
+Retrieves direct outgoing callees and symbols referenced by the target entity.
+
+* **Path Parameters**:
+  - `entity_id` *(string, required)*: Caller entity ID.
+* **Query Parameters**:
+  - `snapshot_id` *(string, optional)*: Target snapshot ID.
+* **Status Codes**: `200 OK`, `404 Not Found`.
+
+#### Example Response
+```json
+[
+  {
+    "target_id": "func:snap1:utils.py:format_data",
+    "target_name": "format_data",
+    "target_type": "Function",
+    "relationship_type": "CALLS",
+    "target_file": "utils.py",
+    "target_start_line": 2,
+    "relationship_id": "rel:snap1:calls:handler.py:main:14:4:format_data"
+  }
+]
+```
+
+---
+
+### `GET /api/v1/entities/{entity_id}/hierarchy`
+Retrieves superclass and subclass inheritance trees for a class entity.
+
+* **Path Parameters**:
+  - `entity_id` *(string, required)*: Class entity ID.
+* **Query Parameters**:
+  - `snapshot_id` *(string, optional)*: Target snapshot ID.
+  - `max_depth` *(int, default 5, max 10)*: Inheritance tree depth.
+  - `limit` *(int, default 100)*: Result limit.
+* **Status Codes**: `200 OK`, `404 Not Found`.
+
+#### Example Response
+```json
+{
+  "class_id": "class:snap1:models.py:AdminUser",
+  "class_name": "AdminUser",
+  "snapshot_id": "snap1",
+  "direct_parents": [
+    {
+      "class_id": "class:snap1:models.py:User",
+      "class_name": "User",
+      "file_path": "models.py",
+      "start_line": 1,
+      "distance": 1
+    }
+  ],
+  "ancestors": [
+    {
+      "class_id": "class:snap1:models.py:User",
+      "class_name": "User",
+      "file_path": "models.py",
+      "start_line": 1,
+      "distance": 1
+    }
+  ],
+  "direct_children": [],
+  "descendants": [],
+  "edges": [
+    {
+      "relationship_id": "rel:snap1:extends:models.py:AdminUser:User",
+      "source_id": "class:snap1:models.py:AdminUser",
+      "target_id": "class:snap1:models.py:User",
+      "relationship_type": "EXTENDS",
+      "depth": 1,
+      "evidence": {
+        "relationship_id": "rel:snap1:extends:models.py:AdminUser:User",
+        "source_entity_id": "class:snap1:models.py:AdminUser",
+        "target_entity_id": "class:snap1:models.py:User",
+        "relationship_type": "EXTENDS",
+        "source_file": "models.py",
+        "start_line": 10,
+        "end_line": 10,
+        "extraction_method": "tree_sitter_ast",
+        "resolution_status": "resolved",
+        "relationship_nature": "deterministic",
+        "confidence": 1.0,
+        "snapshot_id": "snap1",
+        "metadata": {}
+      }
+    }
+  ]
+}
+```
+
+---
+
+### `GET /api/v1/traversal/path`
+Finds directed dependency paths connecting two entities within depth constraints.
 
 * **Query Parameters**:
-  - `snapshot_id` *(required)*
-  - `label` *(optional, e.g. `Class`, `Function`, `Requirement`)*
-  - `query` *(optional search string)*
+  - `start_entity_id` *(string, required)*: Source entity ID.
+  - `target_entity_id` *(string, required)*: Destination entity ID.
+  - `snapshot_id` *(string, required)*: Target snapshot ID.
+  - `relationship_types` *(list of strings, optional)*: Allowed edge types (defaults to `['CALLS']`).
+  - `max_depth` *(int, default 5, max 10)*: Maximum path length.
+  - `limit` *(int, default 10, max 100)*: Maximum paths to return.
+* **Status Codes**: `200 OK`, `400 Bad Request`, `500 Internal Server Error`.
 
-**Response:** `200 OK`
+#### Example Response
 ```json
 {
-  "nodes": [
+  "start_entity_id": "func:snap1:a.py:src",
+  "target_entity_id": "func:snap1:c.py:dst",
+  "snapshot_id": "snap1",
+  "total_paths_found": 1,
+  "shortest_path_length": 2,
+  "paths": [
     {
-      "id": "func:snapshot1:auth/jwt.py:TokenManager:verify_token",
-      "label": "Function",
-      "name": "verify_token",
-      "source_file": "auth/jwt.py",
-      "start_line": 45,
-      "end_line": 62
-    }
-  ]
-}
-```
-
-### `GET /graph/neighbors/{node_id}`
-Returns all incoming and outgoing relationships for a specific node, including line coordinates and provenance.
-
-**Response:** `200 OK`
-```json
-{
-  "node_id": "func:snapshot1:auth/jwt.py:TokenManager:verify_token",
-  "outgoing_edges": [
-    {
-      "type": "CALLS",
-      "target_id": "func:snapshot1:auth/crypto.py:decode_jwt",
-      "provenance": {
-        "source_file": "auth/jwt.py",
-        "start_line": 52,
-        "end_line": 52,
-        "extraction_method": "tree_sitter_ast",
-        "nature": "deterministic",
-        "confidence": 1.0
-      }
-    }
-  ],
-  "incoming_edges": [
-    {
-      "type": "TESTED_BY",
-      "source_id": "test:snapshot1:tests/test_auth.py:test_verify_token_valid",
-      "provenance": {
-        "source_file": "tests/test_auth.py",
-        "start_line": 15,
-        "end_line": 28,
-        "extraction_method": "ast_assertion_analysis",
-        "nature": "deterministic",
-        "confidence": 0.95
-      }
+      "start_entity_id": "func:snap1:a.py:src",
+      "target_entity_id": "func:snap1:c.py:dst",
+      "length": 2,
+      "nodes": [
+        {"id": "func:snap1:a.py:src", "name": "src", "label": "Function", "depth": 0},
+        {"id": "func:snap1:b.py:mid", "name": "mid", "label": "Function", "depth": 1},
+        {"id": "func:snap1:c.py:dst", "name": "dst", "label": "Function", "depth": 2}
+      ],
+      "edges": []
     }
   ]
 }
@@ -129,98 +449,62 @@ Returns all incoming and outgoing relationships for a specific node, including l
 
 ---
 
-## 4. Traceability & Reasoning (`Member 3`)
+### `GET /api/v1/traversal/cycles`
+Detects cyclic dependency loops (recursion, circular imports, circular inheritance) in canonical form.
 
-### `GET /traceability/requirement/{req_id}`
-Traces a requirement node through to its implementing classes/functions, validating tests, and linked documentation.
+* **Query Parameters**:
+  - `snapshot_id` *(string, required)*: Target snapshot ID.
+  - `relationship_type` *(string, default "CALLS")*: Edge type (`CALLS`, `IMPORTS`, `EXTENDS`).
+  - `max_depth` *(int, default 5, max 10)*: Maximum cycle length.
+  - `limit` *(int, default 100)*: Maximum cycles to return.
+* **Status Codes**: `200 OK`, `400 Bad Request`.
 
-**Response:** `200 OK`
+#### Example Response
 ```json
 {
-  "requirement_id": "req:snapshot1:REQ-AUTH-01",
-  "title": "JWT Authentication Support",
-  "trace_path": [
+  "snapshot_id": "snap1",
+  "relationship_type": "CALLS",
+  "total_cycles": 1,
+  "has_cycles": true,
+  "cycles": [
     {
-      "step": 1,
-      "relationship": "IMPLEMENTS_REQUIREMENT",
-      "nature": "inferred",
-      "confidence": 0.88,
-      "entity": {
-        "id": "class:snapshot1:auth/jwt.py:TokenManager",
-        "type": "Class",
-        "file": "auth/jwt.py",
-        "start_line": 12,
-        "end_line": 85
-      }
-    },
-    {
-      "step": 2,
-      "relationship": "TESTED_BY",
-      "nature": "deterministic",
-      "confidence": 1.0,
-      "entity": {
-        "id": "test:snapshot1:tests/test_auth.py:test_token_flow",
-        "type": "TestCase",
-        "file": "tests/test_auth.py",
-        "start_line": 10,
-        "end_line": 35
-      }
+      "cycle_id": "cycle:func:snap1:a.py:f1->func:snap1:a.py:f2",
+      "length": 2,
+      "relationship_type": "CALLS",
+      "entity_ids": [
+        "func:snap1:a.py:f1",
+        "func:snap1:a.py:f2",
+        "func:snap1:a.py:f1"
+      ],
+      "edges": []
     }
   ]
 }
 ```
 
-### `POST /impact-analysis`
-Calculates potential upstream and downstream impact when modifying a specified symbol or file.
+---
 
-* **Request Body**:
+## 5. Centralized Error Responses
+
+All error responses return a uniform schema with no credential leakage:
+
 ```json
 {
-  "snapshot_id": "snapshot_proj_123_20261109",
-  "target_node_id": "func:snapshot1:auth/jwt.py:TokenManager:verify_token",
-  "depth": 3
+  "error": "ErrorClass",
+  "detail": "Explanatory human-readable message",
+  "code": "ERROR_CODE_STRING"
 }
 ```
 
-**Response:** `200 OK`
-```json
-{
-  "target": "verify_token",
-  "risk_score": "MEDIUM",
-  "affected_nodes_count": 4,
-  "affected_callers": [
-    {"id": "func:snapshot1:api/routes.py:login_endpoint", "file": "api/routes.py", "line": 40}
-  ],
-  "affected_tests": [
-    {"id": "test:snapshot1:tests/test_auth.py:test_verify_token_valid", "file": "tests/test_auth.py"}
-  ],
-  "graph_traversal_path": "verify_token <- [CALLS] - login_endpoint"
-}
-```
-
-### `POST /assistant/ask`
-Asks an explainable question to the GraphTrace AI reasoning engine. Context is retrieved via GraphRAG, with strict citation of line numbers and nodes.
-
-* **Request Body**:
-```json
-{
-  "snapshot_id": "snapshot_proj_123_20261109",
-  "question": "Where is token verification handled and what calls it?"
-}
-```
-
-**Response:** `200 OK`
-```json
-{
-  "answer": "Token verification is handled by `verify_token` in `auth/jwt.py` (lines 45-62). It is called by `login_endpoint` in `api/routes.py` (line 40) and tested in `tests/test_auth.py` (lines 15-28).",
-  "citations": [
-    {
-      "node_id": "func:snapshot1:auth/jwt.py:TokenManager:verify_token",
-      "source_file": "auth/jwt.py",
-      "start_line": 45,
-      "end_line": 62
-    }
-  ],
-  "subgraph_nodes": ["func:snapshot1:auth/jwt.py:TokenManager:verify_token", "func:snapshot1:api/routes.py:login_endpoint"]
-}
-```
+### Standard Error Codes
+| Code | HTTP Status | Description |
+| :--- | :---: | :--- |
+| `HTTP_400` | 400 | Malformed query or client request. |
+| `INVALID_ARGUMENT` | 400 | Parameter boundary violation or unallowed relationship type. |
+| `PATH_SECURITY_VIOLATION` | 400 | Archive entry attempted directory traversal or absolute path escape. |
+| `ZIP_EXTRACTION_ERROR` | 400 | Archive extraction violated size limits or contained unsafe links. |
+| `HTTP_404` | 404 | Target snapshot or entity was not found. |
+| `REQUEST_VALIDATION_ERROR`| 422 | Request body or query parameter failed Pydantic schema validation. |
+| `DATABASE_UNAVAILABLE` | 503 | Neo4j service is unreachable or disconnected. |
+| `DATABASE_QUERY_ERROR` | 500 | Cypher transaction or query execution failed. |
+| `INTERNAL_SERVER_ERROR` | 500 | Unexpected internal application failure. |

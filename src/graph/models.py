@@ -59,6 +59,18 @@ class GraphSnapshotInfo(BaseModel):
     error_message: Optional[str] = None
 
 
+class RepositoryInfo(BaseModel):
+    """
+    Metadata describing a repository stored in Neo4j.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    repository_id: str
+    name: str
+    created_at: Optional[str] = None
+    snapshot_count: int = 0
+
+
 class EntityGraphNode(BaseModel):
     """
     Detailed representation of a code symbol node retrieved from Neo4j.
@@ -73,6 +85,7 @@ class EntityGraphNode(BaseModel):
     start_line: Optional[int] = None
     end_line: Optional[int] = None
     symbol_key: Optional[str] = None
+    snapshot_id: Optional[str] = None
     docstring: Optional[str] = None
     properties: Dict[str, Any] = Field(default_factory=dict)
 

@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-09
+
+### Added
+- **Milestone 2.1: FastAPI Application & Backend API Layer**:
+  - `src/api/main.py`: Production-grade local FastAPI application configured with async `lifespan` context manager, strict localhost CORS policy (`3000`, `5173`, `8000`), request latency logging middleware, and centralized exception handling with zero credential leakage.
+  - `src/services/pipeline_service.py`: `PipelineService` coordinating end-to-end repository ingestion (ZIP archive extraction -> manifest auditing -> Tree-sitter AST parsing -> snapshot-wide symbol resolution -> batch Neo4j UNWIND persistence -> snapshot status transition).
+  - `src/api/dependencies.py`: Request-scoped FastAPI dependency providers for `Neo4jDriverFactory`, `Neo4jRepository`, `GraphReader`, `TraversalService`, and `PipelineService`.
+  - `src/api/schemas/request.py`: Pydantic request models (`EntityFilterParams`, `DependencyFilterParams`, `PathFindingParams`, `CycleDetectionParams`).
+  - `src/api/schemas/response.py`: Immutable response DTOs (`HealthResponse`, `RepositoryResponse`, `SnapshotResponse`, `SnapshotMetricsResponse`, `EntityDetailResponse`, `PaginatedEntitiesResponse`, `CallerItemResponse`, `CalleeItemResponse`, `DependencyGraphResponse`, `PathFindingResponse`, `CycleDetectionResponse`, `ClassHierarchyResponse`, `PipelineUploadResponse`, `ErrorResponse`).
+  - `src/api/routes/health.py`: `GET /api/v1/health` verifying application status and Neo4j connectivity readiness.
+  - `src/api/routes/repositories.py`: `POST /api/v1/repositories/upload` (ZIP upload and end-to-end pipeline execution), `GET /api/v1/repositories`, and `GET /api/v1/repositories/{repository_id}/snapshots`.
+  - `src/api/routes/snapshots.py`: `GET /api/v1/snapshots/{snapshot_id}/metrics` and `GET /api/v1/snapshots/{snapshot_id}/entities` (paginated, queryable by type, name, file).
+  - `src/api/routes/entities.py`: `GET /api/v1/entities/{entity_id}` (detail), `GET /api/v1/entities/{entity_id}/dependencies` (multi-hop traversal), `GET /api/v1/entities/{entity_id}/callers`, `GET /api/v1/entities/{entity_id}/callees`, and `GET /api/v1/entities/{entity_id}/hierarchy`.
+  - `src/api/routes/traversal.py`: `GET /api/v1/traversal/path` (directed path search) and `GET /api/v1/traversal/cycles` (cyclic dependency detection).
+  - `src/api/routes/__init__.py`: API v1 router aggregator.
+  - `tests/unit/test_api_routes.py`: 22 unit tests for routes, validation, dependency overrides, and exception handlers.
+  - `tests/integration/test_api_live_integration.py`: 9 live integration tests against running Neo4j Community Edition covering upload, indexing, entity filtering, callers, callees, traversal, hierarchy, and cycle detection.
+  - Automated test suite expanded to 155 passing tests (100% pass rate, 0 warnings).
+
 ### Security & Reliability Hardening
 - **Neo4j Persistence Final Correction Pass**:
   - Verified relationship property uniqueness constraints are supported in installed Neo4j Community Edition 2026.10.2; added 6 named relationship uniqueness constraints on `id` in `src/graph/schema.py` (`constraint_rel_calls_id`, `constraint_rel_imports_id`, `constraint_rel_extends_id`, `constraint_rel_defines_id`, `constraint_rel_contains_id`, `constraint_rel_contains_method_id`).
