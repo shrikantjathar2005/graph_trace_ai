@@ -1,0 +1,135 @@
+# GraphTrace AI — Architecture Documentation
+
+## 1. System Overview
+**GraphTrace AI** is an AI-powered Software Engineering Intelligence Platform designed to build and analyze a unified **Software Knowledge Graph** from multiple software artifacts (requirements documents, system architecture, source code, test suites, and documentation).
+
+Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treats the **Software Knowledge Graph as the persistent source of truth**. The Large Language Model (LLM) functions exclusively as an **explanation and reasoning layer** that articulates graph-retrieved evidence, rather than hallucinating facts about a repository.
+
+```
++-----------------------------------------------------------------------------------+
+|                        Presentation & Visualization Layer                         |
+|     (Interactive Graph Explorer, Traceability Matrix, Change Impact View, Chat)   |
++-----------------------------------------------------------------------------------+
+                                          |
+                                     HTTP / JSON
+                                          v
++-----------------------------------------------------------------------------------+
+|                                     API Layer                                     |
+|    - Repository Ingestion Endpoints                                               |
+|    - Graph Query & Traversal Endpoints                                            |
+|    - Traceability & Change Impact Endpoints                                       |
+|    - Explainable AI Assistant Endpoints                                           |
++-----------------------------------------------------------------------------------+
+                                          |
+                                          v
++-----------------------------------------------------------------------------------+
+|                                   Service Layer                                   |
+|    - IngestionPipelineService (Coordinates unzipping, filtering, manifest)       |
+|    - ParsingOrchestratorService (Coordinates multi-artifact extractors)           |
+|    - GraphSyncService (Entity resolution, batch node/edge creation)               |
+|    - TraceabilityService (Requirement -> Code -> Test traversal paths)           |
+|    - ChangeImpactService (Upstream/downstream blast radius calculation)           |
+|    - ReasoningService (GraphRAG context assembly & LLM prompt synthesis)          |
++-----------------------------------------------------------------------------------+
+              |                                          |
+              v                                          v
++-----------------------------+            +-----------------------------+
+|        Parser Layer         |            |         Graph Layer         |
+|  - CodeParser (Tree-sitter) |            |  - Node & Edge Definitions  |
+|  - DocParser (Markdown/API) |            |  - Cypher Query Builders    |
+|  - RequirementParser (SRS)  |            |  - Graph Traversal Engine   |
+|  - TestParser (Unit tests)  |            |  - Subgraph Extractors      |
++-----------------------------+            +-----------------------------+
+              |                                          |
+              v                                          v
++-----------------------------------------------------------------------------------+
+|                                 Integration Layer                                 |
+|    - Neo4jClient (Graph database driver, connection pooling, transactions)        |
+|    - LLMClient (Multi-provider interface: Gemini, Anthropic, OpenAI, Local/Ollama) |
+|    - VectorStoreClient (Optional hybrid embeddings for semantic text search)      |
++-----------------------------------------------------------------------------------+
+                                          |
+                                          v
++-----------------------------------------------------------------------------------+
+|                               Infrastructure Layer                                |
+|    - Settings / Environment Configuration                                         |
+|    - Structured Logging & Audit Trails                                            |
+|    - File Storage & Snapshot Directory Manager                                    |
+|    - Provenance & Evidence Verification Helpers                                   |
++-----------------------------------------------------------------------------------+
+                                          |
+                                          v
++-----------------------------------------------------------------------------------+
+|                                   Domain Layer                                    |
+|    - Core Entities: Artifact, Node, Edge, Provenance, RepositorySnapshot           |
+|    - Value Objects: LineSpan, ExtractionConfidence, RelationshipType              |
+|    - Business Rules: Provenance integrity, determinism guarantees                 |
++-----------------------------------------------------------------------------------+
+```
+
+---
+
+## 2. Layer Responsibilities & Boundaries
+
+### 2.1 API Layer (`src/api`)
+- Handles HTTP requests and responses using FastAPI.
+- Validates request payloads with Pydantic schemas.
+- Maps domain and service errors to standard HTTP status codes.
+- No business logic or Cypher queries are written here.
+
+### 2.2 Domain Layer (`src/domain`)
+- Defines core entities: `Artifact`, `SourceFile`, `CodeSymbol`, `Requirement`, `TestCase`, `GraphNode`, `GraphEdge`, and `ProvenanceMetadata`.
+- Contains zero dependencies on external frameworks or database drivers.
+- Enforces strict invariants: every relationship must carry provenance (source file, line span, snapshot ID, extraction method).
+
+### 2.3 Service Layer (`src/services`)
+- Implements use cases and business workflows.
+- Coordinates between parsers, graph storage, and reasoning components.
+- Examples:
+  - `IngestionService`: Unpacks repositories, filters out noise (e.g. `node_modules`, `venv`, secrets), generates file manifests.
+  - `TraceabilityService`: Finds complete paths connecting a requirement to implementing classes, calling functions, and validating unit tests.
+  - `ChangeImpactService`: Performs BFS/DFS graph traversal to compute potential blast radius when a file or function changes.
+
+### 2.4 Parser Layer (`src/parsers`)
+- Implements Tree-sitter and AST-based parsers to extract code symbols (modules, classes, methods, imports, function calls, inheritance).
+- Extracts requirements from structured SRS / markdown documents.
+- Extracts test definitions and test-to-symbol assertions.
+- Maps all extracted items into normalized domain models with exact line spans.
+
+### 2.5 Graph Layer (`src/graph`)
+- Translates normalized domain models into graph structures.
+- Generates parameterized Cypher queries for Neo4j.
+- Executes graph algorithms (reachability, pathfinding, dependency depth).
+- Never leaks raw Cypher into higher layers.
+
+### 2.6 Integration Layer (`src/integrations`)
+- Encapsulates third-party infrastructure:
+  - Neo4j database connection pools and session management.
+  - LLM providers using an abstract provider interface (easy swapping between Gemini, Anthropic, Ollama, etc.).
+  - Vector store / embedding models for hybrid GraphRAG search.
+
+### 2.7 Infrastructure Layer (`src/infrastructure`)
+- Configuration management (`pydantic-settings`).
+- Centralized structured logging.
+- File system helpers, temporary snapshot storage, and security sanitization (detecting secrets/keys).
+
+---
+
+## 3. Team Member Division of Responsibilities
+
+| Role | Domain Focus | Primary Modules |
+| :--- | :--- | :--- |
+| **Member 1** | Artifact Intelligence | `src/parsers` (Code, SRS, Architecture, Tests, Documentation) |
+| **Member 2** | Knowledge Graph Engine | `src/graph`, `src/integrations/neo4j` (Schema, Ingestion, Node/Edge creation, Entity Resolution) |
+| **Member 3** | Intelligence & Reasoning | `src/services/reasoning`, `src/services/traceability`, `src/services/impact` (GraphRAG, LLM Grounding, Cypher Traversal) |
+| **Member 4** | Frontend & Visualization | `public/`, UI Components, Graph Visualization, Interactive Traceability & Impact Views |
+
+---
+
+## 4. Key Architectural Guarantees
+
+1. **Grounded Provenance**: An edge in the graph is never created without evidence. Inferred relationships are explicitly tagged as `inferred` with a confidence score and never portrayed as deterministic facts.
+2. **Defensible Simplicity**: Implemented as a clean **Modular Monolith** in Python + FastAPI + Neo4j. No microservices or message broker overhead without an explicit technical need.
+3. **Pluggable & Scalable**:
+   - New languages are added by providing a new Tree-sitter parser adapter in `src/parsers/code/`.
+   - New LLM backends are added by implementing the `LLMProvider` interface in `src/integrations/llm/`.

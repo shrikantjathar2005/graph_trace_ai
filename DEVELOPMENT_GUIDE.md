@@ -1,0 +1,137 @@
+# GraphTrace AI — Development & Engineering Guide
+
+This guide describes local development, testing, coding standards, and debugging procedures for GraphTrace AI.
+
+---
+
+## 1. Prerequisites & Environment Setup
+
+* **Python**: Python 3.11+ (Python 3.14+ supported)
+* **Neo4j**: Neo4j 5.x Community or Enterprise (Local or Docker container)
+* **Node.js**: (Optional for frontend tooling if using Next.js, or serve `public/` directly)
+
+### Local Virtual Environment
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### Neo4j via Docker
+```bash
+docker run -d \
+  --name graphtrace-neo4j \
+  -p 7474:7474 -p 7687:7687 \
+  -e NEO4J_AUTH=neo4j/graphtrace_password \
+  neo4j:5-community
+```
+
+---
+
+## 2. Directory Structure
+
+```
+GRAPH_TRACE_AI/
+|-- API_DOCUMENTATION.md           # API endpoint specifications
+|-- ARCHITECTURE.md                # System architecture & layers
+|-- DATABASE_SCHEMA.md             # Neo4j labels, edges, and provenance
+|-- DEVELOPMENT_GUIDE.md           # This development manual
+|-- MODULE_GUIDE.md                # Component interactions & team roles
+|-- README.md                      # Overview & quickstart
+|-- decisions/                     # Architecture Decision Records (ADRs)
+|   `-- 0001-engineering-standards-and-architecture.md
+|-- docs/                          # Project documentation & background
+|-- Documentation/                 # Academic PDFs (Synopsis, Member roles, Papers)
+|-- public/                        # Frontend UI (HTML, CSS, JS)
+|-- src/                           # Backend application source code
+|   |-- api/                       # HTTP routes & schemas (FastAPI)
+|   |-- domain/                    # Core domain entities & business rules
+|   |-- services/                  # Application orchestrators & use cases
+|   |-- parsers/                   # Artifact extractors (Code, SRS, Tests, Docs)
+|   |-- graph/                     # Knowledge graph builder & queries
+|   |-- integrations/              # Neo4j driver, LLM client adapters
+|   `-- infrastructure/           # Config, logging, file management
+`-- tests/                         # Test suites
+    |-- unit/                      # Individual module & parser tests
+    |-- integration/               # Pipeline & graph persistence tests
+    `-- fixtures/                  # Controlled sample repository fixtures
+```
+
+---
+
+## 3. Mandatory Coding Standards
+
+### Docstrings (Rule 2)
+Every important class and public function must have a docstring documenting:
+1. **What**: The purpose and behavior of the component.
+2. **Why**: The architectural reason it exists.
+3. **Inputs**: Expected parameters with types.
+4. **Returns**: Return value and structure with types.
+5. **Side Effects**: DB writes, file mutations, network calls.
+6. **Exceptions**: Possible errors or exceptions raised.
+
+#### Example Docstring Format:
+```python
+def extract_symbols(self, file_path: Path, source_code: str) -> ExtractedFileArtifact:
+    """
+    Parses a Python source file using Tree-sitter to extract classes, functions, and imports.
+
+    Why:
+        Provides the deterministic structural code entities needed by the Knowledge Graph Engine
+        to populate :Class and :Function nodes with exact source coordinate provenance.
+
+    Args:
+        file_path (Path): Relative path of the file within the repository snapshot.
+        source_code (str): Raw string content of the source file.
+
+    Returns:
+        ExtractedFileArtifact: Structured container with lists of extracted symbols and imports.
+
+    Side Effects:
+        None (pure parsing function).
+
+    Raises:
+        ParserSyntaxError: If the source code cannot be tokenized or contains fatal syntax errors.
+    """
+```
+
+### Inline Comments
+Comments must explain **WHY** a decision was made (e.g. handling recursion limits, resolving ambiguous imports), not just repeat what the code obviously does.
+
+### Type Hints
+All function signatures and class attributes must use strict Python type hints (`from typing import Optional, List, Dict`).
+
+---
+
+## 4. Running Tests & Quality Verification
+
+```bash
+# Run all unit and integration tests
+pytest
+
+# Run tests with coverage report
+pytest --cov=src --cov-report=term-missing
+
+# Run type checking
+mypy src
+
+# Run linter
+ruff check src
+```
+
+---
+
+## 5. Academic Explainability Reporting (Rule 9)
+
+Whenever completing a significant milestone or feature, submit a report answering:
+1. What was implemented?
+2. Why was it necessary?
+3. Which files were created or modified?
+4. What is each file responsible for?
+5. How does the functionality work internally?
+6. How do the modules interact?
+7. What technical decisions were made and why?
+8. What alternatives were considered?
+9. How was the implementation tested?
+10. What are the current limitations?
+*Include a simple execution flow that a student can explain to a project guide.*
