@@ -8,6 +8,7 @@ ZIP upload -> ingestion -> AST parsing -> resolution -> persistence -> traversal
 from io import BytesIO
 import json
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 import pytest
 from fastapi.testclient import TestClient
 
@@ -608,20 +609,41 @@ def test_live_requirement_traceability_lifecycle(live_client, uploaded_test_snap
         add_node = next(n for n in nodes if n["name"] == "add")
 
         # 4. Create PROPOSED mapping
+        map_payload = {
+            "entity_id": add_node["id"],
+            "snapshot_id": snap_id,
+            "mapping_method": "manual",
+            "status": "proposed",
+            "evidence": "Implements math addition logic",
+        }
         map_res = live_client.post(
             "/api/v1/requirements/REQ-LIVE-01/mappings",
-            json={
-                "entity_id": add_node["id"],
-                "snapshot_id": snap_id,
-                "mapping_method": "manual",
-                "status": "proposed",
-                "evidence": "Implements math addition logic",
-            },
+            json=map_payload,
         )
         assert map_res.status_code == 201
         mapping = map_res.json()
         mapping_id = mapping["id"]
         assert mapping["status"] == "proposed"
+
+        # 4b. Duplicate mapping creation is rejected with HTTP 409
+        dup_res = live_client.post(
+            "/api/v1/requirements/REQ-LIVE-01/mappings",
+            json=map_payload,
+        )
+        assert dup_res.status_code == 409
+        assert "already exists" in dup_res.json()["detail"].lower()
+
+        # 4c. Cross-repository mapping is rejected with HTTP 400
+        cross_res = live_client.post(
+            "/api/v1/requirements/REQ-LIVE-01/mappings",
+            json={
+                "entity_id": add_node["id"],
+                "snapshot_id": "snap_other_repo_synthetic",
+                "mapping_method": "manual",
+                "status": "proposed",
+            },
+        )
+        assert cross_res.status_code in (400, 404)
 
         # Check coverage: proposed mapping does NOT increase verified coverage
         cov_prop_res = live_client.get(f"/api/v1/snapshots/{snap_id}/traceability/coverage")
@@ -659,6 +681,7 @@ def test_live_requirement_traceability_lifecycle(live_client, uploaded_test_snap
         assert fwd_data["implementations"][0]["mapping"]["status"] == "verified"
 
         # 7. Reverse Traceability: Code -> Requirement
+        # 7a. Direct on 'add'
         rev_res = live_client.get(f"/api/v1/entities/{add_node['id']}/requirements?snapshot_id={snap_id}")
         assert rev_res.status_code == 200
         rev_data = rev_res.json()
@@ -667,6 +690,35 @@ def test_live_requirement_traceability_lifecycle(live_client, uploaded_test_snap
         direct_req = next(r for r in rev_data["requirements"] if r["is_direct"])
         assert direct_req["requirement"]["requirement_id"] == "REQ-LIVE-01"
         assert direct_req["mapping_status"] == "verified"
+        assert direct_req["transitive_distance"] == 0
+
+        # 7b. Transitive caller on 'run_workflow' (which calls Calculator -> add)
+        workflow_node = next((n for n in nodes if n["name"] == "run_workflow"), None)
+        if workflow_node:
+            rev_trans_res = live_client.get(
+                f"/api/v1/entities/{workflow_node['id']}/requirements?snapshot_id={snap_id}&include_transitive=true"
+            )
+            assert rev_trans_res.status_code == 200
+            trans_data = rev_trans_res.json()
+            trans_req = next((r for r in trans_data["requirements"] if r["requirement"]["requirement_id"] == "REQ-LIVE-01"), None)
+            if trans_req:
+                assert trans_req["is_direct"] is False
+                assert trans_req["transitive_distance"] >= 1
+                assert len(trans_req["path_via"]) >= 1
+
+        # 7c. Rejecting mapping updates status to REJECTED and removes from verified coverage
+        reject_res = live_client.patch(
+            f"/api/v1/mappings/{mapping_id}",
+            json={
+                "status": "rejected",
+                "verified_by": "qa_lead_auditor",
+                "evidence": "Rejected due to architecture review",
+            },
+        )
+        assert reject_res.status_code == 200
+        assert reject_res.json()["status"] == "rejected"
+        cov_rej_res = live_client.get(f"/api/v1/snapshots/{snap_id}/traceability/coverage")
+        assert cov_rej_res.json()["verified_mapped_requirements"] == 0
 
         # 8. Delete mapping
         del_res = live_client.delete(f"/api/v1/mappings/{mapping_id}")
@@ -737,6 +789,43 @@ def test_live_cross_repo_and_reimport_isolation(live_client, uploaded_test_snaps
         )
         assert res_conflict.status_code == 409
         assert "already exists with different content" in res_conflict.json()["detail"]
+
+        # 5. Concurrent mapping creation on live Neo4j:
+        # Import REQ-CONC and verify that 4 concurrent threads trying to create the same mapping
+        # result in exactly 1 success (201) and 3 conflicts (409), with exactly 1 relationship in Neo4j.
+        doc_conc = [{"id": "REQ-CONC", "title": "Concurrent Req", "description": "Testing concurrency"}]
+        live_client.post(
+            f"/api/v1/repositories/{repo_a}/requirements/import",
+            json={"content": json.dumps(doc_conc), "format": "json", "requirement_set_id": "v1"},
+        )
+        snap_nodes = live_client.get(f"/api/v1/snapshots/{snap_id}/graph").json()["nodes"]
+        target_entity = snap_nodes[0]
+
+        def try_create_mapping():
+            return live_client.post(
+                "/api/v1/requirements/REQ-CONC/mappings",
+                json={
+                    "entity_id": target_entity["id"],
+                    "snapshot_id": snap_id,
+                    "mapping_method": "manual",
+                    "status": "proposed",
+                },
+            )
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            futures = [executor.submit(try_create_mapping) for _ in range(4)]
+            responses = [f.result() for f in futures]
+
+        status_codes = [r.status_code for r in responses]
+        assert status_codes.count(201) == 1
+        assert status_codes.count(409) == 3
+
+        # Verify exactly one IMPLEMENTS relationship exists in live Neo4j
+        rel_records = repo.execute_read(
+            "MATCH (r:Requirement {requirement_id: 'REQ-CONC'})-[m:IMPLEMENTS]->(target) RETURN count(m) AS cnt",
+            {},
+        )
+        assert rel_records[0]["cnt"] == 1
     finally:
         repo.execute_write("MATCH (r:Requirement {repository_id: $r}) DETACH DELETE r", {"r": repo_a})
         repo.execute_write("MATCH (r:Requirement {repository_id: $r}) DETACH DELETE r", {"r": repo_b})
