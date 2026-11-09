@@ -94,8 +94,11 @@ class ImpactAnalyzer:
         target_end = target_meta.get("end_line")
 
         # 3. Construct and execute reverse dependency Cypher traversal
-        query = queries.build_impact_analysis_query(validated_types, safe_depth)
-        query_limit = min(safe_limit * 10, 5000)
+        query = queries.build_impact_analysis_query(
+            validated_types,
+            safe_depth,
+            target_label=target_type if target_type != "Entity" else None,
+        )
 
         records = self.repository.execute_read(
             query,
@@ -103,7 +106,7 @@ class ImpactAnalyzer:
                 "snapshot_id": filter_opts.snapshot_id,
                 "target_entity_id": target_entity_id,
                 "deterministic_only": deterministic_only,
-                "query_limit": query_limit,
+                "max_entities": safe_limit,
             },
         )
 
@@ -149,11 +152,12 @@ class ImpactAnalyzer:
                 if ev.relationship_nature != "deterministic" or ev.resolution_status != "deterministic":
                     has_heuristic = True
 
-            # Since results are ordered by depth ASC, the first time we see impacted_id
-            # corresponds to its minimum discovered impact depth and shortest representative path.
+            # Since the Cypher query groups by impacted entity and collects the shortest
+            # path ordered by depth ASC, each returned record is unique and represents
+            # the minimum discovered depth and shortest representative path.
             if impacted_id not in seen_entities:
                 if len(seen_entities) >= safe_limit:
-                    continue
+                    break
 
                 if path_depth > max_depth_reached:
                     max_depth_reached = path_depth
@@ -166,6 +170,7 @@ class ImpactAnalyzer:
                     cat = ImpactCategory.TRANSITIVE
 
                 rep_path = tuple(n["id"] for n in path_nodes)
+                intermediate_ids = rep_path[1:-1]
                 traversed_types = tuple(sorted(set(e.relationship_type for e in path_evidence)))
 
                 entity = ImpactedEntity(
@@ -183,6 +188,7 @@ class ImpactAnalyzer:
                     relationship_nature="heuristic" if has_heuristic else "deterministic",
                     resolution_status="heuristic" if has_heuristic else "deterministic",
                     representative_path=rep_path,
+                    intermediate_entities=intermediate_ids,
                     evidence=tuple(path_evidence),
                 )
                 seen_entities[impacted_id] = entity

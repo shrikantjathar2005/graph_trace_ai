@@ -906,6 +906,96 @@ def test_get_entity_impact_invalid_relationship_type(client, mock_reader, mock_i
     assert "Unsupported impact relationship type" in response.json()["detail"]
 
 
+def test_get_entity_impact_path_like_id_and_intermediate_entities(client, mock_reader, mock_impact_analyzer):
+    """Verifies that entity IDs containing nested forward slashes route correctly and return intermediate entities."""
+    nested_id = "func:snap1:src/core/utils/helper.py:FormatHandler.process"
+    mock_reader.get_snapshot.return_value = GraphSnapshotInfo(
+        snapshot_id="snap1",
+        repository_id="repo1",
+        repository_name="test_repo",
+        content_hash="abc",
+        status=SnapshotStatus.COMPLETED,
+        created_at="2026-11-09T12:00:00Z",
+    )
+    mock_impact_analyzer.analyze_impact.return_value = ImpactAnalysisResult(
+        target_entity_id=nested_id,
+        target_name="process",
+        target_type="Method",
+        snapshot_id="snap1",
+        max_depth_requested=3,
+        total_impacted=1,
+        direct_impact_count=0,
+        transitive_impact_count=1,
+        transitive_entities=(
+            ImpactedEntity(
+                entity_id="func:snap1:src/main.py:run",
+                name="run",
+                type="Function",
+                depth=2,
+                category=ImpactCategory.TRANSITIVE,
+                representative_path=(
+                    "func:snap1:src/main.py:run",
+                    "func:snap1:src/intermediate.py:step",
+                    nested_id,
+                ),
+                intermediate_entities=("func:snap1:src/intermediate.py:step",),
+            ),
+        ),
+        all_entities=(
+            ImpactedEntity(
+                entity_id="func:snap1:src/main.py:run",
+                name="run",
+                type="Function",
+                depth=2,
+                category=ImpactCategory.TRANSITIVE,
+                representative_path=(
+                    "func:snap1:src/main.py:run",
+                    "func:snap1:src/intermediate.py:step",
+                    nested_id,
+                ),
+                intermediate_entities=("func:snap1:src/intermediate.py:step",),
+            ),
+        ),
+    )
+
+    response = client.get(f"/api/v1/entities/{nested_id}/impact?snapshot_id=snap1")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["target_entity_id"] == nested_id
+    assert len(data["transitive_entities"]) == 1
+    transitive = data["transitive_entities"][0]
+    assert transitive["entity_id"] == "func:snap1:src/main.py:run"
+    assert transitive["intermediate_entities"] == ["func:snap1:src/intermediate.py:step"]
+
+
+def test_get_entity_impact_include_heuristic_param(client, mock_reader, mock_impact_analyzer):
+    """Verifies that include_heuristic=true is passed through to analyzer."""
+    mock_reader.get_snapshot.return_value = GraphSnapshotInfo(
+        snapshot_id="snap1",
+        repository_id="repo1",
+        repository_name="test_repo",
+        content_hash="abc",
+        status=SnapshotStatus.COMPLETED,
+        created_at="2026-11-09T12:00:00Z",
+    )
+    mock_impact_analyzer.analyze_impact.return_value = ImpactAnalysisResult(
+        target_entity_id="func:snap1:app.py:target",
+        target_name="target",
+        target_type="Function",
+        snapshot_id="snap1",
+        max_depth_requested=3,
+        total_impacted=0,
+    )
+
+    response = client.get(
+        "/api/v1/entities/func:snap1:app.py:target/impact?snapshot_id=snap1&include_heuristic=true"
+    )
+    assert response.status_code == 200
+    call_args = mock_impact_analyzer.analyze_impact.call_args
+    filter_arg = call_args[1]["filter_opts"]
+    assert filter_arg.include_heuristic is True
+
+
 
 # ==================== Traversal Routes Tests ====================
 

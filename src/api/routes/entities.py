@@ -290,6 +290,7 @@ def _map_impacted_entity(ent: ImpactedEntity) -> ImpactedEntityResponse:
         relationship_nature=ent.relationship_nature,
         resolution_status=ent.resolution_status,
         representative_path=list(ent.representative_path),
+        intermediate_entities=list(ent.intermediate_entities),
         evidence=[_map_impact_evidence(ev) for ev in ent.evidence],
     )
 

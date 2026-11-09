@@ -268,6 +268,10 @@ async function fetchEntityInspectorData(entityId) {
   selectedEntitySource = null;
   selectedEntitySourceLoading = isLiveMode() && Boolean(activeSnapshotId);
   selectedEntitySourceError = null;
+  selectedEntityImpact = null;
+  selectedEntityImpactLoading = false;
+  selectedEntityImpactError = null;
+  activeImpactHighlight = null;
 
   if (!isLiveMode()) return;
   try {
@@ -1105,7 +1109,7 @@ function impactPage() {
           <div style="flex:2;min-width:220px;">
             <label class="select-label" for="page-impact-target">Target Component</label>
             <select id="page-impact-target" class="filter-select" style="width:100%;">
-              ${optionsNodes.slice(0, 50).map(n => `<option value="${n.id}" ${n.id === selected ? "selected" : ""}>${esc(n.name)} (${esc(n.type)}) - ${esc(n.path || '')}</option>`).join("")}
+              ${optionsNodes.slice(0, 500).map(n => `<option value="${n.id}" ${n.id === selected ? "selected" : ""}>${esc(n.name)} (${esc(n.type)}) - ${esc(n.path || '')}</option>`).join("")}
             </select>
           </div>
           <div style="flex:1;min-width:110px;">
@@ -1135,6 +1139,16 @@ function impactPage() {
         <div class="panel"><div class="panel-body"><div class="source-unavailable"><span>⚠️ ${esc(pageImpactError)}</span></div></div></div>
       ` : pageImpactResult ? `
         <div class="panel"><div class="panel-body">${generateImpactResultsHTML(pageImpactResult)}</div></div>
+      ` : isLiveMode() ? `
+        <div class="panel">
+          <div class="panel-body">
+            <div style="text-align:center;padding:24px;">
+              <h3 style="margin-bottom:8px;">Ready to Analyze Impact</h3>
+              <p class="tiny-muted" style="margin-bottom:16px;">Target: <b>${esc(node ? node.name : selected)}</b>. Click below to compute incoming dependency paths from live Neo4j data.</p>
+              <button class="button button-dark button-small" data-action="run-page-impact">⚡ Run Impact Analysis</button>
+            </div>
+          </div>
+        </div>
       ` : `
         <div class="two-col">
           <section class="panel">
@@ -1977,6 +1991,17 @@ function attach() {
   if (view === "impact") {
     const mount = $("#page-impact-results-mount");
     if (mount) wireImpactEvents(mount);
+
+    const targetSelect = $("#page-impact-target");
+    if (targetSelect) {
+      targetSelect.addEventListener("change", () => {
+        selected = targetSelect.value;
+        pageImpactResult = null;
+        pageImpactError = null;
+        activeImpactHighlight = null;
+        render("impact");
+      });
+    }
   }
   if (view === "assistant") wireAssistant();
 }

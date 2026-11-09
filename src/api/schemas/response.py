@@ -301,6 +301,7 @@ class ImpactedEntityResponse(BaseModel):
     relationship_nature: str = "deterministic"
     resolution_status: str = "deterministic"
     representative_path: List[str] = Field(default_factory=list)
+    intermediate_entities: List[str] = Field(default_factory=list)
     evidence: List[ImpactEvidenceResponse] = Field(default_factory=list)
 
 

@@ -537,8 +537,16 @@ Retrieves superclass and subclass inheritance trees for a class entity.
 ### `GET /api/v1/entities/{entity_id}/impact`
 Performs deterministic change impact analysis to identify components potentially affected when modifying the target function, method, class, or module. Traverses reverse incoming dependency relationships (`CALLS`, `IMPORTS`, `EXTENDS`).
 
+> **Deterministic Potential Blast Radius vs Guaranteed Breakage**:
+> Results represent *potentially affected components* discovered through statically resolved knowledge graph links. The engine does NOT predict guaranteed runtime breakage or speculative probabilities of failure. Confidence values (0.0 to 1.0) reflect AST extraction certainty (e.g. 1.0 for verified static definitions).
+
+> **Cypher Construction & Parameterization Guarantees**:
+> - Range bounds in variable-length relationship patterns (`*1..{safe_depth}`) are structural Cypher literals clamped strictly to [1, 10] via `clamp_depth()` because Cypher grammar prohibits parameterizing range bounds. Relationship types are validated against an immutable schema allowlist.
+> - All entity IDs, snapshot IDs, limits (`$max_entities`), and filtering flags (`$deterministic_only`) are strictly parameterized.
+> - Deduplication is performed inside Cypher by grouping on `impacted` and collecting the shortest path (`head(collect(path))`), ensuring `LIMIT $max_entities` applies to distinct impacted entities, never raw path records. Multi-path entities do not crowd out other impacted symbols.
+
 * **Path Parameters**:
-  - `entity_id` *(string, required, path-encoded)*: Unique snapshot-qualified target entity ID.
+  - `entity_id` *(string, required, path-encoded)*: Unique snapshot-qualified target entity ID. Supports nested forward slashes (e.g. `func:snap1:pkg/sub/module.py:run`).
 * **Query Parameters**:
   - `snapshot_id` *(string, optional)*: Snapshot ID (inferred from entity metadata if omitted).
   - `max_depth` *(int, default 3, min 1, max 10)*: Maximum reverse path length.
@@ -546,7 +554,7 @@ Performs deterministic change impact analysis to identify components potentially
   - `relationship_types` *(list/comma-separated, default `CALLS,IMPORTS,EXTENDS`)*: Allowed dependency types.
   - `include_heuristic` *(bool, default false)*: Whether to include inferred/heuristic relationships.
 * **Status Codes**:
-  - `200 OK`: Impact analysis results with direct, transitive, and heuristic entities, minimum depth, and representative paths.
+  - `200 OK`: Impact analysis results with direct, transitive, and heuristic entities, minimum depth, intermediate entities, and representative paths.
   - `400 Bad Request`: Disallowed relationship type or snapshot is not in `completed` state.
   - `404 Not Found`: Target entity or snapshot not found.
   - `422 Unprocessable Content`: `max_depth` or `max_entities` out of valid bounds.
@@ -586,6 +594,7 @@ Performs deterministic change impact analysis to identify components potentially
         "func:snap_1:routes.py:login",
         "func:snap_1:auth.py:verify_token"
       ],
+      "intermediate_entities": [],
       "evidence": [
         {
           "relationship_id": "rel_call_1",
@@ -625,6 +634,9 @@ Performs deterministic change impact analysis to identify components potentially
         "func:snap_1:app.py:main",
         "func:snap_1:routes.py:login",
         "func:snap_1:auth.py:verify_token"
+      ],
+      "intermediate_entities": [
+        "func:snap_1:routes.py:login"
       ],
       "evidence": [
         {

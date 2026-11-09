@@ -61,7 +61,8 @@ class ImpactEvidence(BaseModel):
         extraction_method: AST or static resolution method that established the link.
         resolution_status: Certainty status (deterministic, ambiguous, unresolved).
         relationship_nature: Nature of the edge (deterministic, inferred, verified).
-        confidence: Confidence score (0.0 to 1.0).
+        confidence: Extraction certainty score (0.0 to 1.0, e.g. 1.0 for static AST facts;
+                    not a statistical probability of runtime failure).
         snapshot_id: Snapshot identifier.
     """
     model_config = ConfigDict(frozen=True)
@@ -101,6 +102,7 @@ class ImpactedEntity(BaseModel):
         relationship_nature: Overall nature of the dependency ('deterministic' or 'heuristic').
         resolution_status: Overall resolution status of the dependency.
         representative_path: Ordered sequence of entity IDs from this entity to the target entity.
+        intermediate_entities: Ordered sequence of intermediate entity IDs between impacted and target.
         evidence: Ordered list of evidentiary relationships connecting this entity to the target.
     """
     model_config = ConfigDict(frozen=True)
@@ -119,6 +121,7 @@ class ImpactedEntity(BaseModel):
     relationship_nature: str = "deterministic"
     resolution_status: str = "deterministic"
     representative_path: Tuple[str, ...] = ()
+    intermediate_entities: Tuple[str, ...] = ()
     evidence: Tuple[ImpactEvidence, ...] = ()
 
 

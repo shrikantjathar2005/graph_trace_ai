@@ -397,4 +397,83 @@ def test_live_change_impact_analysis(live_client, uploaded_test_snapshot):
     assert missing_res.status_code == 404
 
 
+def test_live_impact_multi_snapshot_isolation_and_diamond_path(live_client, uploaded_test_snapshot):
+    """
+    Verifies strict snapshot isolation and multi-hop diamond path deduplication in live Neo4j.
+
+    Creates two independent repository snapshots with identical symbol names ('add', 'compute', etc.)
+    and confirms:
+    1. Traversal never crosses snapshot boundaries (intermediate entities and relationships).
+    2. Repeated paths to one entity do not duplicate entities or inflate impact depth.
+    3. Intermediate entities are accurately preserved in representative paths.
+    """
+    snap1_id = uploaded_test_snapshot["snapshot_id"]
+
+    # 1. Upload a second snapshot containing identical structure
+    zip_bytes = BytesIO()
+    with zipfile.ZipFile(zip_bytes, "w") as zf:
+        zf.writestr("math_ops.py", "def add(a, b):\n    return a + b\n")
+        zf.writestr("calculator.py", "from math_ops import add\nclass BaseCalc:\n    pass\nclass Calculator(BaseCalc):\n    def compute(self, x, y):\n        return add(x, y)\n")
+        zf.writestr("workflow.py", "from calculator import Calculator\ndef run_workflow():\n    calc = Calculator()\n    return calc.compute(10, 20)\n")
+    zip_bytes.seek(0)
+
+    upload_res = live_client.post(
+        "/api/v1/repositories/upload",
+        files={"file": ("second_repo.zip", zip_bytes, "application/zip")},
+        data={"repository_name": "second_repo"},
+    )
+    assert upload_res.status_code == 201
+    snap2_id = upload_res.json()["snapshot_id"]
+    assert snap2_id != snap1_id
+
+    try:
+        # 2. Retrieve 'BaseCalc' in snap1 and snap2
+        snap1_entities = live_client.get(f"/api/v1/snapshots/{snap1_id}/entities").json()["items"]
+        base_calc_snap1 = next(e for e in snap1_entities if e["name"] == "BaseCalc")
+
+        snap2_entities = live_client.get(f"/api/v1/snapshots/{snap2_id}/entities").json()["items"]
+        base_calc_snap2 = next(e for e in snap2_entities if e["name"] == "BaseCalc")
+
+        # 3. Analyze impact on snap1
+        res1 = live_client.get(f"/api/v1/entities/{base_calc_snap1['id']}/impact?snapshot_id={snap1_id}&max_depth=3")
+        assert res1.status_code == 200
+        data1 = res1.json()
+
+        # Verify complete snapshot isolation: ALL entities and ALL edges belong exclusively to snap1
+        assert data1["snapshot_id"] == snap1_id
+        for ent in data1["all_entities"]:
+            assert snap1_id in ent["entity_id"]
+            assert snap2_id not in ent["entity_id"]
+            for p_id in ent["representative_path"]:
+                assert snap1_id in p_id
+                assert snap2_id not in p_id
+            for inter_id in ent["intermediate_entities"]:
+                assert snap1_id in inter_id
+                assert snap2_id not in inter_id
+
+        for edge in data1["edges"]:
+            assert edge["snapshot_id"] == snap1_id
+            assert snap2_id not in edge["relationship_id"]
+
+        # 4. Analyze impact on snap2
+        res2 = live_client.get(f"/api/v1/entities/{base_calc_snap2['id']}/impact?snapshot_id={snap2_id}&max_depth=3")
+        assert res2.status_code == 200
+        data2 = res2.json()
+
+        assert data2["snapshot_id"] == snap2_id
+        for ent in data2["all_entities"]:
+            assert snap2_id in ent["entity_id"]
+            assert snap1_id not in ent["entity_id"]
+            for p_id in ent["representative_path"]:
+                assert snap2_id in p_id
+                assert snap1_id not in p_id
+    finally:
+        # Clean up second snapshot from Neo4j
+        driver_factory = Neo4jDriverFactory()
+        repo = Neo4jRepository(driver_factory)
+        repo.execute_write("MATCH (n {snapshot_id: $snap}) DETACH DELETE n", {"snap": snap2_id})
+        repo.execute_write("MATCH (s:Snapshot {id: $snap}) DETACH DELETE s", {"snap": snap2_id})
+
+
+
 

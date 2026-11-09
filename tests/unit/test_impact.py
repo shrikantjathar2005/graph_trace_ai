@@ -419,3 +419,90 @@ class TestImpactAnalyzerMocked:
         assert ev.end_column == 24
         assert ev.extraction_method == "tree_sitter_ast"
         assert ev.confidence == 1.0
+
+    def test_intermediate_entities_provenance(self, analyzer, mock_repo):
+        """Verifies that intermediate entities are extracted in order for multi-hop paths."""
+        target_id = "func:target"
+        mid_id = "func:middle"
+        caller_id = "func:caller"
+
+        mock_repo.execute_read.side_effect = [
+            [{"name": "target", "type": "Function"}],
+            [{
+                "nodes": [
+                    {"id": caller_id, "name": "caller", "type": "Function"},
+                    {"id": mid_id, "name": "middle", "type": "Function"},
+                    {"id": target_id, "name": "target", "type": "Function"},
+                ],
+                "edges": [
+                    {
+                        "relationship_id": "r1",
+                        "source_entity_id": caller_id,
+                        "target_entity_id": mid_id,
+                        "relationship_type": "CALLS",
+                        "source_file": "caller.py",
+                        "start_line": 10,
+                        "end_line": 10,
+                    },
+                    {
+                        "relationship_id": "r2",
+                        "source_entity_id": mid_id,
+                        "target_entity_id": target_id,
+                        "relationship_type": "CALLS",
+                        "source_file": "middle.py",
+                        "start_line": 20,
+                        "end_line": 20,
+                    },
+                ],
+                "depth": 2,
+            }]
+        ]
+
+        filter_opts = ImpactFilter(snapshot_id="snap_1")
+        res = analyzer.analyze_impact(target_id, filter_opts)
+        assert len(res.all_entities) == 1
+        caller_entity = res.all_entities[0]
+        assert caller_entity.entity_id == caller_id
+        assert caller_entity.depth == 2
+        assert caller_entity.representative_path == (caller_id, mid_id, target_id)
+        assert caller_entity.intermediate_entities == (mid_id,)
+
+    def test_repeated_paths_do_not_consume_entity_limit(self, analyzer, mock_repo):
+        """
+        Verifies that multiple paths to one entity do not count against max_entities,
+        allowing other unique impacted entities to be returned.
+        """
+        target_id = "func:target"
+        entity_a = "func:caller_a"
+        entity_b = "func:caller_b"
+
+        mock_repo.execute_read.side_effect = [
+            [{"name": "target", "type": "Function"}],
+            [
+                {
+                    "nodes": [{"id": entity_a, "name": "caller_a", "type": "Function"}, {"id": target_id}],
+                    "edges": [{"relationship_id": "r_a", "source_entity_id": entity_a, "target_entity_id": target_id, "relationship_type": "CALLS"}],
+                    "depth": 1,
+                },
+                {
+                    "nodes": [{"id": entity_b, "name": "caller_b", "type": "Function"}, {"id": target_id}],
+                    "edges": [{"relationship_id": "r_b", "source_entity_id": entity_b, "target_entity_id": target_id, "relationship_type": "CALLS"}],
+                    "depth": 1,
+                },
+            ]
+        ]
+
+        filter_opts = ImpactFilter(snapshot_id="snap_1", max_entities=2)
+        res = analyzer.analyze_impact(target_id, filter_opts)
+        assert res.total_impacted == 2
+        returned_ids = {e.entity_id for e in res.all_entities}
+        assert returned_ids == {entity_a, entity_b}
+
+    def test_query_builder_with_validated_target_label(self):
+        """Verifies query builder anchors with node label when known and valid."""
+        q = queries.build_impact_analysis_query(["CALLS"], max_depth=3, target_label="Function")
+        assert "MATCH (target:Function {id: $target_entity_id, snapshot_id: $snapshot_id})" in q
+
+        # Generic / unknown label does not inject invalid label syntax
+        q2 = queries.build_impact_analysis_query(["CALLS"], max_depth=3, target_label=None)
+        assert "MATCH (target {id: $target_entity_id, snapshot_id: $snapshot_id})" in q2

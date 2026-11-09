@@ -144,11 +144,12 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
   - **Direct Impact**: Dependents with immediate 1-hop connections ($\text{depth} = 1$).
   - **Transitive Impact**: Dependents linked through intermediate entities ($\text{depth} \ge 2$).
   - **Heuristic Potential Impact**: Dependents whose dependency chain traverses inferred/ambiguous edges.
-- Guarantees:
-  - Minimum discovered impact depth per entity (deduplicated across alternative paths).
-  - Representative path reconstruction with full evidentiary provenance.
-  - Zero numerical risk guessing: clearly communicates *potential* affected components rather than deterministic breakage predictions.
-  - Connects directly to `SourceStore` for line-by-line inspection of affected entities.
+- Algorithmic and Execution Guarantees:
+  - **Cypher-Side Grouping & Deduplication**: Aggregates by `impacted` entity and chooses `head(collect(path))` ordered by `depth ASC`, ensuring `$max_entities` limits distinct entities, not raw path records.
+  - **Target Label Anchoring**: Anchors target lookup via `:TargetLabel` unique index seek (e.g. `:Function`, `:Class`), eliminating full-table scans.
+  - **Intermediate Provenance**: Reconstructs the complete ordered path, providing `intermediate_entities` and ordered evidentiary relationships with line coordinates.
+  - **Complete Snapshot Isolation**: Enforces matching snapshot ID across target, impacted entities, intermediate nodes, and traversed relationships.
+  - **Potential Blast Radius**: Communicates statically discovered *potential* dependents rather than predicting guaranteed runtime failure.
 
 ### 2.9 Integration Layer (`src/integrations`)
 - Encapsulates third-party infrastructure:
@@ -156,12 +157,12 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
   - LLM providers using an abstract provider interface (easy swapping between Gemini, Anthropic, Ollama, etc.).
   - Vector store / embedding models for hybrid GraphRAG search.
 
-### 2.8 Infrastructure Layer (`src/infrastructure`)
+### 2.10 Infrastructure Layer (`src/infrastructure`)
 - Configuration management (`pydantic-settings`).
 - Centralized structured logging.
 - File system helpers, temporary snapshot storage, and security sanitization (detecting secrets/keys).
 
-### 2.9 Presentation & Frontend Integration Layer (`public/`)
+### 2.11 Presentation & Frontend Integration Layer (`public/`)
 - Pure zero-cost vanilla HTML5, CSS3, and modern JavaScript (`public/index.html`, `public/styles.css`, `public/api.js`, `public/app.js`).
 - Served directly by FastAPI via Starlette's `StaticFiles(directory=..., html=True)` mounted at `/` as a fallback following all `/api/v1` routes.
 - **REST Client Module (`public/api.js`)**:

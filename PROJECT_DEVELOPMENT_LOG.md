@@ -3,13 +3,56 @@
 ## Project Status
 
 Current Milestone: M2.4 — Deterministic Change Impact Analysis Engine  
-Status: Completed (211 tests passing, 0 warnings)  
+Status: Completed & Audited (217 tests passing, 0 warnings)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 09 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 018 — Milestone 2.4 Post-Implementation Correctness Audit
+Date: 09 November 2026  
+Status: Completed  
+Objective:
+Audit the completed deterministic change impact analysis engine to verify exact Cypher query structure, result deduplication, result limit application, complete path provenance, relationship certainty metadata, snapshot isolation, API behavior with path-like entity IDs, algorithm scalability, and frontend state synchronization.
+
+Audit Findings & Hardening Implemented:
+1. Actual Cypher Query Execution & Parameterization:
+   - Evaluated actual query syntax against Neo4j Community DBMS. Clarified the distinction between parameterization and validated structural construction: Neo4j Cypher syntax requires literal integer bounds for variable-length relationship ranges (`*1..{safe_depth}`); range parameters cannot be passed via `$param`.
+   - Traversal depth is strictly clamped [1, 10] via `clamp_depth()` and relationship types are allowlisted before query construction. All dynamic arguments (`$snapshot_id`, `$target_entity_id`, `$max_entities`, `$deterministic_only`) remain strictly parameterized.
+   - Anchored target entity lookup via validated node label index seek (`MATCH (target:Function ...)`), eliminating full-table node scans and reducing lookup cost from $O(N)$ to $O(1)$.
+2. Cypher-Side Distinct Deduplication & Result Limits:
+   - Corrected query to aggregate and deduplicate directly inside Cypher:
+     `WITH impacted, path, length(path) AS depth ORDER BY depth ASC`
+     `WITH impacted, head(collect(path)) AS shortest_path, min(depth) AS min_depth`
+     `ORDER BY min_depth ASC, coalesce(impacted.name, impacted.id) ASC, impacted.id ASC`
+     `LIMIT $max_entities`
+   - Guarantees that `LIMIT $max_entities` is applied on distinct impacted entities, preventing combinatorial path explosion from crowding out other impacted symbols before reaching Python.
+3. Complete Path Provenance & Intermediate Entities:
+   - Verified that `nodes(shortest_path)` and `relationships(shortest_path)` provide full step-by-step path provenance from dependent entity to target.
+   - Added `intermediate_entities` to domain model `ImpactedEntity` and API schema `ImpactedEntityResponse` representing intermediate nodes traversed along multi-hop chains.
+4. Relationship Certainty & Confidence Calibration:
+   - Verified that default traversal remains deterministic-only (`include_heuristic=False`).
+   - Grounded categorization in domain enums `relationship_nature` (`deterministic` vs `inferred`) and `resolution_status` (`deterministic` vs `ambiguous`).
+   - Clarified that confidence (0.0 to 1.0) is an AST extraction certainty metric, not an empirical probability of software failure. Unresolved references without target entity IDs are never traversed.
+5. Strict Snapshot Isolation:
+   - Guarded target, impacted entity, all intermediate nodes (`all(n IN nodes(path) WHERE n.snapshot_id = $snapshot_id)`), and all relationships (`all(r IN rels WHERE r.snapshot_id = $snapshot_id)`) with snapshot matching.
+   - Added live integration test `test_live_impact_multi_snapshot_isolation_and_diamond_path` with multiple snapshots confirming complete isolation.
+6. API Robustness & Path-Like Entity IDs:
+   - Verified that nested forward slashes in entity IDs (`func:snap1:src/core/utils/helper.py:FormatHandler.process`) route cleanly through `/{entity_id:path}/impact`.
+   - Verified `include_heuristic=true` query parameter pass-through.
+7. Frontend Correctness & State Resets:
+   - Reset `selectedEntityImpact = null`, `activeImpactHighlight = null`, and `selectedEntityImpactError = null` in `fetchEntityInspectorData` whenever a new target node is selected.
+   - Bound change listener on `#page-impact-target` to clear stale analysis results and highlights upon target switching.
+   - Expanded target dropdown to display up to 500 repository entities.
+8. Testing & Verification:
+   - Added unit tests in `tests/unit/test_impact.py` for intermediate entities provenance, repeated paths with distinct entity limits, and query construction with target labels.
+   - Added API route unit tests in `tests/unit/test_api_routes.py` for path-like entity IDs and heuristic query parameter.
+   - Added live Neo4j integration test in `tests/integration/test_api_live_integration.py` for multi-snapshot isolation and multi-hop diamond paths.
+   - Full test suite expanded from 211 to **217 passing tests** across 15 test files (0 failures, 0 warnings).
+
+---
 
 ### Entry 017 — Milestone 2.4: Deterministic Change Impact Analysis Engine
 Date: 09 November 2026  

@@ -3,13 +3,21 @@ Cypher query templates and builders for the Deterministic Change Impact Analysis
 
 Enforces strict security validation for dynamic Cypher identifiers, parameterization,
 snapshot isolation, and bounded reverse variable-length path expansion.
-Never interpolates unvalidated user strings into query text.
+
+Distinction between Parameterization and Validated Query Construction:
+    Neo4j Cypher grammar requires variable-length relationship range bounds to be literal
+    integers in the query pattern (e.g. `*1..3`). Range limits cannot be passed as Cypher
+    parameters (`$param`). Therefore, traversal depth is strictly validated and clamped
+    to [1, 10] via `clamp_depth()` prior to safe template construction. Similarly, relationship
+    types are verified against a strict schema allowlist via `validate_impact_relationship_types()`.
+    All user arguments, snapshot IDs, target IDs, result limits, and boolean flags remain
+    strictly parameterized.
 """
 
-from typing import Iterable, List, Set
-from src.graph.schema import validate_relationship_type
+from typing import Iterable, List, Optional, Set
+from src.graph.schema import validate_node_label, validate_relationship_type, ALLOWLIST_NODE_LABELS
 
-# The initial supported relationship types for change impact analysis
+# Supported relationship types for change impact analysis
 VALID_IMPACT_RELATIONSHIP_TYPES: Set[str] = {"CALLS", "IMPORTS", "EXTENDS"}
 
 
@@ -64,7 +72,11 @@ RETURN n.id AS id,
 """
 
 
-def build_impact_analysis_query(rel_types: Iterable[str], max_depth: int) -> str:
+def build_impact_analysis_query(
+    rel_types: Iterable[str],
+    max_depth: int,
+    target_label: Optional[str] = None,
+) -> str:
     """
     Construct Cypher for bounded variable-length reverse dependency traversal.
 
@@ -73,9 +85,21 @@ def build_impact_analysis_query(rel_types: Iterable[str], max_depth: int) -> str
         Therefore, impact analysis traverses incoming dependency relationships
         (from impacted dependents toward the changed target component).
 
+    Execution Characteristics:
+        - Structural Range Bounds: Safe literal bounds `1..{safe_depth}` (clamped 1-10)
+          because Cypher syntax does not allow range parameters in pattern expressions.
+        - Cypher-Side Deduplication: Groups by `impacted` entity and collects the shortest
+          representative path (`head(collect(path))`), ensuring `LIMIT $max_entities` applies
+          to distinct entities rather than raw path records.
+        - Snapshot Isolation: Enforces snapshot matching across target, impacted node,
+          intermediate nodes, and all traversed relationships.
+        - Index Seeking: Anchors the target entity with `:TargetLabel` when known to avoid
+          full-table scans.
+
     Args:
         rel_types: Iterable of validated relationship types (CALLS, IMPORTS, EXTENDS).
         max_depth: Maximum reverse path length (clamped 1 to 10).
+        target_label: Optional validated label for target node (e.g. Function, Class).
 
     Returns:
         Parameterized Cypher query string returning ordered paths, nodes, edges, and depth.
@@ -84,14 +108,25 @@ def build_impact_analysis_query(rel_types: Iterable[str], max_depth: int) -> str
     pattern = "|".join(validated)
     safe_depth = clamp_depth(max_depth)
 
+    target_label_clause = ""
+    if target_label and target_label in ALLOWLIST_NODE_LABELS:
+        target_label_clause = f":{validate_node_label(target_label)}"
+
     return f"""
     MATCH (s:Snapshot {{id: $snapshot_id, status: 'completed'}})
-    MATCH (target {{id: $target_entity_id, snapshot_id: $snapshot_id}})
+    MATCH (target{target_label_clause} {{id: $target_entity_id, snapshot_id: $snapshot_id}})
     MATCH path = (impacted)-[rels:{pattern}*1..{safe_depth}]->(target)
     WHERE impacted.id <> $target_entity_id
+      AND impacted.snapshot_id = $snapshot_id
+      AND all(n IN nodes(path) WHERE n.snapshot_id = $snapshot_id)
       AND all(r IN rels WHERE r.snapshot_id = $snapshot_id
                 AND (NOT $deterministic_only OR (r.relationship_nature = 'deterministic' AND r.resolution_status = 'deterministic')))
-    RETURN [n IN nodes(path) | {{
+    WITH impacted, path, length(path) AS depth
+    ORDER BY depth ASC
+    WITH impacted, head(collect(path)) AS shortest_path, min(depth) AS min_depth
+    ORDER BY min_depth ASC, coalesce(impacted.name, impacted.id) ASC, impacted.id ASC
+    LIMIT $max_entities
+    RETURN [n IN nodes(shortest_path) | {{
         id: n.id,
         name: coalesce(n.name, n.path, n.id),
         type: labels(n)[0],
@@ -101,7 +136,7 @@ def build_impact_analysis_query(rel_types: Iterable[str], max_depth: int) -> str
         end_line: n.end_line,
         symbol_key: n.symbol_key
     }}] AS nodes,
-    [r IN relationships(path) | {{
+    [r IN relationships(shortest_path) | {{
         relationship_id: r.id,
         source_entity_id: startNode(r).id,
         target_entity_id: endNode(r).id,
@@ -117,7 +152,5 @@ def build_impact_analysis_query(rel_types: Iterable[str], max_depth: int) -> str
         confidence: r.confidence,
         snapshot_id: r.snapshot_id
     }}] AS edges,
-    length(path) AS depth
-    ORDER BY depth ASC
-    LIMIT $query_limit
+    min_depth AS depth
     """

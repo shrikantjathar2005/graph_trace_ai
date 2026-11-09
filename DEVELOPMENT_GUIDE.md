@@ -338,6 +338,7 @@ Structural relationships (`CONTAINS`, `DEFINES`, `CONTAINS_METHOD`) are intentio
 * **Indirectly Affected ($\text{depth} \ge 2$)**: Entities depending transitively through intermediate components.
 * **Heuristic Potential**: Entities whose representative dependency path traverses at least one inferred or ambiguous edge.
 * **Minimum Depth Guarantee**: When multiple paths connect an entity to the target, the shortest path is assigned as its minimum impact depth.
+* **Cypher Deduplication & Provenance**: The Cypher query performs grouping on `impacted` and collects `head(collect(path))`, applying `LIMIT $max_entities` to distinct entities rather than raw path records. Intermediate entity IDs are extracted and retained in `intermediate_entities`. Target entity lookup is anchored via unique index seek (`:Function`, `:Class`, etc.).
 
 ### Academic Distinction: Potential Impact vs. Guaranteed Breakage
 Change impact analysis identifies components *potentially* affected by modifications. It does not claim guaranteed runtime breakage because:

@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-11-09
+
+### Fixed
+- **Milestone 2.4 Post-Implementation Correctness Audit**:
+  - `src/impact/queries.py`:
+    - Shifted result deduplication and shortest-path assignment directly into Cypher (`WITH impacted, head(collect(path)) AS shortest_path, min(depth) AS min_depth ... LIMIT $max_entities`), ensuring `$max_entities` limits distinct impacted entities rather than raw path records.
+    - Anchored target lookup via validated node label index seek (`MATCH (target:Function ...)`), eliminating full-table scans.
+    - Clarified parameterization vs. validated structural query construction: variable-length path range bounds (`*1..{safe_depth}`) are safe clamped integers (1–10) because Cypher grammar prohibits parameters in pattern ranges; all dynamic values remain strictly parameterized.
+    - Enforced snapshot isolation across all intermediate nodes (`all(n IN nodes(path) WHERE n.snapshot_id = $snapshot_id)`) and edges (`all(r IN rels WHERE r.snapshot_id = $snapshot_id)`).
+  - `src/impact/models.py` & `src/api/schemas/response.py`:
+    - Added `intermediate_entities` to `ImpactedEntity` and `ImpactedEntityResponse` preserving ordered intermediate node IDs.
+    - Clarified confidence (0.0–1.0) as an AST extraction certainty score, not a statistical probability of software failure.
+  - `src/impact/impact_analyzer.py`:
+    - Propagated `target_type` to query builder for index anchoring.
+    - Extracted and populated `intermediate_entities` in returned models.
+  - `public/app.js`:
+    - Reset `selectedEntityImpact`, error, loading state, and active impact highlights in `fetchEntityInspectorData` when a new target entity is selected.
+    - Bound change listener on `#page-impact-target` to immediately clear stale results when changing targets.
+    - Expanded target dropdown to display up to 500 repository entities.
+  - `tests/unit/test_impact.py`: Added 3 unit tests for intermediate entity provenance, repeated paths without consuming entity limits, and query construction with target labels (19 passed).
+  - `tests/unit/test_api_routes.py`: Added 2 tests for path-like entity IDs and heuristic query parameter pass-through (37 passed).
+  - `tests/integration/test_api_live_integration.py`: Added live integration test for multi-snapshot isolation and multi-hop diamond paths (14 passed).
+  - Test suite expanded from 211 to **217 passing tests** across 15 test files (0 failures, 0 warnings).
+
 ## [0.9.0] - 2026-11-09
 
 ### Added
