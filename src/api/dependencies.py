@@ -13,6 +13,7 @@ from src.integrations.neo4j.driver import Neo4jDriverFactory
 from src.integrations.neo4j.repository import Neo4jRepository
 from src.graph.graph_reader import GraphReader
 from src.traversal.traversal_service import TraversalService
+from src.impact.impact_analyzer import ImpactAnalyzer
 from src.services.pipeline_service import PipelineService
 from src.services.source_store import SourceStore
 
@@ -101,3 +102,12 @@ def get_pipeline_service(
     Dependency provider for PipelineService.
     """
     return PipelineService(repository=repository, source_store=source_store)
+
+
+def get_impact_analyzer(
+    repository: Neo4jRepository = Depends(get_neo4j_repository),
+) -> ImpactAnalyzer:
+    """
+    Dependency provider for Deterministic Change Impact Analysis Engine.
+    """
+    return ImpactAnalyzer(repository)

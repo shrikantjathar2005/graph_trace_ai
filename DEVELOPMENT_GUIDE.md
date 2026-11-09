@@ -319,4 +319,61 @@ If the backend process is terminated abruptly (e.g., `SIGKILL` or power failure)
 - **Byte Capping**: Payloads exceeding 256 KB are automatically truncated at line boundaries with explicit `is_truncated` and `truncation_reason` metadata.
 - **Frontend Security**: Rendered entirely through DOM `textContent` (zero `innerHTML`), eliminating cross-site scripting (XSS) risks.
 
+---
+
+## 11. Deterministic Change Impact Analysis (Milestone 2.4)
+
+GraphTrace AI provides a deterministic change impact analysis engine (`src/impact`) to help developers reason about potential blast radius before modifying code symbols.
+
+### Traversal Direction & Semantic Principles
+Impact analysis traverses **incoming** dependency relationships from dependent entities toward the target changed component:
+* **CALLS** (`(caller)-[:CALLS]->(callee)`): If `callee` is modified, callers relying on its arguments, return types, or behavior may be affected.
+* **EXTENDS** (`(subclass)-[:EXTENDS]->(base_class)`): If `base_class` is modified, subclasses inheriting its attributes and methods may be affected.
+* **IMPORTS** (`(importer)-[:IMPORTS]->(imported_symbol)`): If `imported_symbol` is modified, modules importing it may be affected.
+
+Structural relationships (`CONTAINS`, `DEFINES`, `CONTAINS_METHOD`) are intentionally excluded from impact traversal.
+
+### Impact Categorization & Depth
+* **Directly Affected ($\text{depth} = 1$)**: Entities with an immediate incoming relationship to the changed component.
+* **Indirectly Affected ($\text{depth} \ge 2$)**: Entities depending transitively through intermediate components.
+* **Heuristic Potential**: Entities whose representative dependency path traverses at least one inferred or ambiguous edge.
+* **Minimum Depth Guarantee**: When multiple paths connect an entity to the target, the shortest path is assigned as its minimum impact depth.
+
+### Academic Distinction: Potential Impact vs. Guaranteed Breakage
+Change impact analysis identifies components *potentially* affected by modifications. It does not claim guaranteed runtime breakage because:
+1. An internal implementation fix may preserve external signature contracts.
+2. A caller may invoke an unaffected branch of a polymorphic method.
+3. Downstream error handling may catch contract variations.
+
+Accordingly, the engine presents findings as *"Potentially affected components"* rather than speculative risk scores.
+
+### Python SDK Usage Example
+
+```python
+from src.integrations.neo4j.config import get_neo4j_config
+from src.integrations.neo4j.driver import Neo4jDriverFactory
+from src.integrations.neo4j.repository import Neo4jRepository
+from src.impact import ImpactAnalyzer, ImpactFilter
+
+config = get_neo4j_config()
+factory = Neo4jDriverFactory(config)
+repo = Neo4jRepository(factory)
+analyzer = ImpactAnalyzer(repo)
+
+filter_opts = ImpactFilter(
+    snapshot_id="snap_123456",
+    max_depth=3,
+    max_entities=100,
+    relationship_types=("CALLS", "IMPORTS", "EXTENDS"),
+    include_heuristic=False,
+)
+
+result = analyzer.analyze_impact("func:snap_123456:auth.py:verify_token", filter_opts)
+print(f"Target: {result.target_name} ({result.target_type})")
+print(f"Total Impacted: {result.total_impacted} (Direct: {result.direct_impact_count}, Transitive: {result.transitive_impact_count})")
+for ent in result.all_entities:
+    print(f" - [{ent.category.value.upper()}] {ent.name} (depth {ent.depth}) via {ent.traversed_relationship_types}")
+```
+
+
 

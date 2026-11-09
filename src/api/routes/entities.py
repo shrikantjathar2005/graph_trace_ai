@@ -12,13 +12,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from src.graph.graph_reader import GraphReader
 from src.traversal.traversal_service import TraversalService
 from src.traversal.models import TraversalDirection, TraversalFilter
-from src.api.dependencies import get_graph_reader, get_traversal_service
+from src.impact.impact_analyzer import ImpactAnalyzer, EntityNotFoundError
+from src.impact.models import ImpactFilter, ImpactEvidence, ImpactedEntity
+from src.api.dependencies import get_graph_reader, get_traversal_service, get_impact_analyzer
 from src.api.schemas.response import (
     CalleeItemResponse,
     CallerItemResponse,
     ClassHierarchyResponse,
     DependencyGraphResponse,
     EntityDetailResponse,
+    ImpactAnalysisResponse,
+    ImpactedEntityResponse,
+    ImpactEvidenceResponse,
 )
 
 logger = logging.getLogger(__name__)
@@ -245,6 +250,153 @@ def get_entity_class_hierarchy(
         direct_children=list(res.direct_children),
         descendants=list(res.descendants),
         edges=list(res.edges),
+    )
+
+
+def _map_impact_evidence(ev: ImpactEvidence) -> ImpactEvidenceResponse:
+    """Helper to convert domain ImpactEvidence to API response DTO."""
+    return ImpactEvidenceResponse(
+        relationship_id=ev.relationship_id,
+        relationship_type=ev.relationship_type,
+        source_entity_id=ev.source_entity_id,
+        target_entity_id=ev.target_entity_id,
+        source_file=ev.source_file,
+        start_line=ev.start_line,
+        end_line=ev.end_line,
+        start_column=ev.start_column,
+        end_column=ev.end_column,
+        extraction_method=ev.extraction_method,
+        resolution_status=ev.resolution_status,
+        relationship_nature=ev.relationship_nature,
+        confidence=ev.confidence,
+        snapshot_id=ev.snapshot_id,
+    )
+
+
+def _map_impacted_entity(ent: ImpactedEntity) -> ImpactedEntityResponse:
+    """Helper to convert domain ImpactedEntity to API response DTO."""
+    return ImpactedEntityResponse(
+        entity_id=ent.entity_id,
+        name=ent.name,
+        type=ent.type,
+        qualified_name=ent.qualified_name,
+        file_path=ent.file_path,
+        start_line=ent.start_line,
+        end_line=ent.end_line,
+        depth=ent.depth,
+        category=ent.category.value,
+        traversed_relationship_types=list(ent.traversed_relationship_types),
+        has_heuristic_edge=ent.has_heuristic_edge,
+        relationship_nature=ent.relationship_nature,
+        resolution_status=ent.resolution_status,
+        representative_path=list(ent.representative_path),
+        evidence=[_map_impact_evidence(ev) for ev in ent.evidence],
+    )
+
+
+@router.get(
+    "/{entity_id:path}/impact",
+    response_model=ImpactAnalysisResponse,
+    summary="Deterministic change impact analysis",
+    description="Identifies code entities potentially affected when the target function, method, class, or module is modified.",
+)
+def get_entity_impact(
+    entity_id: str,
+    snapshot_id: Optional[str] = Query(None, description="Snapshot ID (inferred from entity if omitted)"),
+    max_depth: int = Query(3, ge=1, le=10, description="Maximum reverse traversal depth (1-10 hops)"),
+    max_entities: int = Query(100, ge=1, le=1000, description="Maximum impacted entities to return"),
+    relationship_types: Optional[List[str]] = Query(None, description="Relationship types to traverse (CALLS, IMPORTS, EXTENDS)"),
+    include_heuristic: bool = Query(False, description="Whether to include heuristic relationships"),
+    reader: GraphReader = Depends(get_graph_reader),
+    analyzer: ImpactAnalyzer = Depends(get_impact_analyzer),
+) -> ImpactAnalysisResponse:
+    """
+    Perform deterministic change impact analysis for a specified code entity.
+    """
+    resolved_snapshot_id = snapshot_id
+    if not resolved_snapshot_id:
+        entity = reader.get_entity(entity_id)
+        if not entity:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Entity '{entity_id}' not found.",
+            )
+        resolved_snapshot_id = entity.snapshot_id
+
+    if not resolved_snapshot_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unable to determine snapshot ID for entity. Please supply 'snapshot_id' query parameter.",
+        )
+
+    # Confirm snapshot exists and is completed
+    snapshot = reader.get_snapshot(resolved_snapshot_id)
+    if not snapshot:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Snapshot '{resolved_snapshot_id}' not found.",
+        )
+    if snapshot.status.value != "completed":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Snapshot '{resolved_snapshot_id}' is in '{snapshot.status.value}' state. Impact analysis requires a completed snapshot.",
+        )
+
+    rel_types: List[str] = []
+    if relationship_types:
+        for item in relationship_types:
+            for part in item.split(","):
+                cleaned = part.strip()
+                if cleaned:
+                    rel_types.append(cleaned)
+    if not rel_types:
+        rel_types = ["CALLS", "IMPORTS", "EXTENDS"]
+
+    try:
+        filter_opts = ImpactFilter(
+            snapshot_id=resolved_snapshot_id,
+            relationship_types=tuple(rel_types),
+            max_depth=max_depth,
+            max_entities=max_entities,
+            include_heuristic=include_heuristic,
+        )
+        result = analyzer.analyze_impact(target_entity_id=entity_id, filter_opts=filter_opts)
+    except EntityNotFoundError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        ) from e
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        ) from e
+    except Exception as e:
+        logger.exception("Error executing impact analysis for entity %s: %s", entity_id, e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Impact analysis failed: {str(e)}",
+        ) from e
+
+    return ImpactAnalysisResponse(
+        target_entity_id=result.target_entity_id,
+        target_name=result.target_name,
+        target_type=result.target_type,
+        target_file_path=result.target_file_path,
+        target_start_line=result.target_start_line,
+        target_end_line=result.target_end_line,
+        snapshot_id=result.snapshot_id,
+        max_depth_requested=result.max_depth_requested,
+        max_depth_reached=result.max_depth_reached,
+        total_impacted=result.total_impacted,
+        direct_impact_count=result.direct_impact_count,
+        transitive_impact_count=result.transitive_impact_count,
+        heuristic_impact_count=result.heuristic_impact_count,
+        direct_entities=[_map_impacted_entity(e) for e in result.direct_entities],
+        transitive_entities=[_map_impacted_entity(e) for e in result.transitive_entities],
+        heuristic_entities=[_map_impacted_entity(e) for e in result.heuristic_entities],
+        all_entities=[_map_impacted_entity(e) for e in result.all_entities],
+        edges=[_map_impact_evidence(e) for e in result.edges],
     )
 
 

@@ -2,14 +2,79 @@
 
 ## Project Status
 
-Current Milestone: M2.3 — Persistent Source Storage & Code Viewer (Closure Audit Verified)  
-Status: Completed (188 tests passing, 0 warnings)  
+Current Milestone: M2.4 — Deterministic Change Impact Analysis Engine  
+Status: Completed (211 tests passing, 0 warnings)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 09 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 017 — Milestone 2.4: Deterministic Change Impact Analysis Engine
+Date: 09 November 2026  
+Status: Completed  
+Objective:
+Implement a deterministic Change Impact Analysis engine using the existing software knowledge graph to identify code entities potentially affected when a function, method, class, or module is modified. Distinguish direct from indirect/transitive dependents, preserve evidentiary provenance, compute minimum impact depths, isolate heuristic links, and present results through the interactive web UI and HTML5 Canvas with representative path highlighting and persistent source code inspection. Strictly enforce ₹0 budget policy and avoid speculative LLM predictions.
+
+Work Completed:
+1. Impact Analysis Domain & Cypher Infrastructure (`src/impact/`):
+   - Created `src/impact/models.py` defining immutable domain models (`ImpactCategory`, `ImpactFilter`, `ImpactEvidence`, `ImpactedEntity`, `ImpactAnalysisResult`).
+   - Created `src/impact/queries.py` formulating secure, parameterized reverse dependency Cypher queries over semantic relationship allowlist (`CALLS`, `IMPORTS`, `EXTENDS`).
+   - Created `src/impact/impact_analyzer.py` implementing `ImpactAnalyzer`:
+     - Verifies target entity exists in a completed snapshot before querying.
+     - Traverses incoming dependency edges from dependent components toward the target.
+     - Deduplicates entities across multiple paths and assigns each entity its minimum discovered impact depth.
+     - Reconstructs representative dependency paths with full edge provenance (files, lines, columns, extraction methods, confidence).
+     - Categorizes dependents into Direct (depth 1), Transitive (depth $\ge 2$), and Heuristic potential impact.
+     - Guarantees cycle safety and excludes self-impact.
+2. Backend API Endpoint & Dependency Injection (`src/api/routes/entities.py`, `src/api/dependencies.py`):
+   - Added `GET /api/v1/entities/{entity_id}/impact` endpoint accepting `snapshot_id`, `max_depth` (1–10), `max_entities` (1–1000), `relationship_types`, and `include_heuristic`.
+   - Injected `ImpactAnalyzer` singleton through FastAPI dependency injection.
+   - Enforced snapshot completion validation (returning 400 if snapshot is still staging or failed).
+   - Added Pydantic response models (`ImpactAnalysisResponse`, `ImpactedEntityResponse`, `ImpactEvidenceResponse`) in `src/api/schemas/response.py`.
+   - Fixed Starlette deprecation warning by updating `HTTP_422_UNPROCESSABLE_ENTITY` to `HTTP_422_UNPROCESSABLE_CONTENT`.
+3. Frontend Integration (`public/api.js`, `public/app.js`, `public/styles.css`):
+   - Added `getEntityImpact(entityId, params)` to `window.GraphTraceAPI` in `public/api.js`.
+   - Added interactive "Impact" tab to the Node Inspector displaying:
+     - Clear disclaimer notice (*"Potentially affected components if this entity is modified"*).
+     - Metric badges for Direct, Transitive, and Heuristic impact.
+     - Categorized cards for directly and transitively affected entities.
+     - Representative dependency path breadcrumbs.
+     - Collapsible evidentiary provenance (source files, line spans, extraction methods).
+     - "Highlight Path" button, "Inspect Node" button, and "View Source" button connecting to persistent `SourceStore`.
+   - Enhanced `impactPage()` with full configuration controls (target dropdown, depth selector, heuristic toggle) and live result cards.
+   - Integrated Canvas graph visualization:
+     - Dims unrelated nodes/edges when an impact path is highlighted.
+     - Accents changed target node with crimson/orange ring, impacted node with amber ring, and intermediate path nodes with cyan rings.
+     - Accents path edges with vibrant orange stroke (`#f97316`) and increased line width.
+     - Added "Clear Path Highlighting" action.
+4. Testing & Quality Verification:
+   - Authored 16 unit tests in `tests/unit/test_impact.py` covering filters, query syntax, direct dependencies, multi-hop transitive paths, minimum depth assignment across multi-path diamonds, entity count limits, heuristic isolation, self-referencing cycle safety, and missing entity handling.
+   - Authored 6 API route unit tests in `tests/unit/test_api_routes.py` covering successful impact responses, snapshot inference, 404 on missing entity, 400 on non-completed snapshot, 422 on invalid depth, and 400 on invalid relationship types.
+   - Authored live Neo4j integration test (`test_live_change_impact_analysis`) in `tests/integration/test_api_live_integration.py` proving live multi-file repository impact calculation across functions, classes, and inheritance.
+   - Full test suite expanded from 188 to **211 passing tests** across 15 test files (0 failures, 0 warnings).
+
+Files Created:
+- `src/impact/__init__.py`: Impact module exports.
+- `src/impact/models.py`: Domain models for impact analysis.
+- `src/impact/queries.py`: Cypher builders for reverse dependency traversal.
+- `src/impact/impact_analyzer.py`: Deterministic impact analysis service.
+- `tests/unit/test_impact.py`: Unit test suite for change impact analysis.
+
+Files Modified:
+- `src/api/dependencies.py`: Added `get_impact_analyzer` dependency provider.
+- `src/api/main.py`: Updated 422 status code to eliminate deprecation warning.
+- `src/api/routes/entities.py`: Added `GET /api/v1/entities/{entity_id}/impact` route.
+- `src/api/schemas/response.py`: Added response DTOs for impact analysis.
+- `public/api.js`: Added `getEntityImpact` API client method.
+- `public/app.js`: Added Impact Inspector tab, canvas path highlighting, and dynamic Impact Page.
+- `public/styles.css`: Added CSS rules for impact cards, breadcrumbs, badges, and evidence details.
+- `tests/unit/test_api_routes.py`: Added 6 unit tests for impact endpoints.
+- `tests/integration/test_api_live_integration.py`: Added live Neo4j change impact test.
+- `README.md`, `ARCHITECTURE.md`, `API_DOCUMENTATION.md`, `MODULE_GUIDE.md`, `DEVELOPMENT_GUIDE.md`: Updated architecture and API documentation.
+
+---
 
 ### Entry 016 — Milestone 2.3 Closure Audit: Snapshot Lifecycle Invariant, Startup Reconciliation, and Source Response Limits
 Date: 09 November 2026  

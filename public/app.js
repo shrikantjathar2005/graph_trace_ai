@@ -43,6 +43,13 @@ let selectedDependencies = null;
 let selectedEntitySource = null;
 let selectedEntitySourceLoading = false;
 let selectedEntitySourceError = null;
+let selectedEntityImpact = null;
+let selectedEntityImpactLoading = false;
+let selectedEntityImpactError = null;
+let pageImpactResult = null;
+let pageImpactLoading = false;
+let pageImpactError = null;
+let activeImpactHighlight = null;
 let currentSourceEntityId = null;
 
 // Fallback Sample Nodes & Edges (preserved from UI mock when in offline/sample mode)
@@ -467,6 +474,310 @@ function renderInspectorSource() {
   }
 }
 
+async function fetchEntityImpactData(entityId, options = {}) {
+  if (!entityId) return;
+  selectedEntityImpact = null;
+  selectedEntityImpactLoading = isLiveMode() && Boolean(activeSnapshotId);
+  selectedEntityImpactError = null;
+
+  if (!isLiveMode() || !activeSnapshotId) {
+    selectedEntityImpactLoading = false;
+    renderInspectorImpact();
+    return;
+  }
+
+  renderInspectorImpact();
+
+  try {
+    const res = await window.GraphTraceAPI.getEntityImpact(entityId, {
+      snapshot_id: activeSnapshotId,
+      max_depth: options.max_depth || 3,
+      max_entities: options.max_entities || 100,
+      include_heuristic: options.include_heuristic || false,
+      relationship_types: options.relationship_types || ["CALLS", "IMPORTS", "EXTENDS"],
+    });
+    selectedEntityImpact = res;
+    selectedEntityImpactLoading = false;
+    selectedEntityImpactError = null;
+  } catch (err) {
+    selectedEntityImpactLoading = false;
+    selectedEntityImpactError = (err && (err.payload?.detail || err.message)) || "Failed to analyze impact.";
+  }
+  renderInspectorImpact();
+}
+
+function highlightImpactPath(impactedId) {
+  const result = selectedEntityImpact || pageImpactResult;
+  if (!result || !result.all_entities) return;
+
+  const ent = result.all_entities.find(e => e.entity_id === impactedId);
+  if (!ent) return;
+
+  const pathNodes = new Set(ent.representative_path || [impactedId, result.target_entity_id]);
+  const pathEdges = new Set((ent.evidence || []).map(ev => ev.relationship_id));
+
+  activeImpactHighlight = {
+    targetId: result.target_entity_id,
+    impactedId: ent.entity_id,
+    impactedName: ent.name,
+    depth: ent.depth,
+    pathNodeIds: pathNodes,
+    pathEdgeIds: pathEdges,
+  };
+
+  if (view !== "graph") {
+    go("graph");
+  } else {
+    drawGraph();
+    renderInspectorImpact();
+    notify(`Highlighted impact path: ${ent.name} → ${result.target_name} (${ent.depth} hops).`);
+  }
+}
+
+function impactCardHTML(e, targetId) {
+  const isSelectedPath = activeImpactHighlight && activeImpactHighlight.impactedId === e.entity_id;
+  const depthClass = e.category === "heuristic" ? "impact-depth-heuristic" : (e.depth === 1 ? "impact-depth-direct" : "impact-depth-transitive");
+  const depthLabel = e.category === "heuristic" ? "Heuristic" : (e.depth === 1 ? "Direct (Depth 1)" : `Indirect (Depth ${e.depth})`);
+
+  const pathBreadcrumbs = (e.representative_path || []).map(id => {
+    const node = getNode(id);
+    return node ? node.name : id.split(":").pop();
+  }).join(" → ");
+
+  const safeEvidenceId = `evidence-${e.entity_id.replace(/[^a-zA-Z0-9]/g, '_')}`;
+
+  return `
+    <div class="impact-card ${isSelectedPath ? "selected-path" : ""}">
+      <div class="impact-card-head">
+        <span class="impact-depth-tag ${depthClass}">${depthLabel}</span>
+        <span class="pill">${esc(e.type)}</span>
+      </div>
+      <div class="impact-card-name">${esc(e.name)}</div>
+      <div class="impact-card-path" title="${esc(e.file_path || '')}">${esc(e.file_path || 'Source artifact')}${e.start_line ? `:${e.start_line}-${e.end_line}` : ""}</div>
+      <div class="impact-card-types">
+        ${(e.traversed_relationship_types || []).map(t => `<span class="impact-rel-tag">${esc(t)}</span>`).join("")}
+      </div>
+      ${e.representative_path && e.representative_path.length > 2 ? `
+        <div class="impact-path-chain" title="Dependency path">
+          ⛓️ ${esc(pathBreadcrumbs)}
+        </div>
+      ` : ""}
+      <div class="impact-card-actions">
+        <button type="button" class="button button-outline button-small" style="padding:2px 7px;font-size:9px;" data-highlight-impact-id="${esc(e.entity_id)}">
+          ${isSelectedPath ? "Path Active" : "Highlight Path"}
+        </button>
+        <button type="button" class="button button-dark button-small" style="padding:2px 7px;font-size:9px;" data-select-node="${esc(e.entity_id)}">
+          Inspect
+        </button>
+        <button type="button" class="button button-outline button-small" style="padding:2px 7px;font-size:9px;" data-view-source-id="${esc(e.entity_id)}">
+          Code
+        </button>
+        <button type="button" class="button button-outline button-small" style="padding:2px 7px;font-size:9px;" data-toggle-evidence="${safeEvidenceId}">
+          Evidence (${(e.evidence || []).length})
+        </button>
+      </div>
+      <div class="impact-evidence-details" id="${safeEvidenceId}" style="display:none;">
+        ${(e.evidence || []).map(ev => `
+          <div style="margin-top:4px;">
+            <b>${esc(ev.relationship_type)}</b>: <code>${esc(ev.source_file)}:${ev.start_line}</code>
+            <span class="tiny-muted">(${esc(ev.extraction_method)}, conf: ${ev.confidence})</span>
+          </div>
+        `).join("")}
+      </div>
+    </div>
+  `;
+}
+
+function generateImpactResultsHTML(res) {
+  const isHighlighted = Boolean(activeImpactHighlight);
+  let html = `
+    <div class="impact-disclaimer">
+      <b>Change Impact Analysis</b> · <code>${esc(res.target_name)}</code> (${esc(res.target_type)})<br>
+      <span class="tiny-muted">Potentially affected components if this component is modified.</span>
+    </div>
+    <div class="impact-metrics-grid">
+      <div class="impact-metric-pill">
+        <div class="impact-metric-val">${res.direct_impact_count}</div>
+        <div class="impact-metric-lbl">Direct</div>
+      </div>
+      <div class="impact-metric-pill">
+        <div class="impact-metric-val">${res.transitive_impact_count}</div>
+        <div class="impact-metric-lbl">Transitive</div>
+      </div>
+      <div class="impact-metric-pill">
+        <div class="impact-metric-val">${res.heuristic_impact_count}</div>
+        <div class="impact-metric-lbl">Heuristic</div>
+      </div>
+    </div>
+  `;
+
+  if (isHighlighted) {
+    html += `
+      <div style="margin-bottom:10px;">
+        <button type="button" class="button button-outline button-small" style="width:100%;font-size:10px;" data-action="clear-impact-highlight">
+          ✕ Clear Path Highlighting on Canvas
+        </button>
+      </div>
+    `;
+  }
+
+  if (res.total_impacted === 0) {
+    html += `
+      <div class="callout-info">
+        <b>No incoming dependencies found</b><br>
+        No callers, subclasses, or importers depend on this entity within the evaluated snapshot.
+      </div>
+    `;
+    return html;
+  }
+
+  if (res.direct_entities && res.direct_entities.length > 0) {
+    html += `
+      <div class="impact-section-title">
+        <span>Directly Affected</span>
+        <span class="pill">${res.direct_impact_count}</span>
+      </div>
+      ${res.direct_entities.map(e => impactCardHTML(e, res.target_entity_id)).join("")}
+    `;
+  }
+
+  if (res.transitive_entities && res.transitive_entities.length > 0) {
+    html += `
+      <div class="impact-section-title">
+        <span>Indirectly Affected</span>
+        <span class="pill">${res.transitive_impact_count}</span>
+      </div>
+      ${res.transitive_entities.map(e => impactCardHTML(e, res.target_entity_id)).join("")}
+    `;
+  }
+
+  if (res.heuristic_entities && res.heuristic_entities.length > 0) {
+    html += `
+      <div class="impact-section-title">
+        <span>Heuristic Potential</span>
+        <span class="pill">${res.heuristic_impact_count}</span>
+      </div>
+      ${res.heuristic_entities.map(e => impactCardHTML(e, res.target_entity_id)).join("")}
+    `;
+  }
+
+  return html;
+}
+
+function renderInspectorImpact() {
+  const mount = document.getElementById("inspector-impact-mount");
+  if (!mount) return;
+
+  if (!isLiveMode() || !activeSnapshotId) {
+    mount.innerHTML = `
+      <div class="callout-info">
+        <b>Sample Mode</b><br>
+        Upload a repository archive (.zip) to analyze incoming dependencies across live Neo4j relationships.
+      </div>
+    `;
+    return;
+  }
+
+  if (selectedEntityImpactLoading) {
+    mount.innerHTML = `
+      <div class="source-loading">
+        <span class="spinner"></span> Analyzing reverse dependency tree...
+      </div>
+    `;
+    return;
+  }
+
+  if (selectedEntityImpactError) {
+    mount.innerHTML = `
+      <div class="source-unavailable">
+        <span>⚠️ ${esc(selectedEntityImpactError)}</span>
+        <div style="margin-top:8px;">
+          <button type="button" class="button button-outline button-small" data-action="retry-entity-impact">Retry Analysis</button>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  const res = selectedEntityImpact;
+  if (!res) {
+    mount.innerHTML = `
+      <div style="text-align:center;padding:16px;">
+        <p class="tiny-muted" style="margin-bottom:8px;">Compute direct callers, subclasses, and importers that may be affected if this component changes.</p>
+        <button type="button" class="button button-dark button-small" data-action="run-entity-impact">⚡ Run Impact Analysis</button>
+      </div>
+    `;
+    wireImpactEvents(mount);
+    return;
+  }
+
+  mount.innerHTML = generateImpactResultsHTML(res);
+  wireImpactEvents(mount);
+}
+
+function wireImpactEvents(container) {
+  if (!container) return;
+
+  container.querySelectorAll("[data-toggle-evidence]").forEach(b => {
+    b.addEventListener("click", (evt) => {
+      evt.stopPropagation();
+      const targetId = b.dataset.toggleEvidence;
+      const el = document.getElementById(targetId);
+      if (el) {
+        el.style.display = el.style.display === "none" ? "block" : "none";
+      }
+    });
+  });
+
+  container.querySelectorAll("[data-highlight-impact-id]").forEach(b => {
+    b.addEventListener("click", (evt) => {
+      evt.stopPropagation();
+      const id = b.dataset.highlightImpactId;
+      highlightImpactPath(id);
+    });
+  });
+
+  container.querySelectorAll("[data-view-source-id]").forEach(b => {
+    b.addEventListener("click", (evt) => {
+      evt.stopPropagation();
+      const entId = b.dataset.viewSourceId;
+      tab = "code";
+      selectNode(entId);
+    });
+  });
+
+  container.querySelectorAll("[data-select-node]").forEach(b => {
+    b.addEventListener("click", (evt) => {
+      evt.stopPropagation();
+      selectNode(b.dataset.selectNode);
+    });
+  });
+
+  container.querySelectorAll("[data-action='clear-impact-highlight']").forEach(b => {
+    b.addEventListener("click", (evt) => {
+      evt.stopPropagation();
+      activeImpactHighlight = null;
+      drawGraph();
+      renderInspectorImpact();
+      notify("Impact path highlighting cleared.");
+    });
+  });
+
+  container.querySelectorAll("[data-action='run-entity-impact']").forEach(b => {
+    b.addEventListener("click", (evt) => {
+      evt.stopPropagation();
+      fetchEntityImpactData(selected);
+    });
+  });
+
+  container.querySelectorAll("[data-action='retry-entity-impact']").forEach(b => {
+    b.addEventListener("click", (evt) => {
+      evt.stopPropagation();
+      fetchEntityImpactData(selected);
+    });
+  });
+}
+
 function inspectorContent(n) {
   if (tab === "code") {
     if (!isLiveMode()) {
@@ -526,6 +837,9 @@ function inspectorContent(n) {
       ${relations(n.out)}
     `;
   }
+  if (tab === "impact") {
+    return `<div id="inspector-impact-mount"></div>`;
+  }
   if (tab === "tests") {
     return `
       <h4>Verification Links</h4>
@@ -560,13 +874,14 @@ function inspector(n) {
         <div class="inspector-path">${esc(n.path || "Source artifact")}</div>
       </div>
       <div class="inspector-tabs">
-        ${[["overview", "Overview"], ["code", "Code"], ["dependencies", "Links"], ["tests", "Tests"]].map(t =>
+        ${[["overview", "Overview"], ["code", "Code"], ["dependencies", "Links"], ["impact", "Impact"], ["tests", "Tests"]].map(t =>
           `<button type="button" data-tab="${t[0]}" class="${tab === t[0] ? "active" : ""}">${t[1]}</button>`
         ).join("")}
       </div>
       <div class="inspector-content">${inspectorContent(n)}</div>
       <div class="inspector-actions">
-        ${btn("⌘ Edit code", "edit-code", "button button-dark button-small")}
+        ${btn("⚡ Analyze Impact", "run-entity-impact", "button button-dark button-small")}
+        ${btn("⌘ Edit code", "edit-code", "button button-outline button-small")}
         ${btn("Trace callers", "trace-callers", "button button-outline button-small")}
         ${btn("Trace callees", "trace-callees", "button button-outline button-small")}
       </div>
@@ -769,34 +1084,73 @@ function architecturePage() {
 }
 
 function impactPage() {
-  const node = getNode(selected);
   const nodes = getActiveNodes();
-  return hdr("CHANGE SAFETY", "Impact Analysis", "Inspect connected callers and dependencies before modifying code.",
-    `<label class="select-label" for="impact-target">Target</label>
-     <select id="impact-target" class="filter-select">
-       ${nodes.slice(0, 30).map(n => `<option value="${n.id}" ${n.id === selected ? "selected" : ""}>${esc(n.name)} (${esc(n.type)})</option>`).join("")}
-     </select>
-     <button class="button button-dark button-small" data-action="run-impact">Analyze Impact →</button>`
+  const node = getNode(selected);
+  const eligibleNodes = nodes.filter(n => ["Function", "Method", "Class", "SourceFile", "Module"].includes(n.type));
+  const optionsNodes = eligibleNodes.length ? eligibleNodes : nodes;
+
+  return hdr("CHANGE SAFETY", "Deterministic Change Impact Analysis", "Evaluate potential blast radius of modifying code symbols using reverse graph dependencies.",
+    `<button class="button button-outline button-small" data-action="goto-graph">Open Graph ↗</button>`
   ) +
-  `<div id="impact-results">
-    ${metricBox([
-      { n: (node.in ? node.in.length : 0), l: "Direct Callers", s: "Incoming connections", i: "↗" },
-      { n: (node.out ? node.out.length : 0), l: "Dependencies", s: "Outgoing connections", i: "◎" },
-      { n: (node.in ? node.in.length : 0) + (node.out ? node.out.length : 0), l: "Total Degree", s: "Graph centrality", i: "⌘" }
-    ])}
-    <div class="two-col">
-      <section class="panel">
-        <div class="panel-head"><div><h2>Recorded Callers & Dependencies</h2><p>Entities directly linked to ${esc(node.name)}</p></div></div>
-        <div class="panel-body">${relations((node.in || []).concat(node.out || []))}</div>
-      </section>
-      <section class="panel">
-        <div class="panel-head"><div><h2>Safety Checklist</h2><p>Pre-modification verification steps.</p></div></div>
-        <div class="panel-body">
-          ${row("1", "Check Callers", "Ensure all callers can accommodate changes to signature or return types.", "Required")}
-          ${row("2", "Review Callees", "Verify that internal dependencies remain satisfied.", "Check")}
-          ${row("3", "Run Tests", "Execute targeted unit tests verifying caller and callee contracts.", "Verify")}
+  `<div class="impact-page-layout">
+    <section class="panel" style="margin-bottom:14px;">
+      <div class="panel-head">
+        <div>
+          <h2>Configure Impact Analysis</h2>
+          <p>Select target component and reverse traversal bounds.</p>
         </div>
-      </section>
+      </div>
+      <div class="panel-body">
+        <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;">
+          <div style="flex:2;min-width:220px;">
+            <label class="select-label" for="page-impact-target">Target Component</label>
+            <select id="page-impact-target" class="filter-select" style="width:100%;">
+              ${optionsNodes.slice(0, 50).map(n => `<option value="${n.id}" ${n.id === selected ? "selected" : ""}>${esc(n.name)} (${esc(n.type)}) - ${esc(n.path || '')}</option>`).join("")}
+            </select>
+          </div>
+          <div style="flex:1;min-width:110px;">
+            <label class="select-label" for="page-impact-depth">Max Depth</label>
+            <select id="page-impact-depth" class="filter-select" style="width:100%;">
+              <option value="1">1 Hop (Direct only)</option>
+              <option value="2">2 Hops</option>
+              <option value="3" selected>3 Hops (Standard)</option>
+              <option value="5">5 Hops (Deep)</option>
+            </select>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;padding-bottom:8px;">
+            <input type="checkbox" id="page-impact-heuristic">
+            <label for="page-impact-heuristic" style="font-size:11px;cursor:pointer;">Include Heuristic</label>
+          </div>
+          <div>
+            <button class="button button-dark button-small" data-action="run-page-impact">⚡ Analyze Impact →</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div id="page-impact-results-mount">
+      ${pageImpactLoading ? `
+        <div class="panel"><div class="panel-body"><div class="source-loading"><span class="spinner"></span> Analyzing reverse dependency tree...</div></div></div>
+      ` : pageImpactError ? `
+        <div class="panel"><div class="panel-body"><div class="source-unavailable"><span>⚠️ ${esc(pageImpactError)}</span></div></div></div>
+      ` : pageImpactResult ? `
+        <div class="panel"><div class="panel-body">${generateImpactResultsHTML(pageImpactResult)}</div></div>
+      ` : `
+        <div class="two-col">
+          <section class="panel">
+            <div class="panel-head"><div><h2>Recorded Callers & Dependencies</h2><p>Entities directly linked to ${esc(node.name)}</p></div></div>
+            <div class="panel-body">${relations((node.in || []).concat(node.out || []))}</div>
+          </section>
+          <section class="panel">
+            <div class="panel-head"><div><h2>Change Safety Checklist</h2><p>Pre-modification verification steps.</p></div></div>
+            <div class="panel-body">
+              ${row("1", "Check Callers", "Ensure all callers can accommodate changes to signature or return types.", "Required")}
+              ${row("2", "Review Callees", "Verify that internal dependencies remain satisfied.", "Check")}
+              ${row("3", "Run Tests", "Execute targeted unit tests verifying caller and callee contracts.", "Verify")}
+            </div>
+          </section>
+        </div>
+      `}
     </div>
   </div>`;
 }
@@ -1016,20 +1370,23 @@ function drawGraph() {
   edges.filter(graphEdgeVisible).forEach(e => {
     const a = pointById.get(e[0]), b = pointById.get(e[1]);
     if (!a || !b || !graphNodeVisible(a.node) || !graphNodeVisible(b.node)) return;
-    const active = e[0] === selected || e[1] === selected || e[0] === graphHover || e[1] === graphHover;
+    const isImpactEdge = activeImpactHighlight && (
+      activeImpactHighlight.pathNodeIds.has(e[0]) && activeImpactHighlight.pathNodeIds.has(e[1])
+    );
+    const active = isImpactEdge || (!activeImpactHighlight && (e[0] === selected || e[1] === selected || e[0] === graphHover || e[1] === graphHover));
 
     ctx.beginPath();
     ctx.moveTo(a.screen.x, a.screen.y);
     ctx.lineTo(b.screen.x, b.screen.y);
-    ctx.strokeStyle = active ? "#4b9bd8" : edge;
-    ctx.globalAlpha = active ? 0.95 : 0.55;
-    ctx.lineWidth = active ? 2.2 : 1.2;
+    ctx.strokeStyle = isImpactEdge ? "#f97316" : (active ? "#4b9bd8" : edge);
+    ctx.globalAlpha = isImpactEdge ? 1.0 : (activeImpactHighlight ? 0.12 : (active ? 0.95 : 0.55));
+    ctx.lineWidth = isImpactEdge ? 3.0 : (active ? 2.2 : 1.2);
     ctx.stroke();
     ctx.globalAlpha = 1;
 
     if (active && graphZoom > 0.85) {
-      ctx.font = "600 9px 'IBM Plex Mono', monospace";
-      ctx.fillStyle = muted;
+      ctx.font = (isImpactEdge ? "700 10px" : "600 9px") + " 'IBM Plex Mono', monospace";
+      ctx.fillStyle = isImpactEdge ? "#f97316" : muted;
       ctx.textAlign = "center";
       ctx.fillText(e[2], (a.screen.x + b.screen.x) / 2, (a.screen.y + b.screen.y) / 2 - 5);
     }
@@ -1042,13 +1399,45 @@ function drawGraph() {
       const isSelected = id === selected;
       const isNeighbor = neighbors.has(id);
       const isHover = id === graphHover;
+      const isTargetNode = activeImpactHighlight && id === activeImpactHighlight.targetId;
+      const isImpactedNode = activeImpactHighlight && id === activeImpactHighlight.impactedId;
+      const isPathNode = activeImpactHighlight && activeImpactHighlight.pathNodeIds.has(id);
+
       const color = n.type === "Class" ? "#9a91e8" : (n.type === "Function" || n.type === "Method") ? "#59a7ed" : (n.type === "SourceFile" || n.type === "Module") ? "#4c87d9" : "#e2a93b";
-      const radius = (isSelected ? 13 : 9) * (graphMode === "3d" ? Math.max(0.7, Math.min(1.35, 820 / (820 + s.depth))) : 1);
+      const radius = (isSelected || isTargetNode || isImpactedNode ? 13 : 9) * (graphMode === "3d" ? Math.max(0.7, Math.min(1.35, 820 / (820 + s.depth))) : 1);
 
       ctx.save();
-      ctx.globalAlpha = (isSelected || isNeighbor || isHover) ? 1 : 0.88;
+      if (activeImpactHighlight) {
+        ctx.globalAlpha = (isTargetNode || isImpactedNode || isPathNode) ? 1.0 : 0.22;
+      } else {
+        ctx.globalAlpha = (isSelected || isNeighbor || isHover) ? 1 : 0.88;
+      }
 
-      if (isSelected || isHover) {
+      if (isTargetNode) {
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, radius + 8, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(239, 68, 68, 0.35)";
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = "#ef4444";
+        ctx.stroke();
+      } else if (isImpactedNode) {
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, radius + 7, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(245, 158, 11, 0.35)";
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = "#f59e0b";
+        ctx.stroke();
+      } else if (isPathNode) {
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, radius + 5, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(56, 189, 248, 0.3)";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#38bdf8";
+        ctx.stroke();
+      } else if (isSelected || isHover) {
         ctx.beginPath();
         ctx.arc(s.x, s.y, radius + 7, 0, Math.PI * 2);
         ctx.fillStyle = isSelected ? "rgba(66,153,225,.22)" : "rgba(120,150,190,.14)";
@@ -1531,6 +1920,42 @@ async function promptPathTraversal() {
   }
 }
 
+async function runPageImpactAnalysis() {
+  const targetSelect = $("#page-impact-target");
+  const depthSelect = $("#page-impact-depth");
+  const heuristicCheck = $("#page-impact-heuristic");
+
+  const targetId = targetSelect ? targetSelect.value : selected;
+  const maxDepth = depthSelect ? parseInt(depthSelect.value, 10) : 3;
+  const includeHeuristic = heuristicCheck ? heuristicCheck.checked : false;
+
+  if (!isLiveMode() || !activeSnapshotId) {
+    notify("Upload a repository archive (.zip) first to run impact analysis.");
+    return;
+  }
+
+  pageImpactLoading = true;
+  pageImpactError = null;
+  render("impact");
+
+  try {
+    const res = await window.GraphTraceAPI.getEntityImpact(targetId, {
+      snapshot_id: activeSnapshotId,
+      max_depth: maxDepth,
+      max_entities: 100,
+      include_heuristic: includeHeuristic,
+      relationship_types: ["CALLS", "IMPORTS", "EXTENDS"],
+    });
+    pageImpactResult = res;
+    pageImpactLoading = false;
+    pageImpactError = null;
+  } catch (err) {
+    pageImpactLoading = false;
+    pageImpactError = (err && (err.payload?.detail || err.message)) || "Impact analysis failed.";
+  }
+  render("impact");
+}
+
 // -------------------------------------------------------------
 // Action Routing & Event Binding
 // -------------------------------------------------------------
@@ -1542,6 +1967,16 @@ function attach() {
   }));
   if (tab === "code") {
     renderInspectorSource();
+  }
+  if (tab === "impact") {
+    renderInspectorImpact();
+    if (!selectedEntityImpact && !selectedEntityImpactLoading && isLiveMode() && activeSnapshotId) {
+      fetchEntityImpactData(selected);
+    }
+  }
+  if (view === "impact") {
+    const mount = $("#page-impact-results-mount");
+    if (mount) wireImpactEvents(mount);
   }
   if (view === "assistant") wireAssistant();
 }
@@ -1559,6 +1994,14 @@ function action(a, b) {
   else if (a === "open-repo-modal" || a === "open-repo-selector") openRepoDialog();
   else if (a === "run-cycle-detection") runCycleDetection();
   else if (a === "prompt-path-modal") promptPathTraversal();
+  else if (a === "run-entity-impact") {
+    tab = "impact";
+    render("graph");
+    fetchEntityImpactData(selected);
+  }
+  else if (a === "run-page-impact" || a === "run-impact") {
+    runPageImpactAnalysis();
+  }
   else if (a === "trace-callers") {
     if (!activeSnapshotId) { notify("Select an active snapshot first."); return; }
     window.GraphTraceAPI.getEntityCallers(selected).then(callers => {

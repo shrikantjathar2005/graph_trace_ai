@@ -534,6 +534,170 @@ Retrieves superclass and subclass inheritance trees for a class entity.
 
 ---
 
+### `GET /api/v1/entities/{entity_id}/impact`
+Performs deterministic change impact analysis to identify components potentially affected when modifying the target function, method, class, or module. Traverses reverse incoming dependency relationships (`CALLS`, `IMPORTS`, `EXTENDS`).
+
+* **Path Parameters**:
+  - `entity_id` *(string, required, path-encoded)*: Unique snapshot-qualified target entity ID.
+* **Query Parameters**:
+  - `snapshot_id` *(string, optional)*: Snapshot ID (inferred from entity metadata if omitted).
+  - `max_depth` *(int, default 3, min 1, max 10)*: Maximum reverse path length.
+  - `max_entities` *(int, default 100, min 1, max 1000)*: Maximum unique impacted entities to return.
+  - `relationship_types` *(list/comma-separated, default `CALLS,IMPORTS,EXTENDS`)*: Allowed dependency types.
+  - `include_heuristic` *(bool, default false)*: Whether to include inferred/heuristic relationships.
+* **Status Codes**:
+  - `200 OK`: Impact analysis results with direct, transitive, and heuristic entities, minimum depth, and representative paths.
+  - `400 Bad Request`: Disallowed relationship type or snapshot is not in `completed` state.
+  - `404 Not Found`: Target entity or snapshot not found.
+  - `422 Unprocessable Content`: `max_depth` or `max_entities` out of valid bounds.
+
+#### Example Response
+```json
+{
+  "target_entity_id": "func:snap_1:auth.py:verify_token",
+  "target_name": "verify_token",
+  "target_type": "Function",
+  "target_file_path": "auth.py",
+  "target_start_line": 15,
+  "target_end_line": 30,
+  "snapshot_id": "snap_1",
+  "max_depth_requested": 3,
+  "max_depth_reached": 2,
+  "total_impacted": 2,
+  "direct_impact_count": 1,
+  "transitive_impact_count": 1,
+  "heuristic_impact_count": 0,
+  "direct_entities": [
+    {
+      "entity_id": "func:snap_1:routes.py:login",
+      "name": "login",
+      "type": "Function",
+      "qualified_name": "login",
+      "file_path": "routes.py",
+      "start_line": 40,
+      "end_line": 65,
+      "depth": 1,
+      "category": "direct",
+      "traversed_relationship_types": ["CALLS"],
+      "has_heuristic_edge": false,
+      "relationship_nature": "deterministic",
+      "resolution_status": "deterministic",
+      "representative_path": [
+        "func:snap_1:routes.py:login",
+        "func:snap_1:auth.py:verify_token"
+      ],
+      "evidence": [
+        {
+          "relationship_id": "rel_call_1",
+          "relationship_type": "CALLS",
+          "source_entity_id": "func:snap_1:routes.py:login",
+          "target_entity_id": "func:snap_1:auth.py:verify_token",
+          "source_file": "routes.py",
+          "start_line": 48,
+          "end_line": 48,
+          "start_column": 12,
+          "end_column": 30,
+          "extraction_method": "tree_sitter_ast",
+          "resolution_status": "deterministic",
+          "relationship_nature": "deterministic",
+          "confidence": 1.0,
+          "snapshot_id": "snap_1"
+        }
+      ]
+    }
+  ],
+  "transitive_entities": [
+    {
+      "entity_id": "func:snap_1:app.py:main",
+      "name": "main",
+      "type": "Function",
+      "qualified_name": "main",
+      "file_path": "app.py",
+      "start_line": 10,
+      "end_line": 35,
+      "depth": 2,
+      "category": "transitive",
+      "traversed_relationship_types": ["CALLS"],
+      "has_heuristic_edge": false,
+      "relationship_nature": "deterministic",
+      "resolution_status": "deterministic",
+      "representative_path": [
+        "func:snap_1:app.py:main",
+        "func:snap_1:routes.py:login",
+        "func:snap_1:auth.py:verify_token"
+      ],
+      "evidence": [
+        {
+          "relationship_id": "rel_call_2",
+          "relationship_type": "CALLS",
+          "source_entity_id": "func:snap_1:app.py:main",
+          "target_entity_id": "func:snap_1:routes.py:login",
+          "source_file": "app.py",
+          "start_line": 20,
+          "end_line": 20,
+          "confidence": 1.0,
+          "snapshot_id": "snap_1"
+        },
+        {
+          "relationship_id": "rel_call_1",
+          "relationship_type": "CALLS",
+          "source_entity_id": "func:snap_1:routes.py:login",
+          "target_entity_id": "func:snap_1:auth.py:verify_token",
+          "source_file": "routes.py",
+          "start_line": 48,
+          "end_line": 48,
+          "confidence": 1.0,
+          "snapshot_id": "snap_1"
+        }
+      ]
+    }
+  ],
+  "heuristic_entities": [],
+  "all_entities": [
+    {
+      "entity_id": "func:snap_1:routes.py:login",
+      "name": "login",
+      "type": "Function",
+      "depth": 1,
+      "category": "direct"
+    },
+    {
+      "entity_id": "func:snap_1:app.py:main",
+      "name": "main",
+      "type": "Function",
+      "depth": 2,
+      "category": "transitive"
+    }
+  ],
+  "edges": [
+    {
+      "relationship_id": "rel_call_1",
+      "relationship_type": "CALLS",
+      "source_entity_id": "func:snap_1:routes.py:login",
+      "target_entity_id": "func:snap_1:auth.py:verify_token",
+      "source_file": "routes.py",
+      "start_line": 48,
+      "end_line": 48,
+      "confidence": 1.0,
+      "snapshot_id": "snap_1"
+    },
+    {
+      "relationship_id": "rel_call_2",
+      "relationship_type": "CALLS",
+      "source_entity_id": "func:snap_1:app.py:main",
+      "target_entity_id": "func:snap_1:routes.py:login",
+      "source_file": "app.py",
+      "start_line": 20,
+      "end_line": 20,
+      "confidence": 1.0,
+      "snapshot_id": "snap_1"
+    }
+  ]
+}
+```
+
+---
+
 ### `GET /api/v1/traversal/path`
 Finds directed dependency paths connecting two entities within depth constraints.
 

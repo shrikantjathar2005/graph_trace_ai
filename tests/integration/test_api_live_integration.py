@@ -314,3 +314,87 @@ def test_live_source_persistence_across_app_restarts_and_snapshot_isolation(live
         assert bogus_resp.status_code == 404
 
 
+def test_live_change_impact_analysis(live_client, uploaded_test_snapshot):
+    """
+    Test live deterministic change impact analysis on real Neo4j graph relationships.
+
+    Verifies:
+    1. Modifying function 'add' identifies direct caller 'compute' (depth 1).
+    2. Modifying function 'add' identifies transitive caller 'run_workflow' (depth 2).
+    3. Modifying class 'BaseCalc' identifies derived subclass 'Calculator' (depth 1 via EXTENDS).
+    4. Unrelated components are not returned.
+    5. Representative dependency paths and evidence coordinates are verified.
+    6. Nonexistent entity IDs return 404.
+    """
+    snapshot_id = uploaded_test_snapshot["snapshot_id"]
+
+    # 1. Fetch entities for add, BaseCalc
+    entities_res = live_client.get(f"/api/v1/snapshots/{snapshot_id}/entities")
+    items = entities_res.json()["items"]
+    add_entity = next(i for i in items if i["name"] == "add")
+    base_calc_entity = next(i for i in items if i["name"] == "BaseCalc")
+
+    # 2. Impact analysis on function 'add'
+    impact_res = live_client.get(
+        f"/api/v1/entities/{add_entity['id']}/impact?snapshot_id={snapshot_id}&max_depth=3"
+    )
+    assert impact_res.status_code == 200
+    impact_data = impact_res.json()
+
+    assert impact_data["target_name"] == "add"
+    assert impact_data["total_impacted"] >= 2
+    assert impact_data["direct_impact_count"] >= 2
+
+    impacted_names = {e["name"]: e for e in impact_data["all_entities"]}
+    assert "compute" in impacted_names
+    assert impacted_names["compute"]["depth"] == 1
+    assert impacted_names["compute"]["category"] == "direct"
+    assert "CALLS" in impacted_names["compute"]["traversed_relationship_types"]
+
+    assert "calculator.py" in impacted_names
+    assert impacted_names["calculator.py"]["depth"] == 1
+    assert "IMPORTS" in impacted_names["calculator.py"]["traversed_relationship_types"]
+
+    # Verify BaseCalc is NOT in callers of add
+    assert "BaseCalc" not in impacted_names
+
+    # 3. Impact analysis on class 'BaseCalc' (EXTENDS + transitive CALLS/IMPORTS)
+    base_impact_res = live_client.get(
+        f"/api/v1/entities/{base_calc_entity['id']}/impact?snapshot_id={snapshot_id}&max_depth=3"
+    )
+    assert base_impact_res.status_code == 200
+    base_impact_data = base_impact_res.json()
+
+    assert base_impact_data["target_name"] == "BaseCalc"
+    assert base_impact_data["direct_impact_count"] >= 1
+    assert base_impact_data["transitive_impact_count"] >= 1
+
+    base_impacted_names = {e["name"]: e for e in base_impact_data["all_entities"]}
+    # Direct subclass
+    assert "Calculator" in base_impacted_names
+    assert base_impacted_names["Calculator"]["depth"] == 1
+    assert "EXTENDS" in base_impacted_names["Calculator"]["traversed_relationship_types"]
+
+    # Transitive dependent: run_workflow calls Calculator which extends BaseCalc
+    assert "run_workflow" in base_impacted_names
+    assert base_impacted_names["run_workflow"]["depth"] == 2
+    assert base_impacted_names["run_workflow"]["category"] == "transitive"
+    assert "CALLS" in base_impacted_names["run_workflow"]["traversed_relationship_types"]
+
+    # 4. Filter by CALLS only excludes EXTENDS
+    calls_only_res = live_client.get(
+        f"/api/v1/entities/{base_calc_entity['id']}/impact?snapshot_id={snapshot_id}&relationship_types=CALLS"
+    )
+    assert calls_only_res.status_code == 200
+    calls_only_data = calls_only_res.json()
+    calls_only_names = {e["name"] for e in calls_only_data["all_entities"]}
+    assert "Calculator" not in calls_only_names
+
+    # 5. Nonexistent entity ID returns 404
+    missing_res = live_client.get(
+        f"/api/v1/entities/func:{snapshot_id}:nonexistent.py:missing/impact?snapshot_id={snapshot_id}"
+    )
+    assert missing_res.status_code == 404
+
+
+

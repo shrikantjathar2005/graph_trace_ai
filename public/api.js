@@ -186,6 +186,24 @@ const GraphTraceAPI = (() => {
     },
 
     /**
+     * Perform deterministic change impact analysis for an entity.
+     * @param {string} entityId - Target entity ID (e.g. func:snap1:main.py:process)
+     * @param {Object} params - Query options (snapshot_id, max_depth, max_entities, relationship_types, include_heuristic)
+     */
+    getEntityImpact: (entityId, params = {}) => {
+      const q = new URLSearchParams();
+      if (params.snapshot_id) q.append("snapshot_id", params.snapshot_id);
+      if (params.max_depth) q.append("max_depth", String(params.max_depth));
+      if (params.max_entities) q.append("max_entities", String(params.max_entities));
+      if (params.include_heuristic) q.append("include_heuristic", "true");
+      if (params.relationship_types && params.relationship_types.length) {
+        params.relationship_types.forEach(t => q.append("relationship_types", t));
+      }
+      const qs = q.toString() ? `?${q.toString()}` : "";
+      return request(`/entities/${encodeURIComponent(entityId)}/impact${qs}`);
+    },
+
+    /**
      * Find directed paths connecting two entities.
      */
     findPath: (startId, targetId, snapshotId, maxDepth = 5, limit = 10) => {

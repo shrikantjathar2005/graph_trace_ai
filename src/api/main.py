@@ -171,7 +171,7 @@ def create_app() -> FastAPI:
             detail=str(exc),
             code="REQUEST_VALIDATION_ERROR",
         )
-        return JSONResponse(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, content=payload.model_dump())
+        return JSONResponse(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content=payload.model_dump())
 
     @application.exception_handler(PathSecurityError)
     async def path_security_handler(request: Request, exc: PathSecurityError):

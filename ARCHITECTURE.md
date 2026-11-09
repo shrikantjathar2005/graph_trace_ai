@@ -98,7 +98,7 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
   - `SourceStore`: Retains original repository source code in isolated, persistent snapshot storage (`data/snapshots/<snapshot_id>/src/`) with SHA-256 integrity verification, staged persistence with compensating rollback lifecycle, symlink rejection, path traversal protection, startup reconciliation (cleaning abandoned staging dirs and flagging missing artifacts), and coordinate-bounded slice retrieval with configurable context lines, maximum line limits, and response byte caps.
   - `PipelineService`: Orchestrates the end-to-end repository ingestion, parsing, resolution, graph persistence, and persistent source storage workflow using staged persistence with compensating rollback: Neo4j graph data is written in `STAGING` mode, persistent source files are committed and verified on disk, and only then is the Neo4j snapshot marked `COMPLETED` and made visible to graph readers. On failure, compensating rollback cleans uncommitted directories and transitions the snapshot to `FAILED`.
   - `TraceabilityService`: Finds complete paths connecting a requirement to implementing classes, calling functions, and validating unit tests.
-  - `ChangeImpactService`: Performs BFS/DFS graph traversal to compute potential blast radius when a file or function changes.
+  - `ImpactAnalyzer`: Evaluates the potential blast radius of modifying a code symbol by traversing reverse dependency graphs in Neo4j (`CALLS`, `IMPORTS`, `EXTENDS`), isolating direct from transitive and heuristic impact.
 
 ### 2.4 Parser Layer (`src/parsers`)
 - Implements Tree-sitter and AST-based parsers to extract code symbols (modules, classes, methods, imports, function calls, inheritance).
@@ -134,7 +134,23 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
   - `TraversalService`: High-level coordinator facade exposing unified traversal APIs.
 - Enforces strict safety boundaries: bounded variable-length paths ($1 \le \text{depth} \le 10$), limit enforcement, snapshot isolation (`status = 'completed'`), and deterministic filtering by default.
 
-### 2.8 Integration Layer (`src/integrations`)
+### 2.8 Deterministic Change Impact Analysis Engine (`src/impact`)
+- Evaluates the potential blast radius of modifying a software component (function, method, class, or module) across a completed snapshot.
+- Traverses incoming dependency relationships (`(dependent)-[:CALLS|IMPORTS|EXTENDS]->(target)`):
+  - `CALLS`: Callers depending on an altered function or method.
+  - `EXTENDS`: Subclasses depending on an altered base class.
+  - `IMPORTS`: Modules/files depending on an imported symbol.
+- Categorizes impact into:
+  - **Direct Impact**: Dependents with immediate 1-hop connections ($\text{depth} = 1$).
+  - **Transitive Impact**: Dependents linked through intermediate entities ($\text{depth} \ge 2$).
+  - **Heuristic Potential Impact**: Dependents whose dependency chain traverses inferred/ambiguous edges.
+- Guarantees:
+  - Minimum discovered impact depth per entity (deduplicated across alternative paths).
+  - Representative path reconstruction with full evidentiary provenance.
+  - Zero numerical risk guessing: clearly communicates *potential* affected components rather than deterministic breakage predictions.
+  - Connects directly to `SourceStore` for line-by-line inspection of affected entities.
+
+### 2.9 Integration Layer (`src/integrations`)
 - Encapsulates third-party infrastructure:
   - Neo4j database connection pools and session management.
   - LLM providers using an abstract provider interface (easy swapping between Gemini, Anthropic, Ollama, etc.).

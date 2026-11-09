@@ -97,10 +97,13 @@ This guide explains the internal modules of GraphTrace AI, their specific respon
   - `PersistenceResult`: Verified summary of persisted nodes, edges, duration, and completion status in Neo4j.
 
 ### Module 3: Intelligence & Reasoning Engine (`Member 3`)
-* **Package**: `src/services/reasoning`, `src/services/traceability`, `src/services/impact`
+* **Package**: `src/impact`, `src/traversal`, `src/services/reasoning`, `src/services/traceability`
+* **Key Components**:
+  - `ImpactAnalyzer` (`src/impact/impact_analyzer.py`): Computes deterministic change impact analysis by traversing incoming semantic relationships (`CALLS`, `IMPORTS`, `EXTENDS`). Categorizes blast radius into Direct (depth 1), Transitive (depth $\ge 2$), and Heuristic impact with minimum discovered depths and representative paths.
+  - `TraversalService` (`src/traversal/traversal_service.py`): Coordinates multi-hop dependency analysis, cycle detection, path finding, and class inheritance hierarchies.
 * **Responsibilities**:
   1. Traceability: construct deterministic and inferred chains (`Requirement` -> `Architecture` -> `Class/Method` -> `TestCase` -> `Doc`).
-  2. Change Impact: given a modified symbol, perform directional graph traversal to discover upstream callers, downstream dependencies, and impacted tests.
+  2. Change Impact: given a modified symbol, perform reverse graph traversal to discover directly and transitively affected components without guessing numerical risk.
   3. GraphRAG: assemble retrieved subgraphs into grounded prompts for the LLM.
   4. Enforce citation rules: ensure LLM answers cite specific files and lines extracted from graph nodes.
 
@@ -108,14 +111,15 @@ This guide explains the internal modules of GraphTrace AI, their specific respon
 * **Package**: `public/` (`public/index.html`, `public/styles.css`, `public/api.js`, `public/app.js`)
 * **Key Components**:
   - `GraphTraceAPI` (`public/api.js`): Zero-dependency API client communicating with FastAPI endpoints (`/api/v1/...`).
-  - `GraphTraceApp` (`public/app.js`): Interactive application controller managing views, snapshot switching, live status indicators, modal dialogs, HTML5 2D Canvas graph rendering (2D force simulation and pseudo-3D mathematical perspective projection), and persistent source code viewer with line highlighting.
+  - `GraphTraceApp` (`public/app.js`): Interactive application controller managing views, snapshot switching, live status indicators, modal dialogs, HTML5 2D Canvas graph rendering (2D force simulation and pseudo-3D mathematical perspective projection), persistent source code viewer with line highlighting, and interactive change impact analysis with dependency path highlighting.
 * **Responsibilities**:
   1. Render interactive nodes and edges with intuitive coloring by artifact type (Class, Function, Method, SourceFile).
   2. Provide interactive pan/zoom, filtering by label/relationship type, and node search.
-  3. Display clickable provenance inspector: selecting an entity shows the source coordinates, incoming callers, outgoing callees, and dependencies.
+  3. Display clickable provenance inspector: selecting an entity shows the source coordinates, incoming callers, outgoing callees, dependencies, and change impact analysis.
   4. Provide clean project management (ZIP upload modal with drag-and-drop, repository snapshot switcher, live backend health status bar).
   5. Provide honest UX communication, distinguishing deterministic AST/Neo4j graph intelligence from upcoming Milestone 3 features (GraphRAG and dynamic test execution).
   6. Provide persistent original source code inspection with line numbers, symbol coordinate highlighting, and contextual lines in the Node Inspector Code tab using safe DOM manipulation.
+  7. Render deterministic change impact analysis with direct and indirect affected lists, representative path highlighting on the graph canvas, and quick transitions to source code inspection.
 
 ### Module 5: Application API & Pipeline Orchestration Layer (`Full Stack Backend`)
 * **Package**: `src/api` (`main.py`, `dependencies.py`, `routes/`, `schemas/`), `src/services/pipeline_service.py`, `src/services/source_store.py`

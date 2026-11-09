@@ -18,6 +18,7 @@ from src.api.dependencies import (
     get_traversal_service,
     get_pipeline_service,
     get_source_store,
+    get_impact_analyzer,
 )
 from src.graph.models import (
     CallerNode,
@@ -55,6 +56,13 @@ from src.services.source_store import (
     SourcePathSecurityError,
     SourceSliceResult,
 )
+from src.impact.models import (
+    ImpactAnalysisResult,
+    ImpactCategory,
+    ImpactEvidence,
+    ImpactedEntity,
+)
+from src.impact.impact_analyzer import EntityNotFoundError
 
 
 @pytest.fixture
@@ -92,7 +100,12 @@ def mock_source_store():
 
 
 @pytest.fixture
-def client(mock_driver_factory, mock_reader, mock_traversal, mock_pipeline, mock_source_store):
+def mock_impact_analyzer():
+    return MagicMock()
+
+
+@pytest.fixture
+def client(mock_driver_factory, mock_reader, mock_traversal, mock_pipeline, mock_source_store, mock_impact_analyzer):
     """
     TestClient with mocked application dependencies.
     """
@@ -101,6 +114,7 @@ def client(mock_driver_factory, mock_reader, mock_traversal, mock_pipeline, mock
     app.dependency_overrides[get_traversal_service] = lambda: mock_traversal
     app.dependency_overrides[get_pipeline_service] = lambda: mock_pipeline
     app.dependency_overrides[get_source_store] = lambda: mock_source_store
+    app.dependency_overrides[get_impact_analyzer] = lambda: mock_impact_analyzer
 
     with TestClient(app) as test_client:
         yield test_client
@@ -682,6 +696,215 @@ def test_get_class_hierarchy(client, mock_reader, mock_traversal):
     assert data["class_name"] == "Child"
     assert len(data["direct_parents"]) == 1
     assert data["direct_parents"][0]["class_name"] == "Parent"
+
+
+# ==================== Deterministic Change Impact Analysis Endpoints ====================
+
+
+def test_get_entity_impact_success(client, mock_reader, mock_impact_analyzer):
+    mock_reader.get_snapshot.return_value = GraphSnapshotInfo(
+        snapshot_id="snap1",
+        repository_id="repo1",
+        repository_name="test_repo",
+        content_hash="abc",
+        status=SnapshotStatus.COMPLETED,
+        created_at="2026-11-09T12:00:00Z",
+    )
+    mock_impact_analyzer.analyze_impact.return_value = ImpactAnalysisResult(
+        target_entity_id="func:snap1:auth.py:verify_token",
+        target_name="verify_token",
+        target_type="Function",
+        target_file_path="auth.py",
+        target_start_line=10,
+        target_end_line=25,
+        snapshot_id="snap1",
+        max_depth_requested=3,
+        max_depth_reached=2,
+        total_impacted=2,
+        direct_impact_count=1,
+        transitive_impact_count=1,
+        heuristic_impact_count=0,
+        direct_entities=(
+            ImpactedEntity(
+                entity_id="func:snap1:routes.py:login",
+                name="login",
+                type="Function",
+                depth=1,
+                category=ImpactCategory.DIRECT,
+                traversed_relationship_types=("CALLS",),
+                representative_path=("func:snap1:routes.py:login", "func:snap1:auth.py:verify_token"),
+                evidence=(
+                    ImpactEvidence(
+                        relationship_id="rel_1",
+                        relationship_type="CALLS",
+                        source_entity_id="func:snap1:routes.py:login",
+                        target_entity_id="func:snap1:auth.py:verify_token",
+                        source_file="routes.py",
+                        start_line=40,
+                        end_line=40,
+                        confidence=1.0,
+                        snapshot_id="snap1",
+                    ),
+                ),
+            ),
+        ),
+        transitive_entities=(
+            ImpactedEntity(
+                entity_id="func:snap1:app.py:main",
+                name="main",
+                type="Function",
+                depth=2,
+                category=ImpactCategory.TRANSITIVE,
+                traversed_relationship_types=("CALLS",),
+                representative_path=("func:snap1:app.py:main", "func:snap1:routes.py:login", "func:snap1:auth.py:verify_token"),
+                evidence=(
+                    ImpactEvidence(
+                        relationship_id="rel_2",
+                        relationship_type="CALLS",
+                        source_entity_id="func:snap1:app.py:main",
+                        target_entity_id="func:snap1:routes.py:login",
+                        source_file="app.py",
+                        start_line=12,
+                        end_line=12,
+                        confidence=1.0,
+                        snapshot_id="snap1",
+                    ),
+                ),
+            ),
+        ),
+        all_entities=(
+            ImpactedEntity(
+                entity_id="func:snap1:routes.py:login",
+                name="login",
+                type="Function",
+                depth=1,
+                category=ImpactCategory.DIRECT,
+            ),
+            ImpactedEntity(
+                entity_id="func:snap1:app.py:main",
+                name="main",
+                type="Function",
+                depth=2,
+                category=ImpactCategory.TRANSITIVE,
+            ),
+        ),
+        edges=(
+            ImpactEvidence(
+                relationship_id="rel_1",
+                relationship_type="CALLS",
+                source_entity_id="func:snap1:routes.py:login",
+                target_entity_id="func:snap1:auth.py:verify_token",
+                source_file="routes.py",
+                start_line=40,
+                end_line=40,
+                confidence=1.0,
+                snapshot_id="snap1",
+            ),
+        ),
+    )
+
+    response = client.get(
+        "/api/v1/entities/func:snap1:auth.py:verify_token/impact?snapshot_id=snap1&max_depth=3"
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["target_name"] == "verify_token"
+    assert data["total_impacted"] == 2
+    assert data["direct_impact_count"] == 1
+    assert data["transitive_impact_count"] == 1
+    assert len(data["direct_entities"]) == 1
+    assert data["direct_entities"][0]["name"] == "login"
+    assert data["direct_entities"][0]["depth"] == 1
+    assert len(data["transitive_entities"]) == 1
+    assert data["transitive_entities"][0]["name"] == "main"
+    assert data["transitive_entities"][0]["depth"] == 2
+
+
+def test_get_entity_impact_infer_snapshot(client, mock_reader, mock_impact_analyzer):
+    mock_reader.get_entity.return_value = EntityGraphNode(
+        id="func:snap1:auth.py:verify_token",
+        label="Function",
+        name="verify_token",
+        snapshot_id="snap1",
+    )
+    mock_reader.get_snapshot.return_value = GraphSnapshotInfo(
+        snapshot_id="snap1",
+        repository_id="repo1",
+        repository_name="test_repo",
+        content_hash="abc",
+        status=SnapshotStatus.COMPLETED,
+        created_at="2026-11-09T12:00:00Z",
+    )
+    mock_impact_analyzer.analyze_impact.return_value = ImpactAnalysisResult(
+        target_entity_id="func:snap1:auth.py:verify_token",
+        target_name="verify_token",
+        target_type="Function",
+        snapshot_id="snap1",
+        max_depth_requested=3,
+        total_impacted=0,
+    )
+
+    response = client.get("/api/v1/entities/func:snap1:auth.py:verify_token/impact")
+    assert response.status_code == 200
+    assert response.json()["snapshot_id"] == "snap1"
+
+
+def test_get_entity_impact_entity_not_found(client, mock_reader, mock_impact_analyzer):
+    mock_reader.get_snapshot.return_value = GraphSnapshotInfo(
+        snapshot_id="snap1",
+        repository_id="repo1",
+        repository_name="test_repo",
+        content_hash="abc",
+        status=SnapshotStatus.COMPLETED,
+        created_at="2026-11-09T12:00:00Z",
+    )
+    mock_impact_analyzer.analyze_impact.side_effect = EntityNotFoundError("Target entity not found")
+
+    response = client.get("/api/v1/entities/func:snap1:missing/impact?snapshot_id=snap1")
+    assert response.status_code == 404
+    assert "Target entity not found" in response.json()["detail"]
+
+
+def test_get_entity_impact_snapshot_not_completed(client, mock_reader):
+    mock_reader.get_snapshot.return_value = GraphSnapshotInfo(
+        snapshot_id="snap1",
+        repository_id="repo1",
+        repository_name="test_repo",
+        content_hash="abc",
+        status=SnapshotStatus.STAGING,
+        created_at="2026-11-09T12:00:00Z",
+    )
+
+    response = client.get("/api/v1/entities/func:snap1:f/impact?snapshot_id=snap1")
+    assert response.status_code == 400
+    assert "requires a completed snapshot" in response.json()["detail"]
+
+
+def test_get_entity_impact_invalid_depth(client):
+    # Depth must be between 1 and 10
+    response = client.get("/api/v1/entities/func:snap1:f/impact?snapshot_id=snap1&max_depth=0")
+    assert response.status_code == 422
+    response2 = client.get("/api/v1/entities/func:snap1:f/impact?snapshot_id=snap1&max_depth=15")
+    assert response2.status_code == 422
+
+
+def test_get_entity_impact_invalid_relationship_type(client, mock_reader, mock_impact_analyzer):
+    mock_reader.get_snapshot.return_value = GraphSnapshotInfo(
+        snapshot_id="snap1",
+        repository_id="repo1",
+        repository_name="test_repo",
+        content_hash="abc",
+        status=SnapshotStatus.COMPLETED,
+        created_at="2026-11-09T12:00:00Z",
+    )
+    mock_impact_analyzer.analyze_impact.side_effect = ValueError("Unsupported impact relationship type 'CONTAINS'")
+
+    response = client.get(
+        "/api/v1/entities/func:snap1:f/impact?snapshot_id=snap1&relationship_types=CONTAINS"
+    )
+    assert response.status_code == 400
+    assert "Unsupported impact relationship type" in response.json()["detail"]
+
 
 
 # ==================== Traversal Routes Tests ====================

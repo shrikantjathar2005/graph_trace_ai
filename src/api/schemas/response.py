@@ -263,6 +263,72 @@ class SourceCodeResponse(BaseModel):
     truncation_reason: Optional[str] = Field(default=None, description="Reason for truncation if is_truncated is True.")
 
 
+class ImpactEvidenceResponse(BaseModel):
+    """Evidentiary provenance record for an edge traversed during impact analysis."""
+    model_config = ConfigDict(frozen=True)
+
+    relationship_id: str
+    relationship_type: str
+    source_entity_id: str
+    target_entity_id: str
+    source_file: str
+    start_line: int
+    end_line: int
+    start_column: Optional[int] = None
+    end_column: Optional[int] = None
+    extraction_method: str = "static_symbol_resolution"
+    resolution_status: str = "deterministic"
+    relationship_nature: str = "deterministic"
+    confidence: float = 1.0
+    snapshot_id: str
+
+
+class ImpactedEntityResponse(BaseModel):
+    """An individual entity potentially affected by changes to the target component."""
+    model_config = ConfigDict(frozen=True)
+
+    entity_id: str
+    name: str
+    type: str
+    qualified_name: Optional[str] = None
+    file_path: Optional[str] = None
+    start_line: Optional[int] = None
+    end_line: Optional[int] = None
+    depth: int = 1
+    category: str = "direct"
+    traversed_relationship_types: List[str] = Field(default_factory=list)
+    has_heuristic_edge: bool = False
+    relationship_nature: str = "deterministic"
+    resolution_status: str = "deterministic"
+    representative_path: List[str] = Field(default_factory=list)
+    evidence: List[ImpactEvidenceResponse] = Field(default_factory=list)
+
+
+class ImpactAnalysisResponse(BaseModel):
+    """Deterministic change impact analysis result payload."""
+    model_config = ConfigDict(frozen=True)
+
+    target_entity_id: str
+    target_name: str
+    target_type: str
+    target_file_path: Optional[str] = None
+    target_start_line: Optional[int] = None
+    target_end_line: Optional[int] = None
+    snapshot_id: str
+    max_depth_requested: int
+    max_depth_reached: int = 0
+    total_impacted: int = 0
+    direct_impact_count: int = 0
+    transitive_impact_count: int = 0
+    heuristic_impact_count: int = 0
+    direct_entities: List[ImpactedEntityResponse] = Field(default_factory=list)
+    transitive_entities: List[ImpactedEntityResponse] = Field(default_factory=list)
+    heuristic_entities: List[ImpactedEntityResponse] = Field(default_factory=list)
+    all_entities: List[ImpactedEntityResponse] = Field(default_factory=list)
+    edges: List[ImpactEvidenceResponse] = Field(default_factory=list)
+
+
+
 class ErrorResponse(BaseModel):
     """Standardized error payload."""
     model_config = ConfigDict(frozen=True)

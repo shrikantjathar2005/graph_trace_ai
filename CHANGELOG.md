@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-09
+
+### Added
+- **Milestone 2.4: Deterministic Change Impact Analysis Engine**:
+  - `src/impact/models.py`: Immutable domain models (`ImpactCategory`, `ImpactFilter`, `ImpactEvidence`, `ImpactedEntity`, `ImpactAnalysisResult`) modeling reverse change impact propagation.
+  - `src/impact/queries.py`: Cypher generation utilities (`build_impact_analysis_query`, `validate_impact_relationship_types`, `clamp_depth`, `clamp_entities`) implementing reverse incoming variable-length dependency matching `(impacted)-[rels*1..depth]->(target)` across semantic relationships (`CALLS`, `IMPORTS`, `EXTENDS`).
+  - `src/impact/impact_analyzer.py`: `ImpactAnalyzer` orchestrating reverse graph traversal, cycle-aware self-impact exclusion, diamond path shortest-depth deduplication (`ORDER BY depth ASC`), and categorization (direct vs. transitive vs. heuristic).
+  - `src/impact/__init__.py`: Public package exports for impact engine components.
+  - `src/api/dependencies.py`: Added `get_impact_analyzer` dependency injection provider.
+  - `src/api/schemas/response.py`: Added `ImpactEvidenceResponse`, `ImpactedEntityResponse`, and `ImpactAnalysisResponse` DTOs.
+  - `src/api/routes/entities.py`: Added `GET /api/v1/entities/{entity_id}/impact` endpoint with query parameters `depth` (1–10, default 3), `max_entities` (1–500, default 50), `relationship_types`, and optional `snapshot_id`.
+  - `src/api/main.py`: Replaced deprecated Starlette status code `HTTP_422_UNPROCESSABLE_ENTITY` with `HTTP_422_UNPROCESSABLE_CONTENT` in validation exception handler.
+  - `public/api.js`: Added `getEntityImpact(entityId, params)` client method.
+  - `public/app.js`:
+    - Added dedicated **Impact Analysis View** (`view === 'impact'`) with dynamic target entity selector, depth slider, and filter controls.
+    - Added **Impact Tab** and "⚡ Analyze Impact" quick-action button in the Node Inspector pane.
+    - Integrated bidirectional interactive canvas path highlighting (`highlightImpactPath`) with visual cyan styling and step-by-step evidence callouts.
+    - Added source-code inspection button connecting directly to persistent `SourceStore` code viewer from impact cards.
+  - `public/styles.css`: Added UI styling for impact cards, depth badges, category headers, metrics bar, and evidence drawers.
+  - `tests/unit/test_impact.py`: Added 16 unit tests for impact filters, reverse traversal queries, multi-hop propagation, diamond path deduplication, cycle suppression, and metadata provenance.
+  - `tests/unit/test_api_routes.py`: Added 6 unit tests for the `/api/v1/entities/{entity_id}/impact` route.
+  - `tests/integration/test_api_live_integration.py`: Added live integration test validating change impact analysis on a live Neo4j knowledge graph.
+  - Test suite expanded from 188 to 211 passing tests (+23 tests, 0 failures, 0 warnings).
+
 ## [0.8.1] - 2026-11-09
 
 ### Fixed

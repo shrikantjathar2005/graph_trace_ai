@@ -289,3 +289,27 @@ table td strong{color:var(--ink)}
 .source-truncation-banner{padding:6px 10px;background:#fff8e9;border:1px solid #f1e1ba;color:#8a6d34;border-radius:6px;font-size:9px;line-height:1.4}
 :root[data-theme="dark"] .source-truncation-banner{background:#342a1b;border-color:#51402a;color:#ddc28e}
 
+/* Deterministic Change Impact Analysis (M2.4) */
+.impact-disclaimer{padding:8px 10px;background:var(--panel-soft);border-left:3px solid #f59e0b;border-radius:6px;font-size:10px;line-height:1.4;color:var(--ink-soft);margin-bottom:10px}
+.impact-metrics-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:12px}
+.impact-metric-pill{padding:6px 8px;background:var(--panel-soft);border:1px solid var(--line);border-radius:8px;text-align:center}
+.impact-metric-val{font-size:14px;font-weight:700;color:var(--ink);font-family:var(--mono-font)}
+.impact-metric-lbl{font-size:9px;color:var(--muted);text-transform:uppercase}
+.impact-section-title{font-size:11px;font-weight:700;color:var(--ink);margin:10px 0 6px;display:flex;align-items:center;justify-content:space-between}
+.impact-card{padding:8px 10px;background:var(--panel-soft);border:1px solid var(--line);border-radius:8px;margin-bottom:6px;transition:border-color .15s,transform .15s}
+.impact-card:hover{border-color:#f59e0b}
+.impact-card.selected-path{border-color:#f97316;background:rgba(249,115,22,.08)}
+.impact-card-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+.impact-depth-tag{font-family:var(--mono-font);font-size:9px;padding:2px 6px;border-radius:4px;font-weight:600}
+.impact-depth-direct{background:rgba(239,68,68,.15);color:#dc2626}
+.impact-depth-transitive{background:rgba(245,158,11,.15);color:#d97706}
+.impact-depth-heuristic{background:rgba(168,85,247,.15);color:#9333ea}
+.impact-card-name{font-weight:600;font-size:11px;color:var(--ink)}
+.impact-card-path{font-size:9px;font-family:var(--mono-font);color:var(--muted);margin-bottom:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.impact-card-types{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px}
+.impact-rel-tag{font-family:var(--mono-font);font-size:8px;padding:1px 4px;background:var(--line);border-radius:3px;color:var(--ink-soft)}
+.impact-card-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.impact-path-chain{font-family:var(--mono-font);font-size:9px;padding:4px 6px;background:var(--panel-bg);border-radius:4px;margin:4px 0;color:var(--ink-soft);word-break:break-all}
+.impact-evidence-details{font-size:9px;color:var(--muted);border-top:1px dashed var(--line);padding-top:4px;margin-top:4px}
+
+
