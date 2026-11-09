@@ -3,13 +3,54 @@
 ## Project Status
 
 Current Milestone: M1 — Repository Intelligence  
-Status: In Progress (Task 1 Complete)  
+Status: In Progress (Task 1 & Task 2 Complete)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 09 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 005 — Milestone 1 (Task 2): Tree-sitter Python AST Intelligence Parser
+Date: 09 November 2026  
+Status: Completed  
+Objective:
+Build a Python AST extraction engine using Tree-sitter and integrate it with the Repository Ingestion Engine. Extract classes, functions, methods, imports, and syntactic call sites with exact 1-indexed coordinates and deterministic entity identifiers without executing code.
+
+Work Completed:
+- Performed Zero-Cost audit and verified MIT licenses for `tree-sitter` (0.26.0) and `tree-sitter-python` (0.25.0) on Python 3.14 on macOS Apple Silicon. Recorded in `requirements.txt`.
+- Created domain models in `src/parsers/models.py`: `ExtractedClass`, `ExtractedFunction`, `ExtractedMethod`, `ExtractedImport`, `ExtractedCallSite`, `ParsingError`, `ParsedFileResult`, and `RepositoryExtractionResult` with immutable tuples.
+- Implemented `LanguageParser` interface and `ParsingOrchestrator` in `src/parsers/base.py`, consuming `SnapshotManifest` as the input boundary.
+- Implemented `PythonAttributeExtractor` in `src/parsers/python/extractors.py` extracting docstrings, decorators, parameters, return type annotations, method types (`instance`, `classmethod`, `staticmethod`, `property`), and call types (`direct`, `attribute`, `constructor`, `nested`).
+- Implemented `PythonAstVisitor` in `src/parsers/python/visitors.py` traversing Tree-sitter CSTs, maintaining lexical scope stacks, converting 0-based row coordinates to 1-based line spans, generating deterministic entity IDs, and performing local syntactic call target resolution.
+- Implemented `PythonAstParser` in `src/parsers/python/parser.py` supporting empty files, syntax error recovery, and unicode sources.
+- Authored 13 new unit and integration tests across `tests/unit/test_python_parser.py` and `tests/unit/test_parsing_orchestrator.py`.
+- Verified test suite: 44/44 passing tests in 0.26s.
+
+Files Created:
+- src/parsers/__init__.py
+- src/parsers/models.py
+- src/parsers/base.py
+- src/parsers/python/__init__.py
+- src/parsers/python/extractors.py
+- src/parsers/python/visitors.py
+- src/parsers/python/parser.py
+- tests/unit/test_python_parser.py
+- tests/unit/test_parsing_orchestrator.py
+
+Technical Decisions:
+- Tree-sitter: Selected for fast, incremental, non-executing concrete syntax tree parsing with built-in error node recovery.
+- Deterministic Entity IDs: Composite keys (`type:snapshot:file:qualname`) independent of line numbers so line shifts don't invalidate identity.
+- Syntactic call sites: Recorded without inventing full call graphs; local calls are tagged `resolved_local` if matching symbols in file scope, otherwise `unresolved`.
+
+Testing:
+- 44 automated unit tests covering classes, inheritance, static/class/property methods, async functions, nested functions, decorators, parameters, return annotations, imports/aliases, call sites, unicode, and snapshot manifest integration.
+
+Pending for M1:
+- Task 3: Neo4j schema initialization and batch persistence.
+- Task 4: Traceability and traversal query service.
+
+---
 
 ### Entry 004 — Security & Reliability Audit: Repository Ingestion Engine
 Date: 09 November 2026  

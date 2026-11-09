@@ -92,8 +92,9 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
 
 ### 2.4 Parser Layer (`src/parsers`)
 - Implements Tree-sitter and AST-based parsers to extract code symbols (modules, classes, methods, imports, function calls, inheritance).
-- Extracts requirements from structured SRS / markdown documents.
-- Extracts test definitions and test-to-symbol assertions.
+- `LanguageParser` interface and `ParsingOrchestrator` consume `SnapshotManifest` records directly without re-scanning disk.
+- Generates stable, deterministic entity identifiers (`class:<snap>:<file>:<qualname>`, `func:<snap>:<file>:<qualname>`, `method:<snap>:<file>:<class>:<name>`) independent of volatile line numbers.
+- Converts Tree-sitter 0-based row coordinates into 1-based source line numbers for academic verification.
 - Maps all extracted items into normalized domain models with exact line spans.
 
 ### 2.5 Graph Layer (`src/graph`)

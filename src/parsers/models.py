@@ -1,0 +1,183 @@
+"""
+Domain models for AST-extracted software entities and provenance.
+
+This module defines the immutable value objects for classes, functions,
+methods, imports, and syntactic call sites produced by Tree-sitter language parsers.
+"""
+
+from typing import Optional, Tuple
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ExtractedClass(BaseModel):
+    """
+    Represents an object-oriented class or struct extracted from source code.
+
+    What:
+        Contains class name, hierarchy, decorators, docstring, and 1-based coordinates.
+    Why:
+        Forms the basis for :Class nodes in the Software Knowledge Graph.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    entity_id: str = Field(..., description="Deterministic unique identifier (e.g. class:<snap>:<file>:<qualname>).")
+    name: str = Field(..., description="Class name as defined in source.")
+    qualified_name: str = Field(..., description="Full scope path within module (e.g. OuterClass.InnerClass).")
+    parent_classes: Tuple[str, ...] = Field(default_factory=tuple, description="Names of explicitly inherited base classes.")
+    decorators: Tuple[str, ...] = Field(default_factory=tuple, description="Decorator expressions applied to the class.")
+    docstring: Optional[str] = Field(None, description="Class documentation string if present.")
+    start_line: int = Field(..., ge=1, description="1-based starting line number in source.")
+    end_line: int = Field(..., ge=1, description="1-based ending line number in source.")
+
+
+class ExtractedFunction(BaseModel):
+    """
+    Represents a standalone or nested module-level function.
+
+    What:
+        Stores function signature, parameters, return annotation, decorators, and line span.
+    Why:
+        Forms the basis for :Function nodes in the Software Knowledge Graph.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    entity_id: str = Field(..., description="Deterministic unique identifier (e.g. func:<snap>:<file>:<qualname>).")
+    name: str = Field(..., description="Function identifier name.")
+    qualified_name: str = Field(..., description="Scope path (e.g. top_func or outer_func.<locals>.inner_func).")
+    parameters: Tuple[str, ...] = Field(default_factory=tuple, description="Function parameter names and annotations.")
+    return_annotation: Optional[str] = Field(None, description="Explicit return type hint string.")
+    decorators: Tuple[str, ...] = Field(default_factory=tuple, description="Decorator expressions applied.")
+    docstring: Optional[str] = Field(None, description="Function documentation string if present.")
+    start_line: int = Field(..., ge=1, description="1-based starting line in source.")
+    end_line: int = Field(..., ge=1, description="1-based ending line in source.")
+    is_async: bool = Field(default=False, description="True if defined with async def.")
+    is_nested: bool = Field(default=False, description="True if defined inside another function.")
+
+
+class ExtractedMethod(BaseModel):
+    """
+    Represents a function bound to a class scope (method).
+
+    What:
+        Stores method association with class, parameters, type (instance/static/class), and line coordinates.
+    Why:
+        Enables the graph to distinguish free functions from class methods and link CONTAINS_METHOD edges.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    entity_id: str = Field(..., description="Deterministic unique identifier (e.g. method:<snap>:<file>:<class>:<name>).")
+    class_name: str = Field(..., description="Name of the enclosing class.")
+    class_qualified_name: str = Field(..., description="Qualified scope of the enclosing class.")
+    name: str = Field(..., description="Method identifier name.")
+    qualified_name: str = Field(..., description="Full qualified name (e.g. MyClass.my_method).")
+    parameters: Tuple[str, ...] = Field(default_factory=tuple, description="Method parameter names and annotations.")
+    return_annotation: Optional[str] = Field(None, description="Explicit return type hint string.")
+    decorators: Tuple[str, ...] = Field(default_factory=tuple, description="Decorator expressions applied.")
+    docstring: Optional[str] = Field(None, description="Method documentation string if present.")
+    start_line: int = Field(..., ge=1, description="1-based starting line in source.")
+    end_line: int = Field(..., ge=1, description="1-based ending line in source.")
+    is_async: bool = Field(default=False, description="True if defined with async def.")
+    method_type: str = Field(default="instance", description="Method classification: instance, classmethod, staticmethod, or property.")
+
+
+class ExtractedImport(BaseModel):
+    """
+    Represents an import statement or individual imported symbol.
+
+    What:
+        Records imported module, symbol, alias, and coordinates.
+    Why:
+        Forms the basis for deterministic :IMPORTS edges in the Knowledge Graph.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    entity_id: str = Field(..., description="Deterministic unique identifier.")
+    imported_module: str = Field(..., description="Module path (e.g. os, pathlib, or relative .core).")
+    imported_symbol: Optional[str] = Field(None, description="Specific symbol imported (e.g. Path), or None for full module import.")
+    alias: Optional[str] = Field(None, description="Local alias assigned via 'as <alias>'.")
+    is_from_import: bool = Field(default=False, description="True if 'from x import y' statement.")
+    start_line: int = Field(..., ge=1, description="1-based starting line.")
+    end_line: int = Field(..., ge=1, description="1-based ending line.")
+
+
+class ExtractedCallSite(BaseModel):
+    """
+    Represents a syntactic invocation or call expression found in source code.
+
+    What:
+        Captures caller scope, called expression, call type, and tentative resolution status.
+    Why:
+        Supplies deterministic evidence for potential :CALLS edges without prematurely guessing targets.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    entity_id: str = Field(..., description="Deterministic unique identifier.")
+    caller_qualified_name: Optional[str] = Field(None, description="Enclosing function/method qualified name, or None if module-level.")
+    called_expression: str = Field(..., description="Raw text of the called expression (e.g. self.helper, add, MyClass).")
+    call_type: str = Field(default="direct", description="Call classification: direct, attribute, constructor, nested, or unknown.")
+    source_file: str = Field(..., description="Relative file path where the call occurs.")
+    start_line: int = Field(..., ge=1, description="1-based starting line.")
+    end_line: int = Field(..., ge=1, description="1-based ending line.")
+    resolution_status: str = Field(default="unresolved", description="Resolution confidence: 'unresolved' or 'resolved_local'.")
+    resolved_target: Optional[str] = Field(None, description="Resolved entity ID if confidently matching a local symbol in scope.")
+
+
+class ParsingError(BaseModel):
+    """
+    Records an error or non-fatal anomaly encountered during AST parsing of a file.
+
+    Why:
+        Fulfills rule requiring that parsing failures are explainable and never silently ignored.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    relative_path: str = Field(..., description="File path where error occurred.")
+    error_type: str = Field(..., description="Category: syntax_error, encoding_error, io_error, unsupported_syntax.")
+    message: str = Field(..., description="Detailed description of the failure.")
+    line_number: Optional[int] = Field(None, description="Line number if known.")
+
+
+class ParsedFileResult(BaseModel):
+    """
+    Structured extraction result for an individual source code file.
+
+    What:
+        Aggregates classes, functions, methods, imports, call sites, and errors.
+    Why:
+        Standard output contract returned by any language-specific AST parser.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    relative_path: str = Field(..., description="Relative POSIX path of the file.")
+    language: str = Field(..., description="Identified language (e.g. 'python').")
+    size_bytes: int = Field(..., ge=0, description="Size of file on disk in bytes.")
+    sha256_hash: str = Field(..., description="Cryptographic SHA-256 digest of file content.")
+    classes: Tuple[ExtractedClass, ...] = Field(default_factory=tuple, description="Extracted classes.")
+    functions: Tuple[ExtractedFunction, ...] = Field(default_factory=tuple, description="Module-level and nested functions.")
+    methods: Tuple[ExtractedMethod, ...] = Field(default_factory=tuple, description="Class methods.")
+    imports: Tuple[ExtractedImport, ...] = Field(default_factory=tuple, description="Import statements.")
+    call_sites: Tuple[ExtractedCallSite, ...] = Field(default_factory=tuple, description="Syntactic call sites.")
+    errors: Tuple[ParsingError, ...] = Field(default_factory=tuple, description="Non-fatal parsing errors.")
+
+
+class RepositoryExtractionResult(BaseModel):
+    """
+    Aggregated extraction results across an entire repository snapshot.
+
+    What:
+        Contains full file extraction results, summary metrics, and error logs.
+    Why:
+        Clean input payload passed to Member 2 (Knowledge Graph Engine) for Neo4j persistence.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    snapshot_id: str = Field(..., description="Unique snapshot identifier.")
+    repository_name: str = Field(..., description="Human-readable name of the repository.")
+    total_files_parsed: int = Field(..., ge=0, description="Count of successfully parsed files.")
+    total_classes: int = Field(..., ge=0, description="Total classes extracted.")
+    total_functions: int = Field(..., ge=0, description="Total functions extracted.")
+    total_methods: int = Field(..., ge=0, description="Total methods extracted.")
+    total_imports: int = Field(..., ge=0, description="Total imports extracted.")
+    total_calls: int = Field(..., ge=0, description="Total syntactic call sites extracted.")
+    files: Tuple[ParsedFileResult, ...] = Field(default_factory=tuple, description="Detailed results per file.")
+    parsing_errors: Tuple[ParsingError, ...] = Field(default_factory=tuple, description="All parsing errors encountered.")

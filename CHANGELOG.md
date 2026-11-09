@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Expanded automated test coverage from 19 to 31 unit tests with 100% pass rate.
 
 ### Added
+- **M1 Task 2: Tree-sitter Python AST Intelligence Parser**:
+  - `src/parsers/models.py`: Immutable domain models for `ExtractedClass`, `ExtractedFunction`, `ExtractedMethod`, `ExtractedImport`, `ExtractedCallSite`, `ParsedFileResult`, and `RepositoryExtractionResult`.
+  - `src/parsers/base.py`: `LanguageParser` interface and `ParsingOrchestrator` consuming `SnapshotManifest` as input boundary.
+  - `src/parsers/python/extractors.py`: Granular extraction for docstrings, decorators, parameters, return type hints, method types (`instance`, `staticmethod`, `classmethod`, `property`), and call types.
+  - `src/parsers/python/visitors.py`: `PythonAstVisitor` tracking lexical scope hierarchies, converting 0-based row coordinates to 1-based line numbers, generating stable entity IDs, and performing local syntactic call resolution.
+  - `src/parsers/python/parser.py`: `PythonAstParser` with empty file handling, syntax error resilience, and non-fatal error logging.
+  - Comprehensive unit test suite across `tests/unit/test_python_parser.py` and `tests/unit/test_parsing_orchestrator.py` expanding test suite to 44 passing tests.
 - **M1 Task 1: Repository Ingestion Engine**:
   - `src/domain/models.py`: Pydantic models for `FileEntry`, `SnapshotManifest`, `FileClassification`, `FileStatus`, and `IngestionConfig`.
   - `src/infrastructure/security.py`: `BinaryDetector`, `SecretDetector` (credential and token pattern matching), and `PathSanitizer` (Zip-slip traversal protection).

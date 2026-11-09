@@ -59,7 +59,10 @@ GRAPH_TRACE_AI/
 |   |-- api/                       # HTTP routes & schemas (FastAPI)
 |   |-- domain/                    # Core domain entities & business rules
 |   |-- services/                  # Application orchestrators & use cases
-|   |-- parsers/                   # Artifact extractors (Code, SRS, Tests, Docs)
+|   |-- parsers/                   # Artifact extractors (Code AST, SRS, Tests, Docs)
+|   |   |-- base.py                # LanguageParser interface & ParsingOrchestrator
+|   |   |-- models.py              # Extracted AST entity models (Class, Function, Method, Import, CallSite)
+|   |   `-- python/                # Python Tree-sitter extractor & visitor
 |   |-- graph/                     # Knowledge graph builder & queries
 |   |-- integrations/              # Neo4j driver, LLM client adapters
 |   `-- infrastructure/           # Config, logging, file management
