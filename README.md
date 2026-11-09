@@ -15,6 +15,7 @@ The project strictly adheres to Clean Architecture, Modular Monolith principles,
 * 🗄️ **[Database & Graph Schema](DATABASE_SCHEMA.md)**: Neo4j node labels, relationship types, constraints, and provenance metadata rules.
 * 🧩 **[Module Guide & Team Roles](MODULE_GUIDE.md)**: Breakdown of Member 1 (Artifact Intelligence), Member 2 (Knowledge Graph Engine), Member 3 (Reasoning & Intelligence Engine), and Member 4 (Frontend & Visualization).
 * 🛠️ **[Development Guide](DEVELOPMENT_GUIDE.md)**: Local environment setup, coding & docstring standards, testing, and debugging.
+* 📝 **[Development Log](DEVELOPMENT_LOG.md)**: Chronological milestones, implementation records, and academic progress tracking.
 * 🏛️ **[Architecture Decisions (ADRs)](decisions/)**: Formal records of technical choices, starting with [ADR 0001: Standards & Clean Architecture](decisions/0001-engineering-standards-and-architecture.md).
 * 📖 **[Project Documentation](docs/)**: Background documents including [Project Overview](docs/PROJECT_OVERVIEW.md), [Current State](docs/CURRENT_STATE.md), and [Build Roadmap](docs/BUILD_ROADMAP.md).
 * 📄 **[Academic Submissions](Documentation/)**: Project synopses, base papers, technical papers, and individual member breakdown PDFs.
