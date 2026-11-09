@@ -70,6 +70,14 @@ class SchemaInitializer:
             "CREATE CONSTRAINT constraint_function_id IF NOT EXISTS FOR (fn:Function) REQUIRE fn.id IS UNIQUE",
             "CREATE CONSTRAINT constraint_method_id IF NOT EXISTS FOR (m:Method) REQUIRE m.id IS UNIQUE",
 
+            # Relationship Property Uniqueness Constraints (Supported in Neo4j Community 5+ / 2025+ / 2026+)
+            "CREATE CONSTRAINT constraint_rel_calls_id IF NOT EXISTS FOR ()-[r:CALLS]-() REQUIRE r.id IS UNIQUE",
+            "CREATE CONSTRAINT constraint_rel_imports_id IF NOT EXISTS FOR ()-[r:IMPORTS]-() REQUIRE r.id IS UNIQUE",
+            "CREATE CONSTRAINT constraint_rel_extends_id IF NOT EXISTS FOR ()-[r:EXTENDS]-() REQUIRE r.id IS UNIQUE",
+            "CREATE CONSTRAINT constraint_rel_defines_id IF NOT EXISTS FOR ()-[r:DEFINES]-() REQUIRE r.id IS UNIQUE",
+            "CREATE CONSTRAINT constraint_rel_contains_id IF NOT EXISTS FOR ()-[r:CONTAINS]-() REQUIRE r.id IS UNIQUE",
+            "CREATE CONSTRAINT constraint_rel_contains_method_id IF NOT EXISTS FOR ()-[r:CONTAINS_METHOD]-() REQUIRE r.id IS UNIQUE",
+
             # Performance and Lookup Indexes
             "CREATE INDEX index_snapshot_repo IF NOT EXISTS FOR (s:Snapshot) ON (s.repository_id)",
             "CREATE INDEX index_sourcefile_path IF NOT EXISTS FOR (f:SourceFile) ON (f.path)",

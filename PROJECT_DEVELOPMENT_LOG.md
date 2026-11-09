@@ -11,6 +11,43 @@ Last Updated: 09 November 2026
 
 ## Development History
 
+### Entry 010 — Neo4j Final Correction Pass & Constraint Verification
+Date: 09 November 2026  
+Status: Completed  
+Objective:
+Execute a targeted correction pass verifying Neo4j Community Edition relationship constraint support, validating concurrent endpoint-bound persistence, reconciling ISO/IEC 39075:2024 GQL and Cypher terminology, clarifying ADR 0003 licensing nuances, auditing secret history, and reconciling test suite counts.
+
+Corrections & Verifications Completed:
+1. Neo4j Community Relationship Uniqueness Constraint Verification:
+   - Verified installed engine version: **Neo4j Community Edition 2026.10.2**.
+   - Verified that relationship property uniqueness constraints (`CREATE CONSTRAINT ... FOR ()-[r:TYPE]-() REQUIRE r.id IS UNIQUE`) **are fully supported** and enforced in Community Edition 2026.10.2.
+   - Audited existing database state: 26 existing relationship records, 0 duplicate IDs found.
+   - Updated `src/graph/schema.py` to add 6 named relationship uniqueness constraints:
+     `constraint_rel_calls_id`, `constraint_rel_imports_id`, `constraint_rel_extends_id`, `constraint_rel_defines_id`, `constraint_rel_contains_id`, and `constraint_rel_contains_method_id`.
+   - Added live integration test `test_live_relationship_uniqueness_constraint_rejects_duplicates` verifying that duplicate relationship IDs are rejected at the database level with `GraphConstraintError`.
+2. Concurrent Persistence & Endpoint Binding Verification:
+   - Verified that relationship UNWIND Cypher explicitly binds endpoints via `MATCH (src {id: ...})` and `MATCH (tgt {id: ...})` before executing `MERGE (src)-[r:TYPE {id: ...}]->(tgt)`.
+   - Tested repeated and concurrent persistence against live Neo4j with 3 simultaneous worker threads (`test_live_repeated_and_concurrent_persistence_idempotency`). Verified that the official driver catches transient write deadlocks and retries with backoff, resulting in 100% completion and identical graph states.
+   - Formally documented the separation between database-level and application-level guarantees in `DATABASE_SCHEMA.md`.
+3. Cypher vs. ISO GQL Standard Terminology Alignment:
+   - Updated `DATABASE_SCHEMA.md` to state accurately:
+     - GQL: International standard **ISO/IEC 39075:2024 Information technology — Database languages — GQL**.
+     - Cypher: Neo4j's graph query language, featuring substantial syntactic and semantic alignment with GQL.
+     - Avoided overstating compatibility or equating the two distinct specifications.
+4. ADR 0003 Licensing Clarification:
+   - Updated `decisions/0003-neo4j-community-license-and-process-boundary.md` distinguishing Neo4j Community (GPL-3.0), driver (Apache-2.0), and application code (unfinalized project license; not claimed as MIT).
+   - Nuanced the network process boundary analysis, acknowledging that network isolation is an architectural separation rather than an absolute legal guarantee.
+   - Formally documented bundling/distribution implications (GraphTrace AI does not redistribute Neo4j binaries).
+5. Git Secret History Audit & Cleanup:
+   - Checked repository Git commit history; confirmed that commit `7955d97` introduced the default fallback password and commit `74cff65` removed it.
+   - Cleaned leftover lines from `DEVELOPMENT_GUIDE.md` and log prose.
+   - Confirmed zero credentials exist in committed files. Recommended rotation and `git-filter-repo` history sanitization prior to public repository sharing.
+6. Test Count Reconciliation:
+   - Total Collected Tests: **92** (85 unit tests, 7 live integration tests).
+   - Passed: **92**, Failed: **0**, Skipped: **0**, Warnings: **0**. Total execution time: 1.78s.
+
+---
+
 ### Entry 009 — Quality Gate Audit & Hardening: Neo4j Knowledge Graph Persistence Engine
 Date: 09 November 2026  
 Status: Completed  
@@ -19,7 +56,7 @@ Perform focused security, reliability, and correctness audit of the Neo4j Knowle
 
 Audit Findings & Hardening Implemented:
 1. Credential Security:
-   - Removed hardcoded default password (`"neo4j123"`) from `src/integrations/neo4j/config.py`.
+   - Removed hardcoded default fallback password from `src/integrations/neo4j/config.py`.
    - Password is now strictly required via `NEO4J_PASSWORD` environment variable or `.env` file (`Optional[str]` defaulting to `None`).
    - Implemented `sanitize_uri()` to strip credentials (`user:pass@`) from URIs in all logs and exception messages.
    - Verified that `.env` and all `.env.*` variants are git-ignored in `.gitignore`.

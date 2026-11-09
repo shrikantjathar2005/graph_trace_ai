@@ -144,6 +144,14 @@ CREATE CONSTRAINT constraint_class_id IF NOT EXISTS FOR (c:Class) REQUIRE c.id I
 CREATE CONSTRAINT constraint_function_id IF NOT EXISTS FOR (fn:Function) REQUIRE fn.id IS UNIQUE;
 CREATE CONSTRAINT constraint_method_id IF NOT EXISTS FOR (m:Method) REQUIRE m.id IS UNIQUE;
 
+// Relationship Property Uniqueness Constraints (Supported in Community Edition 5+ / 2025+ / 2026+)
+CREATE CONSTRAINT constraint_rel_calls_id IF NOT EXISTS FOR ()-[r:CALLS]-() REQUIRE r.id IS UNIQUE;
+CREATE CONSTRAINT constraint_rel_imports_id IF NOT EXISTS FOR ()-[r:IMPORTS]-() REQUIRE r.id IS UNIQUE;
+CREATE CONSTRAINT constraint_rel_extends_id IF NOT EXISTS FOR ()-[r:EXTENDS]-() REQUIRE r.id IS UNIQUE;
+CREATE CONSTRAINT constraint_rel_defines_id IF NOT EXISTS FOR ()-[r:DEFINES]-() REQUIRE r.id IS UNIQUE;
+CREATE CONSTRAINT constraint_rel_contains_id IF NOT EXISTS FOR ()-[r:CONTAINS]-() REQUIRE r.id IS UNIQUE;
+CREATE CONSTRAINT constraint_rel_contains_method_id IF NOT EXISTS FOR ()-[r:CONTAINS_METHOD]-() REQUIRE r.id IS UNIQUE;
+
 // Performance and Lookup Indexes
 CREATE INDEX index_snapshot_repo IF NOT EXISTS FOR (s:Snapshot) ON (s.repository_id);
 CREATE INDEX index_sourcefile_path IF NOT EXISTS FOR (f:SourceFile) ON (f.path);
@@ -155,15 +163,17 @@ CREATE INDEX index_method_symbol_key IF NOT EXISTS FOR (m:Method) ON (m.symbol_k
 ### 4.3 Relationship Uniqueness & Concurrency Guarantees
 
 > [!IMPORTANT]
-> **Community Edition Constraint Boundary**:
-> Neo4j Community Edition supports uniqueness constraints on **node** properties (`REQUIRE n.id IS UNIQUE`), but uniqueness constraints on **relationship** properties (`REQUIRE r.id IS UNIQUE`) are an Enterprise Edition feature.
+> **Database-Level & Application-Level Uniqueness Enforcement**:
+> In our verified runtime environment (**Neo4j Community Edition 2026.10.2**), relationship property uniqueness constraints (`REQUIRE r.id IS UNIQUE`) **are fully supported and enforced by the database engine**.
 >
-> In GraphTrace AI, relationship uniqueness is guaranteed at the **application level**:
-> 1. Every relationship possesses a deterministic `relationship_id` incorporating snapshot ID, relationship type, source identifier, target identifier, and line coordinate (e.g., `rel:snap1:calls:calc:add:15`).
-> 2. Relationships are persisted using idempotent Cypher:
+> GraphTrace AI combines engine-level constraints with application-level determinism:
+> 1. Every relationship possesses a deterministic `relationship_id` incorporating snapshot ID, relationship type, source identifier, target identifier, line coordinate, and column coordinate (e.g., `rel:snap1:calls:calc.py:caller:15:4:target`).
+> 2. Named uniqueness constraints (`constraint_rel_<type>_id`) reject any duplicate edge IDs at the database layer.
+> 3. Relationships are persisted using idempotent Cypher:
 >    `UNWIND $batch AS item MATCH (src {id: item.source_id}) MATCH (tgt {id: item.target_id}) MERGE (src)-[r:TYPE {id: item.id}]->(tgt) ...`
-> 3. Repeated ingestions match on `r.id`, updating properties without duplicating edges.
-> 4. Snapshot writes are serialized per repository snapshot, preventing concurrent write collisions.
+> 4. Endpoints `src` and `tgt` are bound before the `MERGE` clause, preventing synthetic or detached node creation.
+> 5. Repeated ingestions match on `r.id`, updating properties idempotently without duplicating edges.
+> 6. Snapshot writes are serialized per repository snapshot, preventing concurrent write collisions.
 
 ### 4.4 Unresolved References Representation
 
@@ -178,17 +188,39 @@ Unresolved call sites or external third-party imports (e.g. `jwt.decode` from an
 - **Index-Free Adjacency**: In Neo4j, each node record stores direct memory/disk pointer offsets to its first relationship record, which in turn form a doubly linked list of connections. Traversing to adjacent neighbors requires dereferencing these pointers in $O(d)$ operations, where $d$ is the local degree of the node, **independent of the total database size $N$**.
 - **Practical Caveat**: Index-free adjacency provides near-instant traversal when graph structures reside in RAM or page cache. If the working set exceeds physical memory, pointer following incurs page cache evictions and disk I/O latency.
 
-### 5.2 MERGE Semantics & Concurrency Boundaries
-- `MERGE` executes a read-before-write pattern (`MATCH` or `CREATE`).
-- In Neo4j Community Edition, **node** uniqueness is enforced by the database engine via unique property constraints (`REQUIRE n.id IS UNIQUE`).
-- **Relationship** uniqueness constraints are an Enterprise Edition feature and are not available in Community Edition.
-- Under high concurrency, two parallel transactions executing `MERGE` without a relationship constraint could both observe non-existence and create duplicate edges.
-- **GraphTrace AI Guarantee**: Relationship uniqueness is enforced at the **application layer** by serializing snapshot writes and utilizing deterministic, coordinate-based relationship identifiers (`rel:<snap>:<file>:<caller>:<line>:<col>:<target>`).
+### 5.2 MERGE Semantics, Endpoint Binding & Concurrency Guarantees
+- **Endpoint Binding Before Relationship MERGE**:
+  In `GraphWriter`, relationship UNWIND queries explicitly bind both endpoints before the `MERGE` clause is reached:
+  ```cypher
+  UNWIND $batch AS item
+  MATCH (src {id: item.source_id})
+  MATCH (tgt {id: item.target_id})
+  MERGE (src)-[r:TYPE {id: item.id}]->(tgt)
+  ON CREATE SET r += item.properties
+  ON MATCH SET r += item.properties
+  ```
+  Binding `src` and `tgt` first guarantees that Neo4j never synthesizes phantom or detached endpoints during relationship creation. If an endpoint does not exist in the snapshot, the row is discarded safely.
 
-### 5.3 Cypher Language & ISO GQL Standardization
-- Cypher was developed by Neo4j in 2011 and opened via the openCypher project in 2015.
-- It served as the primary architectural input to the formal international standard **ISO/IEC 39075:2024 Information technology — Database languages — GQL (Graph Query Language)** published in April 2024.
-- Neo4j Cypher 5 incorporates parts of the GQL standard, but Cypher and ISO GQL remain distinct specifications.
+- **Relationship Property Uniqueness Support**:
+  - In our verified runtime environment (**Neo4j Community Edition 2026.10.2**), relationship property uniqueness constraints **are fully supported and enforced by the database engine**.
+  - GraphTrace AI initializes 6 named relationship uniqueness constraints covering all edge types:
+    `constraint_rel_calls_id`, `constraint_rel_imports_id`, `constraint_rel_extends_id`, `constraint_rel_defines_id`, `constraint_rel_contains_id`, and `constraint_rel_contains_method_id`.
+  - Attempting to insert a relationship with an identical `id` property is rejected at the engine level with `Neo.ClientError.Schema.ConstraintValidationFailed`.
+
+- **Separation of Database-Level and Application-Level Guarantees**:
+  - **Database-Level Guarantees**:
+    1. *Strict ACID Boundaries*: Writes execute inside managed transactions via `session.execute_write`.
+    2. *Schema Uniqueness*: Enforced by Neo4j for both nodes (`(n:Label).id`) and relationships (`()-[r:TYPE]-().id`).
+    3. *Lock Management & Deadlock Retry*: Cypher `MERGE` acquires exclusive write locks on matched nodes and edges. When concurrent transactions cause lock contention, Neo4j detects transient deadlocks (`Neo.TransientError.Transaction.DeadlockDetected`) and the official driver automatically retries with exponential backoff and jitter.
+  - **Application-Level Guarantees**:
+    1. *Deterministic Identity*: Generated IDs incorporate AST coordinates down to 0-based column offset (`rel:<snap>:calls:<file>:<caller>:<line>:<col>:<expr>`), preventing synthetic ID collisions on identical same-line calls.
+    2. *Staged Lifecycle & Reader Guarding*: Graph state transitions from `STAGING` to `COMPLETED`. Incomplete or failed snapshots are invisible to graph traversal and reasoning queries (`MATCH (s:Snapshot {id: $id, status: 'completed'})`).
+    3. *Serialized Pipeline Ingestion*: Serial execution per repository snapshot prevents unnecessary database lock contention.
+
+### 5.3 Query Language Standard Terminology (Cypher vs. GQL)
+- **GQL**: The international standard **ISO/IEC 39075:2024 Information technology — Database languages — GQL (Graph Query Language)**, formally ratified and published in April 2024 as the first ISO standard for property graph querying.
+- **Cypher**: Neo4j's graph query language, originally developed by Neo4j in 2011 and opened via openCypher in 2015.
+- **Standard Conformance Scope**: Cypher served as a principal architectural input to ISO GQL, and modern Neo4j Cypher exhibits substantial syntactic and semantic alignment with ISO/IEC 39075:2024 GQL (e.g., scoped subquery syntax `CALL (v) { ... }`, graph pattern matching, and type expressions). However, Cypher and ISO/IEC 39075:2024 GQL remain distinct specifications with implementation-specific dialect differences. Compatibility should not be overstated as full identity.
 
 ### 5.4 Batch Write Complexity
 - Iterative single-record Cypher queries over the network incur $M$ network round-trips over the Bolt protocol, each with transaction framing overhead.

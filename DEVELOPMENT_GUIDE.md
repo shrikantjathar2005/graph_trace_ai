@@ -53,9 +53,6 @@ The application reads standard environment variables (or a local `.env` file cop
 cp .env.example .env
 # Edit .env and set NEO4J_PASSWORD=<your_password>
 ```
-* `NEO4J_USER`: Database username (default: `neo4j`)
-* `NEO4J_PASSWORD`: Database password (default: `neo4j123`)
-* `NEO4J_DATABASE`: Target database (default: `neo4j`)
 
 ### Local AI via Ollama (Free & Open Source)
 ```bash

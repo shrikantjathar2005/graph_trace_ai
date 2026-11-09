@@ -19,7 +19,7 @@ from src.parsers.base import ParsingOrchestrator
 from src.parsers.python.parser import PythonAstParser
 from src.resolution.relationship_builder import RelationshipBuilder
 from src.integrations.neo4j.config import get_neo4j_config
-from src.integrations.neo4j.driver import Neo4jDriverFactory
+from src.integrations.neo4j.driver import Neo4jDriverFactory, GraphConstraintError
 from src.integrations.neo4j.repository import Neo4jRepository
 from src.graph.schema import SchemaInitializer
 from src.graph.graph_writer import GraphWriter
@@ -77,13 +77,21 @@ class TestLiveNeo4jPersistence:
 
     @skip_if_no_neo4j
     def test_live_schema_initialization(self, live_schema, live_repository):
-        """Verifies schema constraints and indexes exist in the live database."""
+        """Verifies node and relationship schema constraints and indexes exist in the live database."""
         # Query constraints from live Neo4j
         result = live_repository.execute_read("SHOW CONSTRAINTS")
         constraint_names = {rec.get("name") for rec in result}
+        # Node uniqueness constraints
         assert "constraint_class_id" in constraint_names
         assert "constraint_function_id" in constraint_names
         assert "constraint_snapshot_id" in constraint_names
+        # Relationship uniqueness constraints (supported in Community 5+/2025+/2026+)
+        assert "constraint_rel_calls_id" in constraint_names
+        assert "constraint_rel_imports_id" in constraint_names
+        assert "constraint_rel_extends_id" in constraint_names
+        assert "constraint_rel_defines_id" in constraint_names
+        assert "constraint_rel_contains_id" in constraint_names
+        assert "constraint_rel_contains_method_id" in constraint_names
 
     @skip_if_no_neo4j
     def test_live_snapshot_persistence_end_to_end(
@@ -447,6 +455,127 @@ def run_calculation():
                 "MATCH (n) WHERE n.snapshot_id = $snapshot_id DETACH DELETE n",
                 {"snapshot_id": s_id},
             )
+        live_repository.execute_write(
+            "MATCH (r:Repository {id: $repo_id}) DETACH DELETE r",
+            {"repo_id": f"repo:{repo_name}"},
+        )
+
+    @skip_if_no_neo4j
+    def test_live_relationship_uniqueness_constraint_rejects_duplicates(
+        self,
+        live_repository,
+        live_schema,
+    ):
+        """
+        Verifies that relationship property uniqueness constraints are actively
+        enforced by Neo4j Community Edition, rejecting duplicate relationship IDs.
+        """
+        result = live_repository.execute_read("SHOW CONSTRAINTS")
+        constraint_names = {rec.get("name") for rec in result}
+        assert "constraint_rel_calls_id" in constraint_names
+        assert "constraint_rel_imports_id" in constraint_names
+        assert "constraint_rel_extends_id" in constraint_names
+
+        run_uuid = uuid.uuid4().hex[:8]
+        fn1_id = f"func:test_{run_uuid}_a"
+        fn2_id = f"func:test_{run_uuid}_b"
+        rel_id = f"rel:test_{run_uuid}_calls"
+
+        live_repository.execute_write(
+            "CREATE (a:Function {id: $id1}), (b:Function {id: $id2})",
+            {"id1": fn1_id, "id2": fn2_id},
+        )
+
+        try:
+            # First relationship creation succeeds
+            live_repository.execute_write(
+                "MATCH (a:Function {id: $id1}), (b:Function {id: $id2}) "
+                "CREATE (a)-[:CALLS {id: $rel_id, line: 10}]->(b)",
+                {"id1": fn1_id, "id2": fn2_id, "rel_id": rel_id},
+            )
+
+            # Second relationship creation with identical ID must be rejected by the DB engine
+            with pytest.raises(GraphConstraintError, match="Schema constraint violation"):
+                live_repository.execute_write(
+                    "MATCH (a:Function {id: $id1}), (b:Function {id: $id2}) "
+                    "CREATE (a)-[:CALLS {id: $rel_id, line: 20}]->(b)",
+                    {"id1": fn1_id, "id2": fn2_id, "rel_id": rel_id},
+                )
+        finally:
+            # Scoped cleanup
+            live_repository.execute_write(
+                "MATCH (n) WHERE n.id IN [$id1, $id2] DETACH DELETE n",
+                {"id1": fn1_id, "id2": fn2_id},
+            )
+
+    @skip_if_no_neo4j
+    def test_live_repeated_and_concurrent_persistence_idempotency(
+        self,
+        tmp_path: Path,
+        live_repository,
+        live_schema,
+    ):
+        """
+        Verifies that repeated and concurrent snapshot persistence operations
+        are completely idempotent and maintain atomic consistency without duplicate nodes/edges.
+        """
+        import concurrent.futures
+
+        run_uuid = uuid.uuid4().hex[:8]
+        repo_name = f"concurrency_repo_{run_uuid}"
+        repo_dir = tmp_path / repo_name
+        repo_dir.mkdir()
+
+        code_file = repo_dir / "worker.py"
+        code_file.write_text(
+            "def task_a():\n"
+            "    return 1\n"
+            "\n"
+            "def task_b():\n"
+            "    return task_a()\n"
+        )
+
+        ingestion = IngestionService()
+        manifest = ingestion.ingest_directory(repo_dir, repo_name)
+        orchestrator = ParsingOrchestrator([PythonAstParser()])
+        extraction = orchestrator.parse_snapshot(manifest, repo_dir)
+        builder = RelationshipBuilder()
+        graph = builder.build_snapshot_graph(extraction)
+
+        writer = GraphWriter(live_repository)
+
+        # 1. Repeated sequential persistence test
+        res1 = writer.persist_snapshot(graph, manifest)
+        assert res1.status == SnapshotStatus.COMPLETED
+        res2 = writer.persist_snapshot(graph, manifest)
+        assert res2.status == SnapshotStatus.COMPLETED
+
+        reader = GraphReader(live_repository)
+        metrics1 = reader.count_nodes_and_relationships(manifest.snapshot_id)
+        assert metrics1.total_nodes == 3  # SourceFile + 2 Functions
+        assert metrics1.total_relationships == 3  # CONTAINS, DEFINES, CALLS
+
+        # 2. Concurrent persistence test (3 concurrent threads writing the exact same snapshot)
+        def run_persist():
+            w = GraphWriter(live_repository)
+            return w.persist_snapshot(graph, manifest)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
+            futures = [executor.submit(run_persist) for _ in range(3)]
+            results = [f.result() for f in futures]
+
+        for r in results:
+            assert r.status == SnapshotStatus.COMPLETED
+
+        metrics2 = reader.count_nodes_and_relationships(manifest.snapshot_id)
+        assert metrics2.total_nodes == 3
+        assert metrics2.total_relationships == 3
+
+        # Scoped Cleanup
+        live_repository.execute_write(
+            "MATCH (n) WHERE n.snapshot_id = $snapshot_id DETACH DELETE n",
+            {"snapshot_id": manifest.snapshot_id},
+        )
         live_repository.execute_write(
             "MATCH (r:Repository {id: $repo_id}) DETACH DELETE r",
             {"repo_id": f"repo:{repo_name}"},

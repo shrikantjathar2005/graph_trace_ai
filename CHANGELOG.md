@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security & Reliability Hardening
+- **Neo4j Persistence Final Correction Pass**:
+  - Verified relationship property uniqueness constraints are supported in installed Neo4j Community Edition 2026.10.2; added 6 named relationship uniqueness constraints on `id` in `src/graph/schema.py` (`constraint_rel_calls_id`, `constraint_rel_imports_id`, `constraint_rel_extends_id`, `constraint_rel_defines_id`, `constraint_rel_contains_id`, `constraint_rel_contains_method_id`).
+  - Added live integration test verifying duplicate relationship IDs are rejected by the database engine.
+  - Verified relationship endpoint pre-binding before `MERGE` in `GraphWriter` and added live concurrent persistence integration test verifying driver deadlock retry and full idempotency.
+  - Reconciled query language terminology: GQL refers to ISO/IEC 39075:2024; Cypher is Neo4j's graph query language with substantial GQL alignment.
+  - Nuanced ADR 0003 licensing documentation across database (GPL-3.0), driver (Apache-2.0), application code (unfinalized project license), and bundling implications.
+  - Audited Git secret history, scrubbed documentation references, and verified zero credentials in committed files.
+  - Reconciled full test suite to 92 passing tests (85 unit, 7 live integration, 0 warnings).
 - **Neo4j Persistence Quality Gate Hardening**:
   - Eliminated hardcoded database credentials in `src/integrations/neo4j/config.py`; password strictly required via environment variable (`NEO4J_PASSWORD`) or `.env`.
   - Added `sanitize_uri()` utility stripping credentials from URIs across all logs and exception messages.
