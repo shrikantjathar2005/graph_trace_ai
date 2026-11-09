@@ -108,7 +108,7 @@ This guide explains the internal modules of GraphTrace AI, their specific respon
 * **Package**: `public/` (`public/index.html`, `public/styles.css`, `public/api.js`, `public/app.js`)
 * **Key Components**:
   - `GraphTraceAPI` (`public/api.js`): Zero-dependency API client communicating with FastAPI endpoints (`/api/v1/...`).
-  - `GraphTraceApp` (`public/app.js`): Interactive application controller managing views, snapshot switching, live status indicators, modal dialogs, and HTML5 Canvas graph rendering (2D force simulation and 3D orthographic projection).
+  - `GraphTraceApp` (`public/app.js`): Interactive application controller managing views, snapshot switching, live status indicators, modal dialogs, and HTML5 2D Canvas graph rendering (2D force simulation and pseudo-3D mathematical perspective projection).
 * **Responsibilities**:
   1. Render interactive nodes and edges with intuitive coloring by artifact type (Class, Function, Method, SourceFile).
   2. Provide interactive pan/zoom, filtering by label/relationship type, and node search.

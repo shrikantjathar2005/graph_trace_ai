@@ -1,15 +1,12 @@
 """
 Frontend Integration and Static File Serving Verification Suite (M2.2).
 
-Verifies:
-1. Static asset serving at root (/), /styles.css, /api.js, and /app.js.
-2. Route coexistence between static frontend and /api/v1/ REST API.
-3. End-to-end workflow corresponding to frontend UI interactions:
-   - Upload ZIP
-   - Fetch repository list & snapshots
-   - Load snapshot graph data (nodes & edges)
-   - Inspect entity details, callers, callees, dependencies
-   - Run path traversal and cycle detection
+Note on Scope:
+- These tests verify HTTP-level static asset serving and API route coexistence using Starlette TestClient.
+- TestFrontendAPIWorkflowEmulation tests the sequential REST API requests issued by the frontend UI
+  (ZIP upload, repository listing, snapshot graph query, entity inspection, and cycle detection).
+- These tests do NOT use a headless browser automation framework (such as Playwright or Selenium)
+  and do not execute client-side JavaScript or HTML5 Canvas rendering in a browser engine.
 """
 
 import io
@@ -103,8 +100,8 @@ class TestAPIRouteCoexistence:
         assert "/api/v1/repositories/upload" in spec["paths"]
 
 
-class TestFrontendE2EWorkflow:
-    """Test the complete workflow executed by the frontend UI with live Neo4j."""
+class TestFrontendAPIWorkflowEmulation:
+    """Test the sequential REST API workflow executed by the frontend UI with live Neo4j."""
 
     @pytest.fixture(autouse=True)
     def skip_if_no_neo4j(self):
@@ -113,7 +110,7 @@ class TestFrontendE2EWorkflow:
         except Exception as e:
             pytest.skip(f"Live Neo4j instance unavailable: {e}")
 
-    def test_full_frontend_flow(self, app_client: TestClient):
+    def test_full_frontend_api_workflow(self, app_client: TestClient):
         # 1. Upload repository archive (simulates dropzone submit)
         zip_bytes = _make_test_zip()
         upload_resp = app_client.post(

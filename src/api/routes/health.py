@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends
 from src.integrations.neo4j.driver import Neo4jDriverFactory
 from src.api.dependencies import get_driver_factory
 from src.api.schemas.response import HealthResponse
+from src import __version__
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,7 @@ def check_health(
 
     return HealthResponse(
         status=status,
-        version="1.0.0",
+        version=__version__,
         neo4j_connected=neo4j_connected,
         neo4j_version=neo4j_version,
         database=factory.config.database,

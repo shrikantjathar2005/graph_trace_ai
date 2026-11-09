@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from src import __version__
 from src.infrastructure.security import PathSecurityError
 from src.services.zip_extractor import ZipExtractionError
 from src.integrations.neo4j.driver import GraphConnectionError
@@ -83,7 +84,7 @@ def create_app() -> FastAPI:
             "Tree-sitter AST parsing, snapshot-wide entity resolution, "
             "Neo4j knowledge graph persistence, and multi-hop dependency intelligence."
         ),
-        version="1.0.0",
+        version=__version__,
         docs_url="/docs",
         redoc_url="/redoc",
         openapi_url="/openapi.json",

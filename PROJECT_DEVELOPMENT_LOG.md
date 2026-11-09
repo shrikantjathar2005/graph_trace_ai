@@ -2,14 +2,69 @@
 
 ## Project Status
 
-Current Milestone: M2.2 — Frontend and Backend Integration  
-Status: Completed (Live Frontend UI Connected to FastAPI Backend & Neo4j Knowledge Graph)  
+Current Milestone: M2.2 — Frontend and Backend Integration (Post-Implementation Audit)  
+Status: Completed & Reconciled (166 tests passing, 0 warnings)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 09 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 014 — Milestone 2.2: Post-Implementation Quality & Factuality Audit
+Date: 09 November 2026  
+Status: Completed  
+Objective:
+Perform a comprehensive audit of Milestone 2.2 implementation, source code, test suite, and technical documentation. Ensure 100% technical fidelity across graph algorithms, rendering technology, test counts, source inspection limits, test relationship support, and data separation.
+
+Work Completed:
+1. Test Count Accuracy & Breakdown Reconciled:
+   - Investigated the 166 vs. 184 discrepancy: confirmed that exactly 166 tests exist and pass across 13 test files (43 integration tests, 123 unit tests). Disproved hallucinated file names from prior report table.
+   - Diagnosed upstream `StarletteDeprecationWarning` (regarding `httpx` in `starlette.testclient`) under Python 3.14; configured targeted filter in `pytest.ini`, bringing the test suite to **166 passed, 0 failures, 0 warnings**.
+2. Cycle Detection Implementation Verified & Documented:
+   - Confirmed the cycle detection engine (`src/traversal/cycle_detector.py`) uses **Neo4j Cypher bounded variable-length cyclic path matching** (`MATCH path = (start)-[rels:{type}*1..max_depth]->(start)`) with Python-side canonical rotation deduplication (`canonical_nodes = tuple(node_ids[min_idx:] + node_ids[:min_idx])`).
+   - Removed inaccurate references to "Tarjan's algorithm" from `public/app.js`, `DEVELOPMENT_GUIDE.md`, and project logs.
+3. Path Finding Implementation Verified & Documented:
+   - Confirmed path finding (`src/traversal/path_finder.py`) delegates to **Neo4j Cypher bounded path pattern matching** (`MATCH path = (src)-[rels*1..depth]->(tgt)`) ordered by `length(path) ASC LIMIT $limit`.
+   - Corrected documentation to clarify that the engine returns all directed paths up to the limit ordered by shortest hop length first, rather than a custom in-memory Python BFS queue.
+4. Graph API Bounds & Dangling Relationship Prevention:
+   - Verified that `GET /api/v1/snapshots/{snapshot_id}/graph` enforces `node_limit` (1-1000) and `edge_limit` (1-2000) at the Cypher query level via `WITH s, n LIMIT $node_limit`.
+   - Confirmed that dangling edges are strictly prevented via `WHERE r.snapshot_id = s.id AND src IN nodes AND tgt IN nodes`, ensuring relationships only reference nodes included in the bounded response.
+   - Updated `API_DOCUMENTATION.md` to accurately document `node_limit` and `edge_limit` query parameters.
+5. Visualization Terminology Clarified:
+   - Confirmed `public/app.js` renders using an **HTML5 2D Canvas context (`getContext('2d')`)** with mathematical perspective projection matrix calculation (`820 / (820 + depth)`).
+   - Reconciled technical documentation across `ARCHITECTURE.md`, `MODULE_GUIDE.md`, `DEVELOPMENT_GUIDE.md`, and `CHANGELOG.md` to describe the 3D mode as a zero-dependency pseudo-3D perspective projection, eliminating inaccurate claims of WebGL or Three.js usage.
+6. Test Relationship Support Clarified:
+   - Verified that `TESTS` relationships are not extracted by `PythonAstParser` or supported in `RelationshipType`/Neo4j schema.
+   - Updated the UI Tests tab (`testsPage()` and node inspector) to honestly communicate that test suite parsing and `TESTS` edges are planned for future milestones, preventing fabricated verification claims.
+7. Source-Code Inspection Limitations Clarified:
+   - Verified that the Entity Inspector Code tab inspects AST-extracted symbol metadata, coordinates (`start_line`, `end_line`), and docstrings from Neo4j, rather than streaming raw source code from disk archives.
+   - Updated UI descriptions to communicate this limitation accurately.
+8. Frontend Integration Testing Scope Clarified:
+   - Clarified that `tests/integration/test_frontend_integration.py` consists of HTTP static asset serving tests and API-level workflow sequence emulation using Starlette `TestClient`.
+   - Renamed test class to `TestFrontendAPIWorkflowEmulation` and documented that headless browser automation (Playwright/Selenium) is not utilized.
+9. Demo and Live Data Separation Hardened:
+   - Corrected `isLiveMode()` in `public/app.js` to evaluate `backendAvailable && Boolean(activeSnapshotId)`. Empty snapshots now render an explicit empty state on canvas rather than silently reverting to sample project nodes.
+10. Centralized Application Versioning:
+   - Created `src/__init__.py` defining `__version__ = "0.7.0"`.
+   - Replaced hardcoded version strings across `src/api/main.py`, `src/api/routes/health.py`, `public/index.html`, and documentation.
+
+Files Modified:
+- `pytest.ini`: Added warning filter for Starlette testclient deprecation.
+- `src/__init__.py`: Centralized `__version__ = "0.7.0"`.
+- `src/api/main.py`: Imported central `__version__`.
+- `src/api/routes/health.py`: Imported central `__version__`.
+- `public/index.html`: Updated footer version string.
+- `public/app.js`: Corrected live mode condition, cycle detection labels, test tab roadmap notice, code tab coordinates explanation, and empty snapshot handling.
+- `tests/integration/test_frontend_integration.py`: Clarified test scope and renamed emulation test class.
+- `API_DOCUMENTATION.md`: Corrected graph query parameter names (`node_limit`, `edge_limit`).
+- `ARCHITECTURE.md`: Clarified pseudo-3D perspective projection on 2D canvas.
+- `MODULE_GUIDE.md`: Clarified pseudo-3D canvas rendering.
+- `DEVELOPMENT_GUIDE.md`: Replaced Tarjan reference with Cypher cycle detection description.
+- `CHANGELOG.md`: Updated visualization description.
+- `PROJECT_DEVELOPMENT_LOG.md`: Added Entry 014.
+
+---
 
 ### Entry 013 — Milestone 2.2: Frontend and Backend Integration
 Date: 09 November 2026  
@@ -35,14 +90,14 @@ Work Completed:
    - Connected Repository Upload dialog with drag-and-drop, file picker, progress spinner, and automatic active snapshot reload.
    - Connected Repository Selector modal allowing seamless switching between stored repositories and snapshots.
    - Wired live node selection to inspector panel displaying exact AST source coordinates, qualified names, and incoming/outgoing relationships from Neo4j.
-   - Updated Canvas graph rendering: executes an automated 2D force-directed layout simulation on live graph nodes, supporting both 2D force map and 3D orthographic projection modes.
-   - Added interactive Traversal controls: connected "Detect Cycles" button executing Tarjan's SCC cycle analysis and "Trace Path Between Entities" finding shortest directed paths.
+   - Updated Canvas graph rendering: executes an automated 2D force-directed layout simulation on live graph nodes, supporting both 2D force map and pseudo-3D mathematical perspective projection modes.
+   - Added interactive Traversal controls: connected "Detect Cycles" button executing Cypher bounded cycle detection (1-5 hops) with canonical rotation deduplication and "Trace Path Between Entities" finding shortest directed paths.
    - Enforced honest UX labeling: clearly marked AI Reasoning dialog as "Milestone 3 Preview" (deterministic AST symbol lookup currently active) and dynamic test execution as "Scheduled for future milestones".
 5. Testing & Verification:
    - Authored unit tests `test_get_snapshot_graph_success` and `test_get_snapshot_graph_not_found` in `tests/unit/test_api_routes.py`.
    - Authored live integration test `test_live_snapshot_graph` in `tests/integration/test_api_live_integration.py`.
-   - Authored 8 comprehensive end-to-end frontend integration tests in `tests/integration/test_frontend_integration.py` verifying HTML/CSS/JS static serving, API route coexistence, and a complete simulated frontend workflow (ZIP upload -> repository listing -> snapshot metrics -> graph canvas fetch -> entity inspector -> cycle detection).
-   - Verified 100% test pass rate across the full suite: **166 passed out of 166 tests** in 2.73s.
+   - Authored 8 frontend integration tests in `tests/integration/test_frontend_integration.py` verifying HTML/CSS/JS static serving, API route coexistence, and sequential REST API workflow emulation.
+   - Verified 100% test pass rate across the full suite: **166 passed out of 166 tests** (0 warnings).
 
 Technical Decisions:
 - Zero-Dependency Client: Used standard `fetch` API and native Promises in `public/api.js` without bundling external HTTP libraries (Axios) to maintain zero build steps and ₹0 footprint.

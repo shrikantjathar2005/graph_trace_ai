@@ -150,7 +150,7 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
   - Implements `window.GraphTraceAPI` encapsulating all 14 backend REST API endpoints with robust network error handling.
 - **Application Controller & Canvas Visualizer (`public/app.js`)**:
   - Implements `window.GraphTraceApp` orchestrating repository upload modal, repository/snapshot selector, active snapshot synchronization, and entity inspection.
-  - Interactive HTML5 Canvas rendering dual-mode 2D force-directed layout and 3D orthographic projection without external rendering libraries.
+  - Interactive HTML5 2D Canvas rendering dual-mode 2D force-directed layout and pseudo-3D mathematical perspective projection without external 3D libraries (Three.js/WebGL).
   - Honest UX labeling: clearly distinguishes deterministic AST/Neo4j graph intelligence from upcoming Milestone 3 features (GraphRAG LLM synthesis and dynamic test runner execution).
 
 ---

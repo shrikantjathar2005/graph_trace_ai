@@ -162,7 +162,8 @@ Returns a bounded, visualizer-ready subgraph containing nodes and evidentiary re
 * **Path Parameters**:
   - `snapshot_id` *(string, required)*: Snapshot identifier.
 * **Query Parameters**:
-  - `limit` *(integer, optional, default: 200, max: 1000)*: Maximum number of nodes to return in the bounded view.
+  - `node_limit` *(integer, optional, default: 500, min: 1, max: 1000)*: Maximum entity nodes to return in the bounded view.
+  - `edge_limit` *(integer, optional, default: 1000, min: 1, max: 2000)*: Maximum interconnecting relationships to return.
 * **Status Codes**:
   - `200 OK`: Subgraph nodes and relationships returned.
   - `404 Not Found`: Snapshot does not exist.

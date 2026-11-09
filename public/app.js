@@ -60,7 +60,7 @@ const SAMPLE_EDGES = [
 ];
 
 function isLiveMode() {
-  return backendAvailable && activeSnapshotId && liveNodes.length > 0;
+  return backendAvailable && Boolean(activeSnapshotId);
 }
 
 function getActiveNodes() {
@@ -77,7 +77,19 @@ function esc(v) {
 
 function getNode(id) {
   const nodes = getActiveNodes();
-  return nodes.find(n => n.id === id) || nodes[0] || { id: "unknown", name: "Unknown", type: "Entity", kind: "code", symbol: "◇", path: "", line: "" };
+  return nodes.find(n => n.id === id) || nodes[0] || {
+    id: "none",
+    name: "No entity available",
+    type: "None",
+    kind: "code",
+    symbol: "◇",
+    path: "",
+    line: "",
+    desc: "No entity data found for this selection.",
+    why: "",
+    in: [],
+    out: []
+  };
 }
 
 function notify(msg) {
@@ -361,11 +373,12 @@ function relations(items) {
 
 function inspectorContent(n) {
   if (tab === "code") {
-    const loc = selectedEntityDetails ? `${selectedEntityDetails.file_path} (Lines ${selectedEntityDetails.start_line}–${selectedEntityDetails.end_line})` : n.path;
+    const loc = selectedEntityDetails ? `${selectedEntityDetails.file_path} (Lines ${selectedEntityDetails.start_line}–${selectedEntityDetails.end_line})` : (n.path ? `${n.path} (${n.line})` : "No coordinates");
     return `
-      <h4>Source location</h4>
+      <h4>Source coordinates</h4>
       <div class="inline-source">${esc(loc)}</div>
-      <p class="tiny-muted" style="margin-top:0.75rem;">Source viewing extracts syntax entities directly using Tree-sitter. Code modifications are kept in local draft mode.</p>
+      ${selectedEntityDetails && selectedEntityDetails.docstring ? `<h4>Docstring</h4><div class="inline-source">${esc(selectedEntityDetails.docstring)}</div>` : ""}
+      <p class="tiny-muted" style="margin-top:0.75rem;">Source metadata and coordinate spans are extracted by Tree-sitter and stored in Neo4j. Direct file content streaming from extracted repository disks is not yet implemented.</p>
     `;
   }
   if (tab === "dependencies") {
@@ -377,11 +390,9 @@ function inspectorContent(n) {
     `;
   }
   if (tab === "tests") {
-    const testRelations = (n.in || []).concat(n.out || []).filter(r => r[0].toLowerCase().includes("test"));
     return `
       <h4>Verification Links</h4>
-      ${relations(testRelations)}
-      <p class="tiny-muted" style="margin-top:0.75rem;">Verified through AST relationship builder. Dynamic test runner execution will be enabled in upcoming milestones.</p>
+      <p class="tiny-muted" style="margin-top:0.75rem;">Test relationship extraction (TESTS edges linking unit test assertions to source symbols) is planned for a future milestone. The current AST parser extracts structural code entities (classes, methods, functions, calls, imports), not test coverage.</p>
     `;
   }
 
@@ -497,7 +508,7 @@ function overviewPage() {
           </button>
           <button class="onboarding-item item-button" type="button" data-action="run-cycle-detection">
             <span class="step-number">3</span>
-            <span><strong>Detect Circular Dependencies</strong><small>Executes Neo4j Tarjan's SCC cycle analysis over CALLS & IMPORTS edges.</small></span>
+            <span><strong>Detect Circular Dependencies</strong><small>Executes Cypher bounded cycle detection (1-5 hops) with canonical rotation deduplication.</small></span>
             <span class="duration">Graph</span>
           </button>
         </div>
@@ -657,12 +668,12 @@ function testsPage() {
   return hdr("VERIFICATION", "Test Explorer", "Inspect test relationships and candidate verification targets.", btn("Explore Graph", "goto-graph")) +
     `<section class="panel">
       <div class="panel-head">
-        <div><h2>Test Coverage & Relationships</h2><p>Entities linked via TESTS relationships in Neo4j.</p></div>
-        <span class="pill">${isLiveMode() ? "Live Graph" : "Sample Mode"}</span>
+        <div><h2>Test Coverage & Relationships</h2><p>Test suite mapping and verification evidence.</p></div>
+        <span class="pill">Planned Feature</span>
       </div>
       <div class="panel-body">
         <div class="callout-info">
-          <b>Note:</b> Dynamic test runner execution is planned for upcoming milestones. Currently displaying static test associations identified in the knowledge graph.
+          <b>Roadmap Notice:</b> Test relationship extraction and dynamic test runner execution are planned for upcoming milestones. The current AST parser and Neo4j schema extract structural code entities (classes, methods, functions, imports, calls, inheritance). Test suite assertion mapping and TESTS edges are not yet present in the graph.
         </div>
       </div>
     </section>`;
@@ -726,7 +737,7 @@ function setupPage() {
     ["Local Neo4j Database", "Verify Neo4j Community Edition is running locally on port 7687."],
     ["FastAPI Server", "FastAPI backend running at http://127.0.0.1:8000/ with CORS and static file serving."],
     ["Ingestion Engine", "Tree-sitter Python AST parser extracting syntax nodes from ZIP uploads."],
-    ["Graph Traversal", "BFS traversal and Tarjan's SCC cycle detection operating over Neo4j."]
+    ["Graph Traversal", "Cypher bounded path matching and cycle detection with canonical rotation deduplication."]
   ];
   return hdr("SYSTEM STATUS", "Environment & Verification", "Verify your local zero-cost development setup.") +
     `<section class="panel">
@@ -844,6 +855,13 @@ function drawGraph() {
   }
 
   const nodes = getActiveNodes();
+  if (nodes.length === 0) {
+    ctx.font = "500 13px 'IBM Plex Sans', sans-serif";
+    ctx.fillStyle = muted;
+    ctx.textAlign = "center";
+    ctx.fillText("No entities found in this snapshot. Ingest a Python repository with code symbols.", w / 2, h / 2);
+    return;
+  }
   const edges = getActiveEdges();
   const points = (graphPositions || []).map(p => ({
     id: p.id,
@@ -1309,7 +1327,7 @@ async function runCycleDetection() {
     notify("Please upload or select an active repository snapshot first.");
     return;
   }
-  notify("Running Tarjan's strongly connected components cycle detection...");
+  notify("Running Cypher bounded cycle detection (up to 5 hops)...");
   try {
     const report = await window.GraphTraceAPI.detectCycles(activeSnapshotId);
     const container = $("#cycle-summary-container");

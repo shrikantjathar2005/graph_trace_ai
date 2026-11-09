@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - Repository upload dialog with drag-and-drop, progress status, and automated active snapshot reload.
     - Repository and snapshot switcher modal with asynchronous snapshot list loading.
     - Live node inspector displaying exact AST source coordinates, qualified names, and incoming/outgoing relationships.
-    - HTML5 Canvas visualizer rendering live nodes and edges with dynamic force-directed layout simulation in both 2D and 3D orthographic modes.
+    - HTML5 2D Canvas visualizer rendering live nodes and edges with dynamic force-directed layout simulation in both 2D and pseudo-3D perspective modes.
     - Interactive cycle detection and connective path finding between software entities.
     - Honest architectural status indicators distinguishing live Neo4j data, deterministic AST queries, and planned Milestone 3 features.
   - `tests/integration/test_frontend_integration.py`: Authored 8 automated end-to-end integration tests verifying static asset serving, route coexistence, and full frontend UI workflows.

@@ -284,7 +284,7 @@ uvicorn src.api.main:app --host 127.0.0.1 --port 8000 --reload
 Open `http://127.0.0.1:8000/` in any modern web browser:
 1. **Status Pill**: Shows `CONNECTED (V0.2.0)` if Neo4j is responsive, or `LOCAL DEMO MODE` if Neo4j is offline.
 2. **Upload Repository**: Click "Upload ZIP", select a Python repo archive (`.zip`), and watch the Ingestion -> AST Parsing -> Resolution -> Neo4j Persistence pipeline execute.
-3. **Explore Knowledge Graph**: Pan/zoom, switch between 2D Force Layout and 3D Orthographic Space, and click any node to inspect source coordinates, incoming callers, and outgoing dependencies.
-4. **Detect Cycles**: Click "Detect Cycles" to run Tarjan's SCC cycle detector over `CALLS` or `IMPORTS`.
+3. **Explore Knowledge Graph**: Pan/zoom, switch between 2D Force Layout and pseudo-3D perspective space, and click any node to inspect source coordinates, incoming callers, and outgoing dependencies.
+4. **Detect Cycles**: Click "Detect Cycles" to run Cypher bounded cycle detection (1-5 hops) with canonical rotation deduplication over `CALLS` or `IMPORTS`.
 5. **Trace Paths**: Click "Trace Path Between Entities" to compute the shortest evidentiary path between two symbols.
 
