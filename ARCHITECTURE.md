@@ -44,9 +44,9 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
               v                                          v
 +-----------------------------------------------------------------------------------+
 |                                 Integration Layer                                 |
-|    - Neo4jClient (Graph database driver, connection pooling, transactions)        |
-|    - LLMClient (Multi-provider interface: Gemini, Anthropic, OpenAI, Local/Ollama) |
-|    - VectorStoreClient (Optional hybrid embeddings for semantic text search)      |
+|    - Neo4jClient (Graph database driver, connection pooling, transactions — Neo4j Community) |
+|    - LLMClient (Local Ollama adapter: qwen2.5-coder, llama3.2; zero-cost local execution)    |
+|    - VectorStoreClient (Optional local embeddings for semantic text search)                  |
 +-----------------------------------------------------------------------------------+
                                           |
                                           v
@@ -133,3 +133,6 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
 3. **Pluggable & Scalable**:
    - New languages are added by providing a new Tree-sitter parser adapter in `src/parsers/code/`.
    - New LLM backends are added by implementing the `LLMProvider` interface in `src/integrations/llm/`.
+4. **Zero-Cost & Local-First (₹0 Budget)**:
+   - System is 100% operational on local developer machines using open-source components (Neo4j Community, Ollama open models).
+   - Zero external cloud subscriptions, pay-per-token API charges, or vendor lock-in. No credit card required.

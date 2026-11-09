@@ -7,8 +7,12 @@ This guide describes local development, testing, coding standards, and debugging
 ## 1. Prerequisites & Environment Setup
 
 * **Python**: Python 3.11+ (Python 3.14+ supported)
-* **Neo4j**: Neo4j 5.x Community or Enterprise (Local or Docker container)
+* **Neo4j**: Neo4j 5.x Community Edition (Local or Docker container, free open-source)
+* **Ollama**: Local AI runner for open-weight models (`llama3.2`, `qwen2.5-coder`)
 * **Node.js**: (Optional for frontend tooling if using Next.js, or serve `public/` directly)
+
+### Zero-Cost Budget Policy
+Development budget is strictly **₹0**. All tooling must be open source or free tier. Under no circumstances should paid cloud APIs or subscription services be introduced.
 
 ### Local Virtual Environment
 ```bash
@@ -17,13 +21,21 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### Neo4j via Docker
+### Local Neo4j Community (Docker)
 ```bash
 docker run -d \
   --name graphtrace-neo4j \
   -p 7474:7474 -p 7687:7687 \
   -e NEO4J_AUTH=neo4j/graphtrace_password \
   neo4j:5-community
+```
+
+### Local AI via Ollama (Free & Open Source)
+```bash
+# Install Ollama (https://ollama.com) and pull an open model
+ollama pull qwen2.5-coder:7b
+# or lightweight for resource-constrained laptops:
+ollama pull llama3.2:3b
 ```
 
 ---
@@ -135,3 +147,23 @@ Whenever completing a significant milestone or feature, submit a report answerin
 9. How was the implementation tested?
 10. What are the current limitations?
 *Include a simple execution flow that a student can explain to a project guide.*
+
+---
+
+## 6. Zero-Cost Policy & Dependency Licensing Audit
+
+To uphold the mandatory **₹0 development budget constraint**:
+
+1. **Approved Stack**:
+   - Backend: Python, FastAPI, Pydantic, Uvicorn.
+   - Code Parsing: Tree-sitter and open-source grammars.
+   - Graph DB: Neo4j Community Edition (Local/Docker).
+   - AI Reasoning: Ollama running local open models (e.g. `llama3.2`, `qwen2.5-coder`).
+   - Testing: Pytest, unittest, curl.
+2. **Dependency Audit Checklist**:
+   - Verify license is permissible open source (MIT, Apache 2.0, BSD). Note: check each Tree-sitter grammar independently.
+   - Confirm library contains no paid gateway, token metering, or cloud lock-in.
+   - Prefer stable, well-maintained libraries with minimal transitive dependencies.
+3. **Billing Safety**:
+   - Never introduce paid cloud APIs or auto-billing services.
+   - Repository data stays local: no source code or AST tokens are transmitted to paid external AI endpoints.
