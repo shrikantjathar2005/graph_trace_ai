@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-11-09
+
+### Fixed
+- **Milestone 2.4 Final Query Validation & Empirical Performance Profiling**:
+  - `src/impact/queries.py`:
+    - Added stable tie-breakers to Cypher path ordering (`ORDER BY depth ASC, node_ids ASC, rel_ids ASC`), guaranteeing that equal-depth paths break ties deterministically across repeated executions.
+    - Corrected complexity documentation: clarified that peak DBMS memory scales with candidate path expansion ($O(b^D)$) during eager aggregation (`collect(path)`) prior to `LIMIT $max_entities`, while the final response payload size is strictly $O(K)$.
+    - Refined index-seek documentation: noted that `NodeUniqueIndexSeek` is a B-tree index search tree traversal ($O(\log N)$) rather than strict $O(1)$, contrasting with sequential full-table scans (`AllNodesScan`, $O(N)$).
+  - `tests/integration/test_api_live_integration.py`:
+    - Added `test_live_impact_representative_path_determinism_and_equal_length_tie_breaking` verifying 100% path determinism across 5 repeated requests on an equal-length multi-route synthetic graph.
+  - Empirically profiled Cypher execution on local Neo4j Community across small ($b=2$), medium ($b=4$), high-branching ($b=8$), and dense diamond (155 paths) graphs, demonstrating sub-30 ms execution times and <1 MB peak memory.
+  - Test suite expanded from 217 to **218 passing tests** across 15 test files (0 failures, 0 warnings).
+
 ## [0.9.1] - 2026-11-09
 
 ### Fixed

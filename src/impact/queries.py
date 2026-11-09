@@ -88,13 +88,20 @@ def build_impact_analysis_query(
     Execution Characteristics:
         - Structural Range Bounds: Safe literal bounds `1..{safe_depth}` (clamped 1-10)
           because Cypher syntax does not allow range parameters in pattern expressions.
-        - Cypher-Side Deduplication: Groups by `impacted` entity and collects the shortest
-          representative path (`head(collect(path))`), ensuring `LIMIT $max_entities` applies
-          to distinct entities rather than raw path records.
+        - Index-Backed Target Seeking: Anchors the target entity with `:TargetLabel` when
+          known, utilizing `NodeUniqueIndexSeek` (O(log N) tree index lookup) to avoid
+          sequential `AllNodesScan` (O(N) table scan).
+        - Candidate Path Exploration: Traverses incoming edges with worst-case candidate
+          path enumeration scaling with branching factor b up to O(b^D).
+        - Stable Representative Path Selection: Groups by `impacted` and sorts candidate
+          paths by `depth ASC, node_ids ASC, rel_ids ASC`. Minimum depth is always preferred;
+          equal-depth paths break ties deterministically using entity and relationship IDs.
+        - Cypher-Side Distinct Limiting: Eagerly aggregates paths per impacted entity
+          (`collect(path)`) before the `Top` operator applies `LIMIT $max_entities` to distinct
+          entities. Note: Peak DBMS memory scales with candidate paths collected prior to
+          aggregation, while final returned payload size is strictly O(K).
         - Snapshot Isolation: Enforces snapshot matching across target, impacted node,
           intermediate nodes, and all traversed relationships.
-        - Index Seeking: Anchors the target entity with `:TargetLabel` when known to avoid
-          full-table scans.
 
     Args:
         rel_types: Iterable of validated relationship types (CALLS, IMPORTS, EXTENDS).
@@ -121,8 +128,10 @@ def build_impact_analysis_query(
       AND all(n IN nodes(path) WHERE n.snapshot_id = $snapshot_id)
       AND all(r IN rels WHERE r.snapshot_id = $snapshot_id
                 AND (NOT $deterministic_only OR (r.relationship_nature = 'deterministic' AND r.resolution_status = 'deterministic')))
-    WITH impacted, path, length(path) AS depth
-    ORDER BY depth ASC
+    WITH impacted, path, length(path) AS depth,
+         [n IN nodes(path) | n.id] AS node_ids,
+         [r IN relationships(path) | r.id] AS rel_ids
+    ORDER BY depth ASC, node_ids ASC, rel_ids ASC
     WITH impacted, head(collect(path)) AS shortest_path, min(depth) AS min_depth
     ORDER BY min_depth ASC, coalesce(impacted.name, impacted.id) ASC, impacted.id ASC
     LIMIT $max_entities

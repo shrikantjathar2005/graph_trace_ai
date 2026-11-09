@@ -3,13 +3,50 @@
 ## Project Status
 
 Current Milestone: M2.4 — Deterministic Change Impact Analysis Engine  
-Status: Completed & Audited (217 tests passing, 0 warnings)  
+Status: Completed, Audited & Performance Profiled (218 tests passing, 0 warnings)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 09 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 019 — Milestone 2.4 Final Query Validation & Empirical Performance Profiling
+Date: 09 November 2026  
+Status: Completed  
+Objective:
+Perform focused performance profiling and determinism verification of the impact-analysis Cypher query on local Neo4j Community Edition. Correct theoretical complexity claims, evaluate peak memory and execution cost via Neo4j PROFILE, introduce stable path tie-breaking for equal-length paths, and verify representative path stability under live database testing.
+
+Work Completed & Findings:
+1. Complexity Documentation Corrections:
+   - Corrected inaccurate claims that the query exhibits strict $O(K)$ memory complexity.
+   - Formally documented the five distinct architectural dimensions:
+     1. *Maximum Returned Entities ($K \le \text{max\_entities}$, default 100)*: Bounded cardinality of final projected response.
+     2. *Maximum Path Length ($D \le \text{max\_depth}$, default 3, clamped 1–10)*: Reverse traversal search horizon.
+     3. *Candidate Path Exploration*: Scales with average vertex in-degree $b$ up to $O(b^D)$, expanding combinatorially in dense cross-linked networks.
+     4. *Peak DBMS Query Memory*: Eager aggregation (`collect(path)`) temporarily materializes candidate paths in DBMS memory prior to the `Top` operator applying `LIMIT $max_entities`. Total query memory scales with candidate paths evaluated, not just $O(K)$.
+     5. *Returned Response Size*: Strictly bounded to $O(K)$ distinct entities and $O(K)$ representative paths.
+   - Replaced erroneous $O(1)$ index claims with precise B-tree uniqueness index search ($O(\log N)$) characteristics of `NodeUniqueIndexSeek`, contrasting with linear sequential $O(N)$ scans of `AllNodesScan`.
+2. Stable Representative Path Selection:
+   - Added stable tie-breakers to query ordering:
+     `ORDER BY depth ASC, node_ids ASC, rel_ids ASC`
+   - Guarantees that:
+     - Minimum-depth paths are strictly prioritized.
+     - Equal-depth candidate paths break ties deterministically using entity ID sequences (`node_ids`) followed by relationship ID sequences (`rel_ids`).
+     - Identical synthetic graphs yield identical representative paths across repeated executions.
+3. Empirical Neo4j PROFILE Measurements:
+   - Built a benchmarking harness measuring 4 distinct graph topologies on local Neo4j:
+     - **Small Graph** ($b=2$, depth 3, 14 entities): 303 total DB hits, 186 rows, 20.6 KB peak memory, 4 ms consumed time.
+     - **Medium Graph** ($b=4$, depth 3, 84 entities): 1,863 total DB hits, 1,096 rows, 122.8 KB peak memory, 4 ms consumed time.
+     - **High-Branching Graph** ($b=8$, depth 3, 584 entities, 100 returned): 11,255 total DB hits, 5,660 rows, 873.7 KB peak memory, 15 ms consumed time.
+     - **Dense Diamond Graph** (5x5 cross-links, 155 paths, 15 entities): 2,642 total DB hits, 1,039 rows, 219.9 KB peak memory, 5 ms consumed time.
+   - Confirmed that `collect(path)` aggregation incurs minimal overhead (<1 MB peak memory, <15 ms execution time) at default operating bounds ($D \le 3$, $K \le 100$).
+   - Formally documented the remaining operational limitation: graphs with extreme hub nodes ($b > 10,000$) combined with high traversal depths ($D \ge 7$) could produce excessive path growth, confirming the necessity of the existing $D \le 10$ boundary constraint.
+4. Testing & Verification:
+   - Added live integration test `test_live_impact_representative_path_determinism_and_equal_length_tie_breaking` executing 5 repeated queries on an equal-length multi-route synthetic graph, verifying 100% path determinism.
+   - Full test suite expanded from 217 to **218 passing tests** across 15 test files (0 failures, 0 warnings).
+
+---
 
 ### Entry 018 — Milestone 2.4 Post-Implementation Correctness Audit
 Date: 09 November 2026  

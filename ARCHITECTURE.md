@@ -144,9 +144,14 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
   - **Direct Impact**: Dependents with immediate 1-hop connections ($\text{depth} = 1$).
   - **Transitive Impact**: Dependents linked through intermediate entities ($\text{depth} \ge 2$).
   - **Heuristic Potential Impact**: Dependents whose dependency chain traverses inferred/ambiguous edges.
-- Algorithmic and Execution Guarantees:
-  - **Cypher-Side Grouping & Deduplication**: Aggregates by `impacted` entity and chooses `head(collect(path))` ordered by `depth ASC`, ensuring `$max_entities` limits distinct entities, not raw path records.
-  - **Target Label Anchoring**: Anchors target lookup via `:TargetLabel` unique index seek (e.g. `:Function`, `:Class`), eliminating full-table scans.
+- Algorithmic and Execution Characteristics:
+  - **Complexity Distinction**:
+    - *Maximum Returned Entities ($K \le \text{max\_entities}$, default 100)*: Strictly bounds the size of the final response transferred to the client.
+    - *Maximum Path Length ($D \le \text{max\_depth}$, default 3, clamped 1–10)*: Bounds the traversal search horizon.
+    - *Candidate Path Exploration ($O(b^D)$)*: Traversal work scales with the average in-degree (branching factor $b$) and depth $D$. Dense diamond topologies generate combinatorial candidate paths before aggregation.
+    - *Peak DBMS Memory*: Eager aggregation (`collect(path)`) temporarily materializes candidate paths in DBMS memory prior to the `Top` operator applying `LIMIT $max_entities`. Total query memory scales with candidate paths explored rather than $O(K)$.
+  - **Stable Representative Path Selection**: Candidate paths are ordered by `depth ASC, node_ids ASC, rel_ids ASC`. Minimum depth is strictly prioritized, and equal-length paths break ties deterministically using stable entity and relationship identifiers.
+  - **Index-Backed Target Anchoring**: Target lookup is anchored via schema uniqueness constraints (`NodeUniqueIndexSeek`), utilizing an $O(\log N)$ B-tree index traversal rather than a sequential $O(N)$ `AllNodesScan` across all database nodes.
   - **Intermediate Provenance**: Reconstructs the complete ordered path, providing `intermediate_entities` and ordered evidentiary relationships with line coordinates.
   - **Complete Snapshot Isolation**: Enforces matching snapshot ID across target, impacted entities, intermediate nodes, and traversed relationships.
   - **Potential Blast Radius**: Communicates statically discovered *potential* dependents rather than predicting guaranteed runtime failure.

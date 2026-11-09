@@ -475,5 +475,70 @@ def test_live_impact_multi_snapshot_isolation_and_diamond_path(live_client, uplo
         repo.execute_write("MATCH (s:Snapshot {id: $snap}) DETACH DELETE s", {"snap": snap2_id})
 
 
+def test_live_impact_representative_path_determinism_and_equal_length_tie_breaking(live_client):
+    """
+    Verifies that equal-length candidate dependency paths are broken deterministically
+    using stable identifier ordering and remain 100% consistent across repeated executions.
+    """
+    snap_id = "snap_tie_breaker_test"
+    driver_factory = Neo4jDriverFactory()
+    repo = Neo4jRepository(driver_factory)
+
+    target_id = f"func:{snap_id}:target"
+    caller_id = f"func:{snap_id}:caller"
+    mid_a = f"func:{snap_id}:mid_a"
+    mid_b = f"func:{snap_id}:mid_b"
+
+    try:
+        # 1. Setup synthetic graph with two equal-depth paths (depth 2):
+        # Path A: caller -> mid_a -> target
+        # Path B: caller -> mid_b -> target
+        repo.execute_write("""
+            CREATE (s:Snapshot {
+                id: $snap,
+                status: 'completed',
+                repository_id: 'tie_repo',
+                repository_name: 'tie_repo',
+                content_hash: 'hash_tie_1',
+                created_at: '2026-11-09T12:00:00Z'
+            })
+            CREATE (t:Function {id: $target_id, name: 'target', snapshot_id: $snap, file_path: 't.py', start_line: 1, end_line: 10})
+            CREATE (c:Function {id: $caller_id, name: 'caller', snapshot_id: $snap, file_path: 'c.py', start_line: 1, end_line: 10})
+            CREATE (ma:Function {id: $mid_a, name: 'mid_a', snapshot_id: $snap, file_path: 'ma.py', start_line: 1, end_line: 10})
+            CREATE (mb:Function {id: $mid_b, name: 'mid_b', snapshot_id: $snap, file_path: 'mb.py', start_line: 1, end_line: 10})
+            CREATE (c)-[:CALLS {id: 'r_ca', snapshot_id: $snap, relationship_nature: 'deterministic', resolution_status: 'deterministic', source_file: 'c.py', start_line: 5, end_line: 5, extraction_method: 'ast', confidence: 1.0}]->(ma)
+            CREATE (ma)-[:CALLS {id: 'r_at', snapshot_id: $snap, relationship_nature: 'deterministic', resolution_status: 'deterministic', source_file: 'ma.py', start_line: 8, end_line: 8, extraction_method: 'ast', confidence: 1.0}]->(t)
+            CREATE (c)-[:CALLS {id: 'r_cb', snapshot_id: $snap, relationship_nature: 'deterministic', resolution_status: 'deterministic', source_file: 'c.py', start_line: 6, end_line: 6, extraction_method: 'ast', confidence: 1.0}]->(mb)
+            CREATE (mb)-[:CALLS {id: 'r_bt', snapshot_id: $snap, relationship_nature: 'deterministic', resolution_status: 'deterministic', source_file: 'mb.py', start_line: 9, end_line: 9, extraction_method: 'ast', confidence: 1.0}]->(t)
+        """, {
+            "snap": snap_id,
+            "target_id": target_id,
+            "caller_id": caller_id,
+            "mid_a": mid_a,
+            "mid_b": mid_b,
+        })
+
+        # 2. Execute 5 repeated requests to verify stable deterministic path selection
+        expected_path = [caller_id, mid_a, target_id]
+        expected_intermediates = [mid_a]
+
+        for _ in range(5):
+            res = live_client.get(f"/api/v1/entities/{target_id}/impact?snapshot_id={snap_id}&max_depth=3")
+            assert res.status_code == 200
+            data = res.json()
+            assert data["total_impacted"] == 3  # caller, mid_a, mid_b
+            caller_ent = next(e for e in data["all_entities"] if e["entity_id"] == caller_id)
+            assert caller_ent["depth"] == 2
+            # Deterministic tie-breaker selects mid_a because ['caller', 'mid_a', 'target'] < ['caller', 'mid_b', 'target']
+            assert caller_ent["representative_path"] == expected_path
+            assert caller_ent["intermediate_entities"] == expected_intermediates
+            assert len(caller_ent["evidence"]) == 2
+            assert caller_ent["evidence"][0]["relationship_id"] == "r_ca"
+            assert caller_ent["evidence"][1]["relationship_id"] == "r_at"
+    finally:
+        repo.execute_write("MATCH (n {snapshot_id: $snap}) DETACH DELETE n", {"snap": snap_id})
+        repo.execute_write("MATCH (s:Snapshot {id: $snap}) DETACH DELETE s", {"snap": snap_id})
+
+
 
 

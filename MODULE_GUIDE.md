@@ -99,7 +99,7 @@ This guide explains the internal modules of GraphTrace AI, their specific respon
 ### Module 3: Intelligence & Reasoning Engine (`Member 3`)
 * **Package**: `src/impact`, `src/traversal`, `src/services/reasoning`, `src/services/traceability`
 * **Key Components**:
-  - `ImpactAnalyzer` (`src/impact/impact_analyzer.py`): Computes deterministic change impact analysis by traversing incoming semantic relationships (`CALLS`, `IMPORTS`, `EXTENDS`). Categorizes blast radius into Direct (depth 1), Transitive (depth $\ge 2$), and Heuristic impact with minimum discovered depths, ordered `intermediate_entities`, and representative paths. Implements Cypher-side distinct entity grouping, anchor index seeking, and strict snapshot isolation.
+  - `ImpactAnalyzer` (`src/impact/impact_analyzer.py`): Computes deterministic change impact analysis by traversing incoming semantic relationships (`CALLS`, `IMPORTS`, `EXTENDS`). Categorizes blast radius into Direct (depth 1), Transitive (depth $\ge 2$), and Heuristic impact with minimum discovered depths, ordered `intermediate_entities`, and stable representative paths (tie-broken by stable entity and relationship IDs). Implements Cypher-side distinct entity grouping, $O(\log N)$ anchor index seeking, and strict snapshot isolation.
   - `TraversalService` (`src/traversal/traversal_service.py`): Coordinates multi-hop dependency analysis, cycle detection, path finding, and class inheritance hierarchies.
 * **Responsibilities**:
   1. Traceability: construct deterministic and inferred chains (`Requirement` -> `Architecture` -> `Class/Method` -> `TestCase` -> `Doc`).

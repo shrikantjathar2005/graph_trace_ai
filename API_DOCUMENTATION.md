@@ -540,10 +540,11 @@ Performs deterministic change impact analysis to identify components potentially
 > **Deterministic Potential Blast Radius vs Guaranteed Breakage**:
 > Results represent *potentially affected components* discovered through statically resolved knowledge graph links. The engine does NOT predict guaranteed runtime breakage or speculative probabilities of failure. Confidence values (0.0 to 1.0) reflect AST extraction certainty (e.g. 1.0 for verified static definitions).
 
-> **Cypher Construction & Parameterization Guarantees**:
-> - Range bounds in variable-length relationship patterns (`*1..{safe_depth}`) are structural Cypher literals clamped strictly to [1, 10] via `clamp_depth()` because Cypher grammar prohibits parameterizing range bounds. Relationship types are validated against an immutable schema allowlist.
-> - All entity IDs, snapshot IDs, limits (`$max_entities`), and filtering flags (`$deterministic_only`) are strictly parameterized.
-> - Deduplication is performed inside Cypher by grouping on `impacted` and collecting the shortest path (`head(collect(path))`), ensuring `LIMIT $max_entities` applies to distinct impacted entities, never raw path records. Multi-path entities do not crowd out other impacted symbols.
+> **Cypher Construction & Execution Characteristics**:
+> - **Range Bounds & Parameterization**: Range bounds in variable-length relationship patterns (`*1..{safe_depth}`) are structural Cypher literals clamped strictly to [1, 10] via `clamp_depth()` because Cypher grammar prohibits parameterizing range bounds. All dynamic entity IDs, snapshot IDs, limits (`$max_entities`), and filtering flags (`$deterministic_only`) are strictly parameterized.
+> - **Distinct Entity Deduplication**: Deduplication is performed inside Cypher by grouping on `impacted` and selecting the shortest representative path (`head(collect(path))`), ensuring `LIMIT $max_entities` applies to distinct impacted entities, never raw path records.
+> - **Stable Tie-Breaking**: Equal-length paths break ties deterministically by ordering `depth ASC, node_ids ASC, rel_ids ASC`, guaranteeing identical representative paths across repeated runs.
+> - **Complexity & Memory Profile**: Returned payload size is strictly bounded to $O(K)$ distinct entities ($K \le \text{max\_entities}$). However, candidate path exploration scales with branching factor $b$ and depth $D$ up to $O(b^D)$. Peak DBMS memory is determined by eager aggregation of candidate paths prior to `LIMIT $max_entities`. Target lookup uses B-tree index seek (`NodeUniqueIndexSeek`, $O(\log N)$) rather than full-table `AllNodesScan` ($O(N)$).
 
 * **Path Parameters**:
   - `entity_id` *(string, required, path-encoded)*: Unique snapshot-qualified target entity ID. Supports nested forward slashes (e.g. `func:snap1:pkg/sub/module.py:run`).
