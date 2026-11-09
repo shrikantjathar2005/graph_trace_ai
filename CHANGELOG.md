@@ -9,11 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **M1 Task 1: Repository Ingestion Engine**:
+  - `src/domain/models.py`: Pydantic models for `FileEntry`, `SnapshotManifest`, `FileClassification`, `FileStatus`, and `IngestionConfig`.
+  - `src/infrastructure/security.py`: `BinaryDetector`, `SecretDetector` (credential and token pattern matching), and `PathSanitizer` (Zip-slip traversal protection).
+  - `src/services/zip_extractor.py`: Streaming ZIP archive extraction with configurable size, compression ratio (zip bomb), and file count limits.
+  - `src/services/ingestion.py`: `IngestionService` supporting ZIP and directory ingestion, noise pruning (`.git`, `node_modules`, `.venv`), file classification, line counting, and streaming SHA-256 calculation.
+  - Comprehensive unit test suite (19 tests) across `tests/unit/` verifying path security, compression limits, secret detection, and manifest accuracy.
+
 ### Planned
 - **Milestone 1 (M1) — Repository Intelligence**:
-  - Ingestion engine with noise filtering (ignoring `.git`, `node_modules`, `.venv`, secrets).
-  - Snapshot manifest generation (`SnapshotManifest`).
-  - Tree-sitter AST parser for Python source files.
+  - Tree-sitter AST parser for Python source files (symbols, methods, calls, imports, line spans).
   - Neo4j Knowledge Graph persistence with grounded provenance metadata.
   - Local Ollama reasoning client adapter.
 

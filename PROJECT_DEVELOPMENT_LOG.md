@@ -3,13 +3,54 @@
 ## Project Status
 
 Current Milestone: M1 — Repository Intelligence  
-Status: In Planning  
+Status: In Progress (Task 1 Complete)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 09 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 003 — Milestone 1 (Task 1): Repository Ingestion Engine & Snapshot Manifest
+Date: 09 November 2026  
+Status: Completed  
+Objective:
+Implement secure repository ingestion for ZIP archives and directories, noise filtering, secret and binary detection, streaming SHA-256 calculation, and Pydantic snapshot manifests under local storage.
+
+Work Completed:
+- Implemented `IngestionConfig`, `FileEntry`, `SnapshotManifest`, `FileStatus`, and `FileClassification` domain models in `src/domain/models.py`.
+- Implemented `BinaryDetector` (null bytes & extensions), `SecretDetector` (credentials, private keys, tokens), and `PathSanitizer` (zip-slip prevention) in `src/infrastructure/security.py`.
+- Implemented `SecureZipExtractor` in `src/services/zip_extractor.py` with streaming extraction, archive size limits, max file count checks, compression ratio zip-bomb guards, and traversal containment.
+- Implemented `IngestionService` in `src/services/ingestion.py` supporting both ZIP archive extraction and internal directory walking, noise pruning (`.git`, `node_modules`, `.venv`, `.DS_Store`), file classification, and streaming SHA-256 hashing.
+- Authored 19 comprehensive unit tests covering security, extraction guards, and ingestion across `tests/unit/`.
+- Verified test suite: 19/19 passing tests in 0.39s.
+
+Files Created:
+- src/domain/models.py
+- src/infrastructure/config.py
+- src/infrastructure/security.py
+- src/services/zip_extractor.py
+- src/services/ingestion.py
+- requirements.txt
+- tests/conftest.py
+- tests/unit/test_security.py
+- tests/unit/test_zip_extractor.py
+- tests/unit/test_ingestion.py
+
+Technical Decisions:
+- Clean Architecture separation: domain models are independent of storage or framework logic.
+- Streaming file I/O: chunks of 64KB used for extraction and SHA-256 calculation to avoid loading entire repositories into memory.
+- Pre-filtering noise directories: in-place pruning in `os.walk` avoids descending into deep vendor trees (`node_modules`, `.git`).
+
+Testing:
+- 19 automated unit tests verifying safe extraction, path traversal blocking, zip-bomb rejection, secret detection, binary filtering, and manifest generation.
+
+Pending for M1:
+- Task 2: Tree-sitter AST parsing for Python symbols and line coordinates.
+- Task 3: Neo4j schema initialization and batch persistence.
+- Task 4: Traceability and traversal query service.
+
+---
 
 ### Entry 002 — Zero-Cost Development Policy & Governance
 Date: 09 November 2026  
