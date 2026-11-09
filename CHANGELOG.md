@@ -29,6 +29,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Expanded automated test coverage from 19 to 31 unit tests with 100% pass rate.
 
 ### Added
+- **M1 Task 4: Neo4j Knowledge Graph Persistence Engine**:
+  - `src/integrations/neo4j/config.py`: Immutable `Neo4jConfig` with environment variable loading, connection pooling limits, and password masking.
+  - `src/integrations/neo4j/driver.py`: `Neo4jDriverFactory` managing lazy driver lifecycle and connection verification (`verify_connectivity`).
+  - `src/integrations/neo4j/repository.py`: `Neo4jRepository` providing transactional Cypher execution and error translation.
+  - `src/graph/models.py`: Domain and DTO models for `SnapshotStatus`, `NodeLabel`, `PersistenceResult`, `GraphSnapshotInfo`, `EvidenceRelationship`, `CallerNode`, `DependencyEdge`, `GraphMetrics`.
+  - `src/graph/schema.py`: Strict allowlists for dynamic labels and relationship types, with `SchemaInitializer` managing 7 uniqueness constraints and 5 lookup indexes in Neo4j Community Edition.
+  - `src/graph/queries.py`: Parameterized Cypher templates for staging, batch UNWIND persistence, and traversal queries.
+  - `src/graph/graph_writer.py`: `GraphWriter` orchestrating the STAGING -> NODES -> RELATIONSHIPS -> VALIDATE -> COMPLETED lifecycle, batch UNWIND insertion, individual call-site preservation using `relationship_id` on edges, and non-destructive unresolved references recording.
+  - `src/graph/graph_reader.py`: `GraphReader` implementing graph exploration: `list_snapshots`, `get_snapshot`, `get_classes_and_functions`, `find_outgoing_dependencies`, `find_incoming_callers`, `get_relationship_evidence`, `count_nodes_and_relationships`.
+  - `tests/unit/test_graph_persistence.py`: 19 unit tests covering driver lifecycle, schema security, UNWIND batching, transaction errors, and mock persistence lifecycle.
+  - `tests/integration/test_neo4j_live_integration.py`: 3 integration tests verifying live Neo4j Community instance operations, real schema initialization, multi-file end-to-end ingestion, duplicate prevention, and multi-snapshot version isolation.
+  - Full test suite expanded to 80 tests passing in 0.88s (100% pass rate, 0 warnings).
 - **M1 Task 3: Snapshot-wide Entity Resolution & Relationship Builder**:
   - `src/resolution/models.py`: Domain models `RelationshipType`, `ResolutionStatus`, `RelationshipNature`, `ExtractedRelationship`, and `ResolvedSnapshotGraph`.
   - `src/resolution/symbol_index.py`: In-memory multi-index (`SymbolIndex`) across files, classes, functions, methods, imports, and dotted module paths.

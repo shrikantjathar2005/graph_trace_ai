@@ -8,6 +8,7 @@ status enums adhering to Clean Architecture and Knowledge Graph provenance stand
 from enum import Enum
 from typing import Dict, Optional, Tuple
 from pydantic import BaseModel, ConfigDict, Field
+from src.parsers.models import RepositoryExtractionResult
 
 
 class RelationshipType(str, Enum):
@@ -104,3 +105,4 @@ class ResolvedSnapshotGraph(BaseModel):
     unresolved_relationships_count: int = Field(..., ge=0, description="Count of external/unresolved call or import sites.")
     relationships: Tuple[ExtractedRelationship, ...] = Field(default_factory=tuple, description="Immutable tuple of relationship records.")
     symbol_table: Dict[str, str] = Field(default_factory=dict, description="Lookup table mapping symbol keys to snapshot entity IDs.")
+    extraction_result: Optional[RepositoryExtractionResult] = Field(default=None, description="Underlying raw AST extraction result.")

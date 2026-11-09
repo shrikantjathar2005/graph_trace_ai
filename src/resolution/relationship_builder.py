@@ -84,7 +84,8 @@ class RelationshipBuilder:
             deterministic_relationships_count=deterministic_count,
             unresolved_relationships_count=unresolved_count,
             relationships=tuple(all_relationships),
-            symbol_table=index.symbol_table
+            symbol_table=index.symbol_table,
+            extraction_result=extraction,
         )
 
     def _build_structural_relationships(

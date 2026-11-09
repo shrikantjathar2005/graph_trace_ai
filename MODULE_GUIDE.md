@@ -75,15 +75,21 @@ This guide explains the internal modules of GraphTrace AI, their specific respon
   - `InheritanceResolver`: Resolves class inheritance hierarchies across files (`EXTENDS` relationships).
   - `CallResolver`: Evaluates syntactic call sites, handles `self.method()`, inherited methods, constructors, direct calls, and parameter shadowing (`CALLS` relationships).
   - `RelationshipBuilder`: Top-level orchestrator generating structural and semantic graph relationships into `ResolvedSnapshotGraph`.
+  - `Neo4jDriverFactory`: Manages official Neo4j Python driver lifecycle and connectivity health checks.
+  - `Neo4jRepository`: Database access abstraction executing parameterized Cypher transactions with error mapping.
+  - `SchemaInitializer`: Enforces strict schema constraints and lookup indexes idempotently in Neo4j Community Edition.
+  - `GraphWriter`: Batch UNWIND persistence engine enforcing snapshot staging lifecycle and individual call-site preservation.
+  - `GraphReader`: Traversal and exploration engine retrieving snapshots, nodes, callers, dependencies, and provenance evidence.
 * **Responsibilities**:
   1. Resolve imported symbols and cross-file call sites to their defining source entity and canonical symbol key.
   2. Synthesize structural containment edges (`CONTAINS`, `DEFINES`, `CONTAINS_METHOD`).
   3. Maintain Neo4j database connection pool and execute parameterized Cypher.
   4. Implement graph schema, uniqueness constraints, and spatial/text indexes.
-  5. Batch insert nodes and relationships while validating that every edge has provenance attributes.
-  6. Provide fast traversal APIs for 1-hop, k-hop, shortest paths, and cycles.
+  5. Batch insert nodes and relationships using UNWIND while validating that every edge has provenance attributes and preserves individual call sites.
+  6. Provide fast traversal APIs for snapshots, incoming callers, outgoing dependencies, and metrics.
 * **Outputs**:
   - `ResolvedSnapshotGraph`: Complete set of extracted nodes and evidence-backed relationships with resolution status, confidence, and line coordinates.
+  - `PersistenceResult`: Verified summary of persisted nodes, edges, duration, and completion status in Neo4j.
 
 ### Module 3: Intelligence & Reasoning Engine (`Member 3`)
 * **Package**: `src/services/reasoning`, `src/services/traceability`, `src/services/impact`

@@ -21,14 +21,31 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### Local Neo4j Community (Docker)
+### Local Neo4j Community Edition (Homebrew or Docker)
+
+**Via Homebrew (macOS native, ₹0 cost):**
+```bash
+brew install neo4j
+neo4j start
+# Verify connection
+cypher-shell -a bolt://localhost:7687 -u neo4j -p neo4j123 "RETURN 1 AS online;"
+```
+
+**Via Docker (alternative containerized):**
 ```bash
 docker run -d \
   --name graphtrace-neo4j \
   -p 7474:7474 -p 7687:7687 \
-  -e NEO4J_AUTH=neo4j/graphtrace_password \
+  -e NEO4J_AUTH=neo4j/neo4j123 \
   neo4j:5-community
 ```
+
+### Environment Configuration
+The application reads standard environment variables with sensible local defaults:
+* `NEO4J_URI`: Bolt address (default: `bolt://localhost:7687`)
+* `NEO4J_USER`: Database username (default: `neo4j`)
+* `NEO4J_PASSWORD`: Database password (default: `neo4j123`)
+* `NEO4J_DATABASE`: Target database (default: `neo4j`)
 
 ### Local AI via Ollama (Free & Open Source)
 ```bash

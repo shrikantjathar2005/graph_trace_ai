@@ -1,0 +1,202 @@
+"""
+Knowledge Graph retrieval and inspection engine for GraphTrace AI.
+
+Provides high-level query methods for exploring snapshot hierarchies, callers,
+dependencies, and provenance evidence stored in Neo4j.
+"""
+
+from typing import Any, Dict, List, Optional
+import json
+import logging
+
+from src.graph.models import (
+    GraphSnapshotInfo,
+    EntityGraphNode,
+    EvidenceRelationship,
+    CallerNode,
+    DependencyEdge,
+    GraphMetrics,
+    SnapshotStatus,
+)
+from src.graph import queries
+from src.integrations.neo4j.repository import Neo4jRepository
+
+logger = logging.getLogger(__name__)
+
+
+class GraphReader:
+    """
+    Read-only retrieval and traversal services over the Neo4j Knowledge Graph.
+    """
+
+    def __init__(self, repository: Neo4jRepository):
+        self.repository = repository
+
+    def list_snapshots(self, repository_id: str) -> List[GraphSnapshotInfo]:
+        """
+        List all ingested snapshots for a given repository.
+        """
+        records = self.repository.execute_read(
+            queries.LIST_SNAPSHOTS_BY_REPO,
+            {"repository_id": repository_id},
+        )
+        return [
+            GraphSnapshotInfo(
+                snapshot_id=rec["snapshot_id"],
+                repository_id=rec["repository_id"],
+                repository_name=rec["repository_name"],
+                content_hash=rec["content_hash"],
+                status=SnapshotStatus(rec["status"]),
+                created_at=rec["created_at"],
+                node_count=rec.get("node_count") or 0,
+                relationship_count=rec.get("relationship_count") or 0,
+                error_message=rec.get("error_message"),
+            )
+            for rec in records
+        ]
+
+    def get_snapshot(self, snapshot_id: str) -> Optional[GraphSnapshotInfo]:
+        """
+        Retrieve metadata for a specific snapshot.
+        """
+        records = self.repository.execute_read(
+            queries.GET_SNAPSHOT_BY_ID,
+            {"snapshot_id": snapshot_id},
+        )
+        if not records:
+            return None
+        rec = records[0]
+        return GraphSnapshotInfo(
+            snapshot_id=rec["snapshot_id"],
+            repository_id=rec["repository_id"],
+            repository_name=rec["repository_name"],
+            content_hash=rec["content_hash"],
+            status=SnapshotStatus(rec["status"]),
+            created_at=rec["created_at"],
+            node_count=rec.get("node_count") or 0,
+            relationship_count=rec.get("relationship_count") or 0,
+            error_message=rec.get("error_message"),
+        )
+
+    def get_classes_and_functions(self, snapshot_id: str) -> List[EntityGraphNode]:
+        """
+        Retrieve all Class, Function, and Method nodes in a snapshot.
+        """
+        records = self.repository.execute_read(
+            queries.GET_CLASSES_AND_FUNCTIONS_BY_SNAPSHOT,
+            {"snapshot_id": snapshot_id},
+        )
+        return [
+            EntityGraphNode(
+                id=rec["id"],
+                label=rec["label"],
+                name=rec["name"],
+                qualified_name=rec.get("qualified_name"),
+                file_path=rec.get("file_path"),
+                start_line=rec.get("start_line"),
+                end_line=rec.get("end_line"),
+                symbol_key=rec.get("symbol_key"),
+                docstring=rec.get("docstring"),
+            )
+            for rec in records
+        ]
+
+    def find_outgoing_dependencies(self, entity_id: str, snapshot_id: str) -> List[DependencyEdge]:
+        """
+        Find outgoing dependency relationships originating from an entity in a snapshot.
+        """
+        records = self.repository.execute_read(
+            queries.FIND_OUTGOING_DEPENDENCIES,
+            {"entity_id": entity_id, "snapshot_id": snapshot_id},
+        )
+        return [
+            DependencyEdge(
+                target_id=rec["target_id"],
+                target_name=rec["target_name"],
+                target_type=rec["target_type"],
+                relationship_type=rec["relationship_type"],
+                target_file=rec.get("target_file"),
+                target_start_line=rec.get("target_start_line"),
+                relationship_id=rec["relationship_id"],
+            )
+            for rec in records
+        ]
+
+    def find_incoming_callers(self, entity_id: str, snapshot_id: str) -> List[CallerNode]:
+        """
+        Find incoming callers for a function or method in a snapshot.
+        """
+        records = self.repository.execute_read(
+            queries.FIND_INCOMING_CALLERS,
+            {"entity_id": entity_id, "snapshot_id": snapshot_id},
+        )
+        return [
+            CallerNode(
+                caller_id=rec["caller_id"],
+                caller_name=rec["caller_name"],
+                caller_type=rec["caller_type"],
+                caller_file=rec["caller_file"],
+                caller_start_line=rec["caller_start_line"],
+                call_site_line=rec["call_site_line"],
+                relationship_id=rec["relationship_id"],
+                confidence=float(rec.get("confidence", 1.0)),
+            )
+            for rec in records
+        ]
+
+    def get_relationship_evidence(self, relationship_id: str) -> Optional[EvidenceRelationship]:
+        """
+        Retrieve full provenance evidence for a specific relationship ID.
+        """
+        records = self.repository.execute_read(
+            queries.GET_RELATIONSHIP_EVIDENCE,
+            {"relationship_id": relationship_id},
+        )
+        if not records:
+            return None
+        rec = records[0]
+        return EvidenceRelationship(
+            relationship_id=rec["relationship_id"],
+            source_entity_id=rec["source_entity_id"],
+            target_entity_id=rec["target_entity_id"],
+            relationship_type=rec["relationship_type"],
+            source_file=rec["source_file"],
+            start_line=rec["start_line"],
+            end_line=rec["end_line"],
+            extraction_method=rec["extraction_method"],
+            resolution_status=rec["resolution_status"],
+            relationship_nature=rec["relationship_nature"],
+            confidence=float(rec.get("confidence", 1.0)),
+            snapshot_id=rec["snapshot_id"],
+        )
+
+    def count_nodes_and_relationships(self, snapshot_id: str) -> GraphMetrics:
+        """
+        Count nodes and relationships grouped by type for a snapshot.
+        """
+        node_records = self.repository.execute_read(
+            queries.COUNT_NODES_AND_RELATIONSHIPS_BY_SNAPSHOT,
+            {"snapshot_id": snapshot_id},
+        )
+        rel_records = self.repository.execute_read(
+            queries.COUNT_RELATIONSHIPS_BY_SNAPSHOT,
+            {"snapshot_id": snapshot_id},
+        )
+
+        node_counts = {}
+        if node_records and node_records[0].get("nodes"):
+            for item in node_records[0]["nodes"]:
+                node_counts[item["type"]] = item["count"]
+
+        rel_counts = {}
+        if rel_records and rel_records[0].get("relationships"):
+            for item in rel_records[0]["relationships"]:
+                rel_counts[item["type"]] = item["count"]
+
+        return GraphMetrics(
+            snapshot_id=snapshot_id,
+            node_counts=node_counts,
+            relationship_counts=rel_counts,
+            total_nodes=sum(node_counts.values()),
+            total_relationships=sum(rel_counts.values()),
+        )

@@ -3,13 +3,45 @@
 ## Project Status
 
 Current Milestone: M1 — Repository Intelligence  
-Status: In Progress (Tasks 1, 2, & 3 Complete)  
+Status: Completed (Tasks 1, 2, 3, & 4 Complete)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 09 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 008 — Milestone 1 (Task 4): Neo4j Knowledge Graph Persistence Engine
+Date: 09 November 2026  
+Status: Completed  
+Objective:
+Persist the in-memory ResolvedSnapshotGraph into a locally running Neo4j Community Edition database using the official Python driver. Ensure batch UNWIND execution, idempotent MERGE queries, strict individual call-site preservation, snapshot lifecycle staging, and zero-cost local execution.
+
+Work Completed:
+- Verified Zero-Cost compliance: Neo4j Community Edition (GPL-3.0) and official `neo4j` Python driver (Apache-2.0, version 6.4.1) pinned in `requirements.txt`. ₹0 development expenditure maintained.
+- Configured and installed local Neo4j Community instance via Homebrew (`brew install neo4j`) with OpenJDK 21, running on `bolt://localhost:7687`.
+- Built integration layer `src/integrations/neo4j/`:
+  - `config.py`: `Neo4jConfig` with environment variable loading, connection timeout/pool tuning, and password masking in `__repr__`.
+  - `driver.py`: `Neo4jDriverFactory` managing lazy driver initialization, session creation, and health verification (`verify_connectivity`).
+  - `repository.py`: `Neo4jRepository` abstracting managed read/write transactions and error translation (`GraphQueryError`, `GraphConstraintError`).
+- Built graph domain and schema layer `src/graph/`:
+  - `models.py`: Data models for `SnapshotStatus` (`STAGING`, `PROCESSING`, `COMPLETED`, `FAILED`), `NodeLabel`, `PersistenceResult`, `GraphSnapshotInfo`, `EvidenceRelationship`, `CallerNode`, `DependencyEdge`, `GraphMetrics`.
+  - `schema.py`: Strict allowlists (`ALLOWLIST_NODE_LABELS`, `ALLOWLIST_RELATIONSHIP_TYPES`) preventing Cypher injection, and `SchemaInitializer` creating 7 uniqueness constraints and 5 lookup indexes in Neo4j.
+  - `queries.py`: Parameterized Cypher templates for snapshot staging, completion, and batch UNWIND node/relationship merging.
+  - `graph_writer.py`: `GraphWriter` orchestrating the snapshot persistence lifecycle:
+    1. STAGING status for Repository and Snapshot nodes.
+    2. Batch UNWIND creation for `SourceFile`, `Class`, `Function`, and `Method` nodes.
+    3. Batch UNWIND creation for relationships (`CONTAINS`, `DEFINES`, `CONTAINS_METHOD`, `IMPORTS`, `EXTENDS`, `CALLS`). Preserves individual call-site evidence by using `relationship_id` on the edge.
+    4. Auditing unresolved references on `s.unresolved_references_json` without creating phantom target nodes.
+    5. Count validation and COMPLETED transition (or FAILED on error, leaving prior completed snapshots intact).
+  - `graph_reader.py`: `GraphReader` implementing graph exploration: `list_snapshots`, `get_snapshot`, `get_classes_and_functions`, `find_outgoing_dependencies`, `find_incoming_callers`, `get_relationship_evidence`, `count_nodes_and_relationships`.
+- Testing:
+  - Authored 19 unit tests in `tests/unit/test_graph_persistence.py` verifying config security, driver lifecycle, schema allowlists, transaction errors, batch UNWIND, and mock persistence lifecycle.
+  - Authored 3 live integration tests in `tests/integration/test_neo4j_live_integration.py` executing against the live local Neo4j database: testing real schema constraints, multi-file end-to-end ingestion, multiple call-site preservation, idempotent repeated writes, and multi-snapshot version isolation with scoped cleanup.
+  - Created `pytest.ini` configuring test paths and custom markers.
+  - Full test suite: 80/80 tests passing in 0.88s (100% pass rate, 0 warnings).
+
+---
 
 ### Entry 007 — Milestone 1 (Task 3): Snapshot-wide Entity Resolution & Relationship Builder
 Date: 09 November 2026  

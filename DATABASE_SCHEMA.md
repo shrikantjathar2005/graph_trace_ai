@@ -112,20 +112,59 @@ Represents a parsed section from a README, architecture guide, or API documentat
 
 ---
 
-## 4. Neo4j Constraints & Indexes
+## 4. Neo4j Schema Architecture & Constraints
 
-To ensure fast query performance and uniqueness guarantees:
-```cypher
-// Uniqueness constraints
-CREATE CONSTRAINT unique_snapshot_id FOR (s:Snapshot) REQUIRE s.id IS UNIQUE;
-CREATE CONSTRAINT unique_source_file FOR (f:SourceFile) REQUIRE f.id IS UNIQUE;
-CREATE CONSTRAINT unique_class_id FOR (c:Class) REQUIRE c.id IS UNIQUE;
-CREATE CONSTRAINT unique_function_id FOR (fn:Function) REQUIRE fn.id IS UNIQUE;
-CREATE CONSTRAINT unique_requirement_id FOR (r:Requirement) REQUIRE r.id IS UNIQUE;
-CREATE CONSTRAINT unique_testcase_id FOR (t:TestCase) REQUIRE t.id IS UNIQUE;
+### 4.1 Property Graph Model
 
-// Indexes for fast lookup
-CREATE INDEX idx_function_name FOR (fn:Function) ON (fn.name);
-CREATE INDEX idx_class_name FOR (c:Class) ON (c.name);
-CREATE INDEX idx_req_title FOR (r:Requirement) ON (r.title);
+```mermaid
+graph TD
+    Repo[":Repository"] -->|CONTAINS| Snap[":Snapshot"]
+    Snap -->|CONTAINS| File[":SourceFile"]
+    File -->|DEFINES| Cls[":Class"]
+    File -->|DEFINES| Fn[":Function"]
+    Cls -->|CONTAINS_METHOD| Meth[":Method"]
+    File -->|IMPORTS| File
+    Cls -->|EXTENDS| Cls
+    Fn -->|CALLS| Fn
+    Fn -->|CALLS| Meth
+    Meth -->|CALLS| Fn
+    Meth -->|CALLS| Meth
 ```
+
+### 4.2 Constraints & Indexes
+
+Uniqueness constraints on entity identifiers in Neo4j Community Edition:
+```cypher
+// Node Uniqueness Constraints (Neo4j 5+ syntax)
+CREATE CONSTRAINT constraint_repository_id IF NOT EXISTS FOR (r:Repository) REQUIRE r.id IS UNIQUE;
+CREATE CONSTRAINT constraint_snapshot_id IF NOT EXISTS FOR (s:Snapshot) REQUIRE s.id IS UNIQUE;
+CREATE CONSTRAINT constraint_sourcefile_id IF NOT EXISTS FOR (f:SourceFile) REQUIRE f.id IS UNIQUE;
+CREATE CONSTRAINT constraint_module_id IF NOT EXISTS FOR (m:Module) REQUIRE m.id IS UNIQUE;
+CREATE CONSTRAINT constraint_class_id IF NOT EXISTS FOR (c:Class) REQUIRE c.id IS UNIQUE;
+CREATE CONSTRAINT constraint_function_id IF NOT EXISTS FOR (fn:Function) REQUIRE fn.id IS UNIQUE;
+CREATE CONSTRAINT constraint_method_id IF NOT EXISTS FOR (m:Method) REQUIRE m.id IS UNIQUE;
+
+// Performance and Lookup Indexes
+CREATE INDEX index_snapshot_repo IF NOT EXISTS FOR (s:Snapshot) ON (s.repository_id);
+CREATE INDEX index_sourcefile_path IF NOT EXISTS FOR (f:SourceFile) ON (f.path);
+CREATE INDEX index_class_symbol_key IF NOT EXISTS FOR (c:Class) ON (c.symbol_key);
+CREATE INDEX index_function_symbol_key IF NOT EXISTS FOR (fn:Function) ON (fn.symbol_key);
+CREATE INDEX index_method_symbol_key IF NOT EXISTS FOR (m:Method) ON (m.symbol_key);
+```
+
+### 4.3 Relationship Uniqueness & Concurrency Guarantees
+
+> [!IMPORTANT]
+> **Community Edition Constraint Boundary**:
+> Neo4j Community Edition supports uniqueness constraints on **node** properties (`REQUIRE n.id IS UNIQUE`), but uniqueness constraints on **relationship** properties (`REQUIRE r.id IS UNIQUE`) are an Enterprise Edition feature.
+>
+> In GraphTrace AI, relationship uniqueness is guaranteed at the **application level**:
+> 1. Every relationship possesses a deterministic `relationship_id` incorporating snapshot ID, relationship type, source identifier, target identifier, and line coordinate (e.g., `rel:snap1:calls:calc:add:15`).
+> 2. Relationships are persisted using idempotent Cypher:
+>    `UNWIND $batch AS item MATCH (src {id: item.source_id}) MATCH (tgt {id: item.target_id}) MERGE (src)-[r:TYPE {id: item.id}]->(tgt) ...`
+> 3. Repeated ingestions match on `r.id`, updating properties without duplicating edges.
+> 4. Snapshot writes are serialized per repository snapshot, preventing concurrent write collisions.
+
+### 4.4 Unresolved References Representation
+
+Unresolved call sites or external third-party imports (e.g. `jwt.decode` from an external library) do NOT produce fake phantom target nodes in the graph. Instead, they are captured in the snapshot manifest and persisted as an inspectable JSON audit trail on the `Snapshot` node (`s.unresolved_references_json`), ensuring 100% evidentiary fidelity without polluting the code graph with ungrounded symbols.
