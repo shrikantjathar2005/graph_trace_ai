@@ -167,3 +167,15 @@ To uphold the mandatory **₹0 development budget constraint**:
 3. **Billing Safety**:
    - Never introduce paid cloud APIs or auto-billing services.
    - Repository data stays local: no source code or AST tokens are transmitted to paid external AI endpoints.
+
+---
+
+## 7. Ingestion Security & Reliability Standards
+
+The Ingestion Engine implements mandatory defense-in-depth controls:
+* **Path Traversal & Zip Slip**: Rejects absolute paths (`/`), Windows drive letters (`C:`), UNC network shares (`\\`), and directory traversal sequences (`..`).
+* **Decompression Bombs**: Enforces strict compression ratio limits ($< 100:1$), total file count limits, and single-file size caps actively checked during stream decompression.
+* **Collision Defense**: Rejects duplicate archive entries and normalized destination path collisions before disk writes occur.
+* **Symbolic Link Defense**: Rejects symbolic links in ZIP entries (`stat.S_ISLNK`) and prunes directory/file symlinks that resolve outside the repository root.
+* **Deterministic Reproducibility**: Computes canonical `content_hash` over sorted entries, strictly excluding variable metadata (timestamps, snapshot IDs, host absolute paths).
+* **Domain Immutability**: All collections in `SnapshotManifest` and `IngestionConfig` use frozen tuples (`Tuple[T, ...]`) preventing in-place mutations.

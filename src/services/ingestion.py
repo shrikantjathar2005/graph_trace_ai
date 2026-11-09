@@ -3,7 +3,7 @@ Repository ingestion service orchestrator.
 
 This service traverses directories or unzips archives, filters out noise,
 detects binary and secret contents, streams SHA-256 cryptographic hashes,
-and generates a reproducible SnapshotManifest.
+and generates a reproducible SnapshotManifest with deterministic content hashes.
 """
 
 import hashlib
@@ -11,7 +11,7 @@ import os
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 from src.domain.models import (
     FileClassification,
@@ -66,7 +66,7 @@ class IngestionService:
             Unpacks files to `storage_base_dir / snapshot_id`.
 
         Raises:
-            ZipExtractionError: If archive limits or zip bombs are encountered.
+            ZipExtractionError: If archive limits, zip bombs, or collisions are encountered.
         """
         snapshot_id = snapshot_id or f"snap_{uuid.uuid4().hex[:12]}"
         extract_target = (storage_base_dir / snapshot_id).resolve()
@@ -109,24 +109,42 @@ class IngestionService:
         root_path = root_dir.resolve()
         snapshot_id = snapshot_id or f"snap_{uuid.uuid4().hex[:12]}"
 
-        file_entries: list[FileEntry] = []
+        raw_entries: List[FileEntry] = []
         total_files = 0
         total_bytes = 0
         indexed_count = 0
         skipped_count = 0
 
         # Walk repository files deterministically sorted
-        for current_root, dirs, files in os.walk(root_path):
-            # Prune ignored directory trees in-place to avoid descending into noise
-            dirs[:] = sorted([d for d in dirs if d not in self.config.ignored_directories])
+        for current_root, dirs, files in os.walk(root_path, followlinks=False):
+            # 1. Prune ignored directories and unsafe directory symlinks
+            pruned_dirs: List[str] = []
+            for d in dirs:
+                dir_path = Path(current_root) / d
+                # Skip configured noise directories
+                if d in self.config.ignored_directories:
+                    continue
+
+                # Guard against directory symlinks escaping repository root
+                if dir_path.is_symlink():
+                    try:
+                        resolved_dir = dir_path.resolve()
+                        if not resolved_dir.is_relative_to(root_path):
+                            continue  # Prune directory symlink pointing outside repo
+                    except (ValueError, OSError):
+                        continue
+
+                pruned_dirs.append(d)
+
+            dirs[:] = sorted(pruned_dirs)
 
             for filename in sorted(files):
                 total_files += 1
                 full_path = Path(current_root) / filename
                 rel_path = full_path.relative_to(root_path).as_posix()
 
-                entry = self._evaluate_file(full_path, rel_path)
-                file_entries.append(entry)
+                entry = self._evaluate_file(full_path, rel_path, root_path)
+                raw_entries.append(entry)
                 total_bytes += entry.size_bytes
 
                 if entry.status == FileStatus.INDEXED:
@@ -134,30 +152,59 @@ class IngestionService:
                 else:
                     skipped_count += 1
 
+        # Sort entries deterministically by relative POSIX path
+        sorted_entries = tuple(sorted(raw_entries, key=lambda e: e.relative_path))
+
+        # Compute deterministic content hash (independent of timestamps, snapshot IDs, and local host paths)
+        content_hash = self._compute_manifest_content_hash(sorted_entries)
+
         return SnapshotManifest(
             snapshot_id=snapshot_id,
             repository_name=repository_name,
             source_type=source_type,
             created_at=datetime.now(timezone.utc),
+            content_hash=content_hash,
             total_files_scanned=total_files,
             indexed_files_count=indexed_count,
             skipped_files_count=skipped_count,
             total_bytes_scanned=total_bytes,
-            files=file_entries
+            files=sorted_entries
         )
 
-    def _evaluate_file(self, full_path: Path, rel_path: str) -> FileEntry:
+    def _evaluate_file(self, full_path: Path, rel_path: str, root_path: Path) -> FileEntry:
         """
         Evaluates a single file against noise rules, secrets, binary signatures, and limits.
 
         Args:
             full_path (Path): Absolute path on disk.
             rel_path (str): Relative POSIX path from repository root.
+            root_path (Path): Absolute root path of the repository.
 
         Returns:
             FileEntry: Domain model record with status and metadata.
         """
-        # 1. Check ignored file names
+        # 1. Guard against unsafe symbolic link escaping repository root
+        if full_path.is_symlink():
+            try:
+                resolved_target = full_path.resolve()
+                if not resolved_target.is_relative_to(root_path):
+                    return FileEntry(
+                        relative_path=rel_path,
+                        size_bytes=0,
+                        status=FileStatus.SKIPPED_ERROR,
+                        skip_reason="Unsafe symbolic link pointing outside repository root",
+                        classification=FileClassification.UNKNOWN
+                    )
+            except (ValueError, OSError) as err:
+                return FileEntry(
+                    relative_path=rel_path,
+                    size_bytes=0,
+                    status=FileStatus.SKIPPED_ERROR,
+                    skip_reason=f"Failed to resolve symbolic link: {err}",
+                    classification=FileClassification.UNKNOWN
+                )
+
+        # 2. Check ignored file names
         filename = full_path.name
         if filename in self.config.ignored_file_names:
             return FileEntry(
@@ -168,7 +215,7 @@ class IngestionService:
                 classification=FileClassification.UNKNOWN
             )
 
-        # 2. Check file size limits
+        # 3. Check file size limits
         size_bytes = self._safe_stat_size(full_path)
         if size_bytes > self.config.max_single_file_size_bytes:
             return FileEntry(
@@ -179,7 +226,7 @@ class IngestionService:
                 classification=self._classify_file(rel_path)
             )
 
-        # 3. Check for binary extensions and content
+        # 4. Check for binary extensions and content
         is_bin, bin_reason = BinaryDetector.is_binary(full_path)
         if is_bin:
             return FileEntry(
@@ -190,7 +237,7 @@ class IngestionService:
                 classification=FileClassification.DATA
             )
 
-        # 4. Read initial preview for secret scanning and line counting
+        # 5. Read initial preview for secret scanning and line counting
         sample_text, is_secret, secret_reason, line_count = self._inspect_text_and_secrets(full_path, Path(rel_path))
         if is_secret:
             return FileEntry(
@@ -201,7 +248,7 @@ class IngestionService:
                 classification=FileClassification.CONFIGURATION
             )
 
-        # 5. Compute streaming SHA-256
+        # 6. Compute streaming SHA-256
         sha256 = self._compute_sha256(full_path)
         classification = self._classify_file(rel_path)
 
@@ -213,6 +260,27 @@ class IngestionService:
             status=FileStatus.INDEXED,
             line_count=line_count
         )
+
+    def _compute_manifest_content_hash(self, entries: Tuple[FileEntry, ...]) -> str:
+        """
+        Computes a deterministic content hash of the entire repository snapshot.
+
+        Why:
+            Ensures that identical repository contents produce identical content hashes,
+            independent of host filesystem paths, ingestion timestamps, or snapshot IDs.
+
+        Args:
+            entries (Tuple[FileEntry, ...]): Deterministically sorted file entries.
+
+        Returns:
+            str: Hex digest SHA-256 fingerprint.
+        """
+        hasher = hashlib.sha256()
+        for entry in entries:
+            # Canonical serialization line for each entry
+            line = f"{entry.relative_path}:{entry.size_bytes}:{entry.sha256_hash or ''}:{entry.status.value}:{entry.classification.value}\n"
+            hasher.update(line.encode("utf-8"))
+        return hasher.hexdigest()
 
     def _safe_stat_size(self, path: Path) -> int:
         """Safely gets file size in bytes without failing if deleted or broken symlink."""
@@ -265,7 +333,7 @@ class IngestionService:
             is_secret, reason = SecretDetector.is_secret_file(rel_path, sample_text=sample_text)
             return sample_text, is_secret, reason, line_count
 
-        except OSError as err:
+        except OSError:
             return None, False, None, None
 
     @staticmethod

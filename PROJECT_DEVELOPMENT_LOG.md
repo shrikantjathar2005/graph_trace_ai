@@ -11,6 +11,33 @@ Last Updated: 09 November 2026
 
 ## Development History
 
+### Entry 004 — Security & Reliability Audit: Repository Ingestion Engine
+Date: 09 November 2026  
+Status: Completed  
+Objective:
+Perform a comprehensive security and reliability audit of the Repository Ingestion Engine, address vulnerabilities, enforce path security, prevent duplicate/collision attacks, guarantee snapshot reproducibility, and enforce model immutability.
+
+Audit Findings & Vulnerabilities Identified:
+1. PathSanitizer Sanitization Flaw (High): Stripped leading slashes and drive letters instead of rejecting absolute, Windows drive, or UNC paths.
+2. Silent File Overwrites via Duplicate Archive Entries (High): ZIP extractor allowed duplicate entries or normalized path collisions to overwrite files.
+3. Unsafe Symbolic Links (High): Symlinks in ZIP entries or repository directories could potentially reference locations escaping the extraction root.
+4. Header-Spoofed File Size Limits (Medium): Single file size was validated only against ZIP headers; malicious archives could spoof headers and stream large files.
+5. Non-Deterministic Manifest Fingerprinting (Medium): SnapshotManifest lacked an overall content hash independent of timestamps and host filesystem paths.
+6. Mutable Pydantic Collections (Low): Model collections used mutable `List[T]`, allowing unintended in-place mutation.
+
+Changes Implemented:
+- `src/infrastructure/security.py`: Hardened `PathSanitizer` to strictly reject absolute paths (`/`), Windows drive paths (`C:`), UNC network shares (`\\`), and directory traversal. Documented secret detection heuristic limitations.
+- `src/services/zip_extractor.py`: Added duplicate entry detection, normalized-path collision detection, symlink rejection via POSIX mode bits (`stat.S_ISLNK`), and streaming byte checks guarding against header-spoofed individual and cumulative file sizes.
+- `src/services/ingestion.py`: Added unsafe symlink pruning for directory walks and file evaluation (`is_relative_to(root_path)`). Deterministically sorted manifest entries and computed canonical `content_hash`.
+- `src/domain/models.py`: Converted all collections in `IngestionConfig` and `SnapshotManifest` to immutable `Tuple[T, ...]`. Added `content_hash` field to `SnapshotManifest`.
+
+Testing & Results:
+- Expanded test suite from 19 to 31 tests (+12 new security tests).
+- Added regression tests for UNC shares, Windows drives, POSIX absolute paths, duplicate archive entries, normalized-path collisions, ZIP symlinks, streaming file size enforcement, cumulative size violations, directory/file symlink pruning, model immutability, and content hash reproducibility.
+- Full test suite execution: 31 passed in 0.14s (100% pass rate).
+
+---
+
 ### Entry 003 — Milestone 1 (Task 1): Repository Ingestion Engine & Snapshot Manifest
 Date: 09 November 2026  
 Status: Completed  

@@ -7,8 +7,8 @@ used across the ingestion layer, adhering to Clean Architecture principles.
 
 from datetime import datetime
 from enum import Enum
-from typing import Dict, List, Optional
-from pydantic import BaseModel, Field, ConfigDict
+from typing import Optional, Tuple
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class FileClassification(str, Enum):
@@ -85,22 +85,22 @@ class IngestionConfig(BaseModel):
     max_compression_ratio: float = Field(default=100.0, description="Maximum compression ratio before triggering zip-bomb guard.")
     stream_chunk_size: int = Field(default=64 * 1024, description="Chunk size for streaming I/O operations (64 KB).")
 
-    # Noise directory exclusions
-    ignored_directories: List[str] = Field(
-        default=[
+    # Noise directory exclusions - strictly immutable Tuple
+    ignored_directories: Tuple[str, ...] = Field(
+        default=(
             ".git", ".svn", ".hg", "__pycache__", ".pytest_cache", ".mypy_cache",
             ".ruff_cache", "node_modules", ".venv", "venv", "env", "ENV",
             "build", "dist", ".idea", ".vscode", ".tox"
-        ],
+        ),
         description="Directory names to skip unconditionally."
     )
 
-    # Noise file patterns
-    ignored_file_names: List[str] = Field(
-        default=[
+    # Noise file patterns - strictly immutable Tuple
+    ignored_file_names: Tuple[str, ...] = Field(
+        default=(
             ".DS_Store", "Thumbs.db", ".gitignore", ".gitattributes",
             "package-lock.json", "yarn.lock", "poetry.lock"
-        ],
+        ),
         description="Exact file basenames to ignore as noise."
     )
 
@@ -110,7 +110,8 @@ class SnapshotManifest(BaseModel):
     Reproducible manifest summarizing an ingested repository snapshot.
 
     What:
-        Contains full file listing, statistics, and cryptographic hashes.
+        Contains full file listing, statistics, cryptographic hashes,
+        and a deterministic content hash.
     Why:
         Serves as the foundation for Knowledge Graph versioning and academic verification.
     """
@@ -120,8 +121,9 @@ class SnapshotManifest(BaseModel):
     repository_name: str = Field(..., description="Human-readable name of the repository.")
     source_type: str = Field(..., description="Ingestion source: 'zip' or 'directory'.")
     created_at: datetime = Field(..., description="Timestamp when ingestion was completed.")
+    content_hash: str = Field(..., description="Deterministic SHA-256 fingerprint of repository content (independent of timestamp and paths).")
     total_files_scanned: int = Field(..., ge=0, description="Total files encountered during scanning.")
     indexed_files_count: int = Field(..., ge=0, description="Number of files successfully indexed.")
     skipped_files_count: int = Field(..., ge=0, description="Number of files skipped due to noise, binary, or security rules.")
     total_bytes_scanned: int = Field(..., ge=0, description="Total size in bytes of all files scanned.")
-    files: List[FileEntry] = Field(default_factory=list, description="Ordered list of file records.")
+    files: Tuple[FileEntry, ...] = Field(default_factory=tuple, description="Deterministically ordered tuple of file records.")

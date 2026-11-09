@@ -1,8 +1,9 @@
 """
-Unit tests for SecureZipExtractor resource limits and decompression safeguards.
+Unit tests for SecureZipExtractor resource limits, decompression safeguards,
+duplicate path collision prevention, and symlink rejection.
 """
 
-import io
+import stat
 import zipfile
 from pathlib import Path
 import pytest
@@ -13,7 +14,7 @@ from src.services.zip_extractor import SecureZipExtractor, ZipExtractionError
 
 
 class TestSecureZipExtractor:
-    """Verifies safe archive extraction, path traversal blocking, and size guards."""
+    """Verifies safe archive extraction, path traversal blocking, collision protection, and size guards."""
 
     def test_extracts_valid_zip(self, tmp_path: Path):
         zip_path = tmp_path / "valid.zip"
@@ -82,3 +83,74 @@ class TestSecureZipExtractor:
 
         # Verify target folder is cleaned up and escape file does not exist
         assert not (tmp_path / "escape.txt").exists()
+
+    def test_detects_duplicate_archive_entries(self, tmp_path: Path):
+        zip_path = tmp_path / "duplicate_entries.zip"
+        dest_dir = tmp_path / "out"
+
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("app.py", "first content")
+            zf.writestr("app.py", "second content")
+
+        extractor = SecureZipExtractor(IngestionConfig())
+        with pytest.raises(ZipExtractionError, match="Duplicate archive entry detected"):
+            extractor.extract(zip_path, dest_dir)
+
+    def test_detects_normalized_path_collisions(self, tmp_path: Path):
+        zip_path = tmp_path / "collision.zip"
+        dest_dir = tmp_path / "out"
+
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("module/app.py", "content 1")
+            zf.writestr("module/sub/../app.py", "content 2")
+
+        extractor = SecureZipExtractor(IngestionConfig())
+        with pytest.raises(ZipExtractionError, match="Path collision detected"):
+            extractor.extract(zip_path, dest_dir)
+
+    def test_rejects_symbolic_link_archive_members(self, tmp_path: Path):
+        zip_path = tmp_path / "symlink_member.zip"
+        dest_dir = tmp_path / "out"
+
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            info = zipfile.ZipInfo("symlink_file")
+            # Mark external_attr with Unix S_IFLNK mode (symlink)
+            info.external_attr = (stat.S_IFLNK | 0o777) << 16
+            zf.writestr(info, "/etc/passwd")
+
+        extractor = SecureZipExtractor(IngestionConfig())
+        with pytest.raises(PathSecurityError, match="Symbolic link archive entry rejected"):
+            extractor.extract(zip_path, dest_dir)
+
+    def test_blocks_individual_file_size_violation_in_stream(self, tmp_path: Path):
+        zip_path = tmp_path / "single_file_too_large.zip"
+        dest_dir = tmp_path / "out"
+
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("large.txt", "A" * 5000)
+
+        # Set individual file size limit to 2000 bytes
+        config = IngestionConfig(max_single_file_size_bytes=2000)
+        extractor = SecureZipExtractor(config)
+
+        with pytest.raises(ZipExtractionError, match="single-file limit"):
+            extractor.extract(zip_path, dest_dir)
+
+    def test_blocks_cumulative_extracted_size_violation(self, tmp_path: Path):
+        zip_path = tmp_path / "cumulative_too_large.zip"
+        dest_dir = tmp_path / "out"
+
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("file1.txt", "A" * 2000)
+            zf.writestr("file2.txt", "B" * 2000)
+            zf.writestr("file3.txt", "C" * 2000)
+
+        # Allow individual 3000 bytes, but cap cumulative extraction at 4500 bytes
+        config = IngestionConfig(
+            max_single_file_size_bytes=3000,
+            max_extracted_size_bytes=4500
+        )
+        extractor = SecureZipExtractor(config)
+
+        with pytest.raises(ZipExtractionError, match="Total extracted size exceeded maximum limit"):
+            extractor.extract(zip_path, dest_dir)

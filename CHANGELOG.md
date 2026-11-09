@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security & Reliability Hardening
+- **Repository Ingestion Hardening**:
+  - Rejection of absolute paths, Windows drive letters, and UNC shares in `PathSanitizer`.
+  - Rejection of symbolic links in ZIP archives (`stat.S_ISLNK`) and unsafe directory/file symlinks during folder walks.
+  - Prevention of duplicate archive entries and normalized-path collisions in `SecureZipExtractor`.
+  - Active byte-level enforcement of single-file and cumulative extraction limits during streaming decompression.
+  - Deterministic repository content fingerprinting via `content_hash` in `SnapshotManifest`.
+  - Complete model immutability enforcing frozen `Tuple[T, ...]` collections across domain models.
+  - Expanded automated test coverage from 19 to 31 unit tests with 100% pass rate.
+
 ### Added
 - **M1 Task 1: Repository Ingestion Engine**:
   - `src/domain/models.py`: Pydantic models for `FileEntry`, `SnapshotManifest`, `FileClassification`, `FileStatus`, and `IngestionConfig`.

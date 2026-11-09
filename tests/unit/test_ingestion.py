@@ -1,6 +1,7 @@
 """
 Unit tests for IngestionService: directory scanning, noise filtering,
-secret detection, streaming SHA-256 calculation, and manifest generation.
+secret detection, streaming SHA-256 calculation, manifest generation,
+reproducibility content hashing, and symlink security.
 """
 
 import hashlib
@@ -18,7 +19,7 @@ from src.services.ingestion import IngestionService
 
 
 class TestIngestionService:
-    """Verifies end-to-end repository ingestion and manifest precision."""
+    """Verifies end-to-end repository ingestion, security guards, and manifest reproducibility."""
 
     def test_ingest_directory_with_mixed_artifacts(self, tmp_path: Path):
         repo_root = tmp_path / "sample_repo"
@@ -68,6 +69,7 @@ class TestIngestionService:
         assert isinstance(manifest, SnapshotManifest)
         assert manifest.repository_name == "sample_repo"
         assert manifest.source_type == "directory"
+        assert bool(manifest.content_hash)  # Content hash must be populated
 
         # Verify indexed files
         indexed_paths = {f.relative_path: f for f in manifest.files if f.status == FileStatus.INDEXED}
@@ -89,7 +91,6 @@ class TestIngestionService:
 
         # Verify noise pruning
         all_paths = [f.relative_path for f in manifest.files]
-        # Noise directories (.git, node_modules) should be completely pruned
         assert not any(".git/" in p for p in all_paths)
         assert not any("node_modules/" in p for p in all_paths)
 
@@ -130,3 +131,105 @@ class TestIngestionService:
         assert len(indexed) == 1
         assert indexed[0].relative_path == "core/engine.py"
         assert indexed[0].classification == FileClassification.SOURCE_CODE
+
+    def test_manifest_content_hash_reproducibility(self, tmp_path: Path):
+        """Verifies identical contents in different directories produce the exact same content hash."""
+        repo1 = tmp_path / "repo1"
+        repo2 = tmp_path / "repo2"
+        repo1.mkdir()
+        repo2.mkdir()
+
+        (repo1 / "main.py").write_text("print('hello')\n")
+        (repo1 / "README.md").write_text("# Project\n")
+
+        (repo2 / "main.py").write_text("print('hello')\n")
+        (repo2 / "README.md").write_text("# Project\n")
+
+        service = IngestionService()
+        manifest1 = service.ingest_directory(repo1, repository_name="repo1", snapshot_id="snap_111")
+        manifest2 = service.ingest_directory(repo2, repository_name="repo2", snapshot_id="snap_222")
+
+        # Snapshot IDs and timestamps differ, but content_hash must be strictly identical
+        assert manifest1.snapshot_id != manifest2.snapshot_id
+        assert manifest1.content_hash == manifest2.content_hash
+
+    def test_manifest_content_hash_changes_on_file_modification(self, tmp_path: Path):
+        """Verifies that altering a single file byte changes the overall content hash."""
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        main_file = repo / "main.py"
+        main_file.write_text("v1\n")
+
+        service = IngestionService()
+        manifest_v1 = service.ingest_directory(repo, repository_name="test")
+
+        # Modify file
+        main_file.write_text("v2\n")
+        manifest_v2 = service.ingest_directory(repo, repository_name="test")
+
+        assert manifest_v1.content_hash != manifest_v2.content_hash
+
+    def test_model_immutability(self, tmp_path: Path):
+        """Verifies that SnapshotManifest.files and IngestionConfig collections cannot be mutated."""
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (repo / "test.py").write_text("pass\n")
+
+        service = IngestionService()
+        manifest = service.ingest_directory(repo, repository_name="immutability_test")
+
+        # Verify files is a Tuple
+        assert isinstance(manifest.files, tuple)
+
+        # Attempting in-place mutation must fail with AttributeError
+        with pytest.raises(AttributeError, match="has no attribute 'append'"):
+            manifest.files.append(None)  # type: ignore
+
+        # Verify IngestionConfig collections are tuples
+        config = IngestionConfig()
+        assert isinstance(config.ignored_directories, tuple)
+        with pytest.raises(AttributeError, match="has no attribute 'append'"):
+            config.ignored_directories.append(".custom")  # type: ignore
+
+    def test_unsafe_directory_symlink_pruning(self, tmp_path: Path):
+        """Verifies that a directory symlink pointing outside the repository is pruned."""
+        outside_dir = tmp_path / "outside_dir"
+        outside_dir.mkdir()
+        (outside_dir / "external_secret.txt").write_text("secret outside repo\n")
+
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (repo / "safe.py").write_text("pass\n")
+
+        # Create symlink pointing outside
+        symlink_dir = repo / "linked_outside"
+        symlink_dir.symlink_to(outside_dir, target_is_directory=True)
+
+        service = IngestionService()
+        manifest = service.ingest_directory(repo, repository_name="symlink_test")
+
+        # External file must NOT be present in manifest
+        indexed_paths = [f.relative_path for f in manifest.files]
+        assert "safe.py" in indexed_paths
+        assert not any("external_secret.txt" in p for p in indexed_paths)
+
+    def test_unsafe_file_symlink_marked_as_error(self, tmp_path: Path):
+        """Verifies that a file symlink pointing outside repository root is flagged SKIPPED_ERROR."""
+        outside_file = tmp_path / "outside_target.txt"
+        outside_file.write_text("outside contents\n")
+
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (repo / "normal.py").write_text("pass\n")
+
+        symlink_file = repo / "symlink_to_outside.txt"
+        symlink_file.symlink_to(outside_file)
+
+        service = IngestionService()
+        manifest = service.ingest_directory(repo, repository_name="symlink_file_test")
+
+        file_map = {f.relative_path: f for f in manifest.files}
+        assert "symlink_to_outside.txt" in file_map
+        entry = file_map["symlink_to_outside.txt"]
+        assert entry.status == FileStatus.SKIPPED_ERROR
+        assert "outside repository root" in (entry.skip_reason or "")

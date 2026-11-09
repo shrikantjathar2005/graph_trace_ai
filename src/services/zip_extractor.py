@@ -7,9 +7,10 @@ total file counts, compression ratios, and byte limits.
 
 import os
 import shutil
+import stat
 import zipfile
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Set
 
 from src.domain.models import IngestionConfig
 from src.infrastructure.security import PathSanitizer, PathSecurityError
@@ -26,10 +27,10 @@ class SecureZipExtractor:
 
     What:
         Inspects headers, streams chunks to disk, enforces size/count limits,
-        and neutralizes path traversal.
+        neutralizes path traversal, and rejects duplicate archive entries.
     Why:
         Guarantees that untrusted or student-uploaded ZIP archives cannot exhaust
-        host disk/memory or compromise file safety.
+        host disk/memory, overwrite files silently, or compromise file safety.
     """
 
     def __init__(self, config: IngestionConfig):
@@ -57,8 +58,8 @@ class SecureZipExtractor:
             Removes destination_dir if extraction fails mid-way to prevent orphan state.
 
         Raises:
-            ZipExtractionError: If limits are violated or archive is corrupt.
-            PathSecurityError: If path traversal is attempted.
+            ZipExtractionError: If limits are violated, duplicates exist, or archive is corrupt.
+            PathSecurityError: If path traversal or symbolic link entries are attempted.
         """
         if not zip_path.exists() or not zip_path.is_file():
             raise ZipExtractionError(f"ZIP file does not exist: {zip_path}")
@@ -71,6 +72,8 @@ class SecureZipExtractor:
 
         destination_dir.mkdir(parents=True, exist_ok=True)
         extracted_paths: List[Path] = []
+        seen_normalized_destinations: Set[Path] = set()
+        seen_raw_names: Set[str] = set()
         total_extracted_bytes = 0
 
         try:
@@ -83,11 +86,25 @@ class SecureZipExtractor:
                     )
 
                 for member in infolist:
-                    # Skip directory entries in archive
+                    # 1. Reject duplicate raw entries in the ZIP header
+                    if member.filename in seen_raw_names:
+                        raise ZipExtractionError(
+                            f"Duplicate archive entry detected: '{member.filename}'"
+                        )
+                    seen_raw_names.add(member.filename)
+
+                    # 2. Reject symbolic links in ZIP entries (POSIX mode check)
+                    mode = member.external_attr >> 16
+                    if stat.S_ISLNK(mode):
+                        raise PathSecurityError(
+                            f"Symbolic link archive entry rejected: '{member.filename}'"
+                        )
+
+                    # Skip directory entries
                     if member.is_dir():
                         continue
 
-                    # Zip bomb protection: check compression ratio on member
+                    # 3. Zip bomb protection: check compression ratio on member
                     if member.compress_size > 0:
                         ratio = member.file_size / member.compress_size
                         if ratio > self.config.max_compression_ratio and member.file_size > 1024 * 1024:
@@ -95,17 +112,24 @@ class SecureZipExtractor:
                                 f"High compression ratio ({ratio:.1f}:1) detected on '{member.filename}'. Potential zip-bomb."
                             )
 
-                    # Individual file size threshold
+                    # 4. Preliminary header file size check
                     if member.file_size > self.config.max_single_file_size_bytes:
                         raise ZipExtractionError(
                             f"File '{member.filename}' ({member.file_size} bytes) exceeds single-file limit ({self.config.max_single_file_size_bytes} bytes)."
                         )
 
-                    # Secure destination path calculation
+                    # 5. Secure destination path calculation & collision prevention
                     dest_file_path = PathSanitizer.sanitize_zip_path(member.filename, destination_dir)
+
+                    if dest_file_path in seen_normalized_destinations:
+                        raise ZipExtractionError(
+                            f"Path collision detected: multiple entries resolve to '{dest_file_path.relative_to(destination_dir)}'"
+                        )
+                    seen_normalized_destinations.add(dest_file_path)
+
                     dest_file_path.parent.mkdir(parents=True, exist_ok=True)
 
-                    # Stream file contents to disk in chunks
+                    # 6. Stream file contents with active byte counting (guards against spoofed headers)
                     file_bytes_written = 0
                     with zf.open(member, "r") as source, open(dest_file_path, "wb") as target:
                         while True:
@@ -116,7 +140,13 @@ class SecureZipExtractor:
                             file_bytes_written += len(chunk)
                             total_extracted_bytes += len(chunk)
 
-                            # Guard overall extracted size
+                            # Guard against spoofed individual file size during decompression
+                            if file_bytes_written > self.config.max_single_file_size_bytes:
+                                raise ZipExtractionError(
+                                    f"Extracted bytes for '{member.filename}' ({file_bytes_written} bytes) exceeded single-file limit ({self.config.max_single_file_size_bytes} bytes)."
+                                )
+
+                            # Guard against cumulative extracted size limit
                             if total_extracted_bytes > self.config.max_extracted_size_bytes:
                                 raise ZipExtractionError(
                                     f"Total extracted size exceeded maximum limit of {self.config.max_extracted_size_bytes} bytes."
@@ -125,7 +155,6 @@ class SecureZipExtractor:
                     extracted_paths.append(dest_file_path)
 
         except (zipfile.BadZipFile, OSError) as err:
-            # Clean up on failure
             if destination_dir.exists():
                 shutil.rmtree(destination_dir, ignore_errors=True)
             raise ZipExtractionError(f"Failed to extract archive: {err}") from err

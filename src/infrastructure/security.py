@@ -12,7 +12,7 @@ from typing import Optional, Set, Tuple
 
 
 class PathSecurityError(ValueError):
-    """Raised when an archive entry attempts path traversal or unsafe linking."""
+    """Raised when an archive entry attempts path traversal, absolute escape, or unsafe linking."""
     pass
 
 
@@ -79,6 +79,11 @@ class SecretDetector:
 
     Why:
         Prevents security leaks into knowledge graphs, logs, and LLM prompts.
+
+    Limitations:
+        - Detects common known patterns, high-entropy tokens, and standard key formats.
+        - Does NOT detect encrypted credentials, custom obfuscated/split tokens,
+          or secrets retrieved dynamically from external vaults.
     """
 
     SENSITIVE_FILENAMES: Set[str] = {
@@ -130,7 +135,7 @@ class SecretDetector:
         if sample_text:
             for pattern, label in cls.SECRET_PATTERNS:
                 if pattern.search(sample_text):
-                    # Mask and report the rule category, NEVER the matched token
+                    # Mask and report the rule category, NEVER the matched token value
                     return True, f"Detected credential pattern: {label}"
 
         return False, None
@@ -142,13 +147,20 @@ class PathSanitizer:
 
     Why:
         Protects against maliciously crafted ZIP files (Zip Slip attack)
-        attempting to overwrite system files or read outside workspace.
+        attempting to overwrite system files or escape the workspace.
     """
 
-    @staticmethod
-    def sanitize_zip_path(raw_path: str, target_dir: Path) -> Path:
+    WINDOWS_DRIVE_PATTERN = re.compile(r"^[a-zA-Z]:")
+
+    @classmethod
+    def sanitize_zip_path(cls, raw_path: str, target_dir: Path) -> Path:
         """
-        Resolves an archive path against target directory and verifies boundary containment.
+        Resolves an archive path against target directory and verifies strict containment.
+
+        What:
+            Rejects absolute paths, Windows drive paths, UNC shares, and traversal sequences.
+        Why:
+            Enforces that untrusted archive members cannot target locations outside target_dir.
 
         Args:
             raw_path (str): Relative path extracted from the ZIP archive header.
@@ -158,14 +170,27 @@ class PathSanitizer:
             Path: Safe absolute destination Path within target_dir.
 
         Raises:
-            PathSecurityError: If the path attempts traversal outside target_dir.
+            PathSecurityError: If the path is absolute, uses a drive letter, or attempts traversal.
         """
-        # Normalize forward/backward slashes and remove leading drive or root specifiers
+        # Reject Windows UNC network shares (e.g., \\server\share)
+        if raw_path.startswith(r"\\") or raw_path.startswith("//"):
+            raise PathSecurityError(f"UNC network share path rejected: '{raw_path}'")
+
+        # Reject absolute paths (POSIX / Unix root or Windows root)
+        if raw_path.startswith("/") or raw_path.startswith("\\"):
+            raise PathSecurityError(f"Absolute archive path rejected: '{raw_path}'")
+
+        # Reject Windows drive letters (e.g., C:foo or C:\foo)
+        if cls.WINDOWS_DRIVE_PATTERN.match(raw_path):
+            raise PathSecurityError(f"Windows drive path rejected: '{raw_path}'")
+
+        # Normalize relative path
         clean_rel = os.path.normpath(raw_path)
-        if clean_rel.startswith(("/", "\\")) or ":" in clean_rel:
-            clean_rel = clean_rel.lstrip("/\\")
-            if ":" in clean_rel:
-                clean_rel = clean_rel.split(":", 1)[1].lstrip("/\\")
+
+        # Check for path traversal components
+        parts = clean_rel.split(os.sep)
+        if ".." in parts:
+            raise PathSecurityError(f"Path traversal detected: '{raw_path}' attempts to escape destination.")
 
         target_dir = target_dir.resolve()
         candidate = (target_dir / clean_rel).resolve()
@@ -175,7 +200,7 @@ class PathSanitizer:
             candidate.relative_to(target_dir)
         except ValueError:
             raise PathSecurityError(
-                f"Path traversal detected: '{raw_path}' attempts to escape '{target_dir}'"
+                f"Path traversal detected: '{raw_path}' resolves outside '{target_dir}'"
             )
 
         return candidate

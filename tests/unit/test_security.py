@@ -14,7 +14,7 @@ from src.infrastructure.security import (
 
 
 class TestPathSanitizer:
-    """Verifies path containment and zip-slip prevention."""
+    """Verifies path containment, zip-slip prevention, and absolute/drive path rejection."""
 
     def test_sanitizes_normal_relative_path(self, tmp_path: Path):
         dest = PathSanitizer.sanitize_zip_path("src/app.py", tmp_path)
@@ -28,10 +28,20 @@ class TestPathSanitizer:
         with pytest.raises(PathSecurityError, match="Path traversal detected"):
             PathSanitizer.sanitize_zip_path("src/../../secret.txt", tmp_path)
 
-    def test_handles_absolute_paths_safely(self, tmp_path: Path):
-        dest = PathSanitizer.sanitize_zip_path("/var/log/app.log", tmp_path)
-        assert dest == (tmp_path / "var/log/app.log").resolve()
-        assert dest.is_relative_to(tmp_path.resolve())
+    def test_rejects_posix_absolute_path(self, tmp_path: Path):
+        with pytest.raises(PathSecurityError, match="Absolute archive path rejected"):
+            PathSanitizer.sanitize_zip_path("/etc/passwd", tmp_path)
+
+    def test_rejects_windows_drive_paths(self, tmp_path: Path):
+        with pytest.raises(PathSecurityError, match="Windows drive path rejected"):
+            PathSanitizer.sanitize_zip_path("C:\\Windows\\System32\\cmd.exe", tmp_path)
+
+        with pytest.raises(PathSecurityError, match="Windows drive path rejected"):
+            PathSanitizer.sanitize_zip_path("D:config.sys", tmp_path)
+
+    def test_rejects_unc_network_share_paths(self, tmp_path: Path):
+        with pytest.raises(PathSecurityError, match="UNC network share path rejected"):
+            PathSanitizer.sanitize_zip_path(r"\\server\share\file.txt", tmp_path)
 
 
 class TestBinaryDetector:
