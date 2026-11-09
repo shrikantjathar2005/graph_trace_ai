@@ -17,6 +17,8 @@ from src.graph.models import (
     CallerNode,
     DependencyEdge,
     GraphMetrics,
+    GraphEdgeItem,
+    SnapshotGraphData,
     SnapshotStatus,
 )
 from src.graph import queries
@@ -287,3 +289,86 @@ class GraphReader:
             for rec in records
         ]
         return entities, total
+
+    def get_snapshot_graph(
+        self,
+        snapshot_id: str,
+        node_limit: int = 500,
+        edge_limit: int = 1000,
+    ) -> Optional[SnapshotGraphData]:
+        """
+        Retrieve a bounded connected graph (nodes and relationships) for a completed snapshot.
+
+        Purpose:
+            Provide complete graph payload for visualization canvases without unbounded traversals.
+        Arguments:
+            snapshot_id: Completed snapshot identifier.
+            node_limit: Maximum entity nodes to return (default 500, max 1000).
+            edge_limit: Maximum relationships to return (default 1000, max 2000).
+        Return Value:
+            SnapshotGraphData containing nodes, edges, and counts, or None if snapshot does not exist.
+        Exceptions Raised:
+            GraphQueryError: If query execution fails.
+        Preconditions:
+            Database instance must be reachable.
+        Postconditions:
+            Returns strictly bounded entities without mutating graph state.
+        """
+        clamped_node_limit = max(1, min(node_limit, 1000))
+        clamped_edge_limit = max(1, min(edge_limit, 2000))
+
+        records = self.repository.execute_read(
+            queries.GET_SNAPSHOT_GRAPH,
+            {
+                "snapshot_id": snapshot_id,
+                "node_limit": clamped_node_limit,
+                "edge_limit": clamped_edge_limit,
+            },
+        )
+        if not records:
+            return None
+
+        rec = records[0]
+        raw_nodes = rec.get("nodes") or []
+        raw_edges = rec.get("relationships") or []
+
+        nodes = [
+            EntityGraphNode(
+                id=n["id"],
+                label=n["type"],
+                name=n["name"],
+                qualified_name=n.get("qualified_name"),
+                file_path=n.get("file_path"),
+                start_line=n.get("start_line"),
+                end_line=n.get("end_line"),
+                symbol_key=n.get("symbol_key"),
+                snapshot_id=n.get("snapshot_id") or snapshot_id,
+                docstring=n.get("docstring"),
+            )
+            for n in raw_nodes
+        ]
+
+        edges = [
+            GraphEdgeItem(
+                id=e["id"],
+                source_id=e["source_id"],
+                target_id=e["target_id"],
+                type=e["type"],
+                source_file=e.get("source_file"),
+                start_line=e.get("start_line"),
+                end_line=e.get("end_line"),
+                start_column=e.get("start_column"),
+                end_column=e.get("end_column"),
+                relationship_nature=e.get("relationship_nature", "deterministic"),
+                confidence=float(e.get("confidence", 1.0)),
+            )
+            for e in raw_edges
+        ]
+
+        return SnapshotGraphData(
+            snapshot_id=snapshot_id,
+            nodes=nodes,
+            edges=edges,
+            total_nodes=len(nodes),
+            total_edges=len(edges),
+        )

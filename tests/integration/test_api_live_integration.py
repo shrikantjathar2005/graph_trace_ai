@@ -135,6 +135,20 @@ def test_live_snapshot_metrics(live_client, uploaded_test_snapshot):
     assert "Class" in data["node_counts"]
 
 
+def test_live_snapshot_graph(live_client, uploaded_test_snapshot):
+    snapshot_id = uploaded_test_snapshot["snapshot_id"]
+    response = live_client.get(f"/api/v1/snapshots/{snapshot_id}/graph?node_limit=100&edge_limit=200")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["snapshot_id"] == snapshot_id
+    assert data["total_nodes"] > 0
+    assert data["total_edges"] > 0
+    assert len(data["nodes"]) == data["total_nodes"]
+    assert len(data["edges"]) == data["total_edges"]
+    assert any(n["type"] in ("Class", "Function", "Method") for n in data["nodes"])
+    assert any(e["type"] in ("CALLS", "DEFINES", "CONTAINS", "EXTENDS") for e in data["edges"])
+
+
 def test_live_search_and_filter_entities(live_client, uploaded_test_snapshot):
     snapshot_id = uploaded_test_snapshot["snapshot_id"]
 

@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-09
+
+### Added
+- **Milestone 2.2: Frontend and Backend Integration**:
+  - `src/api/routes/snapshots.py`: Added `GET /api/v1/snapshots/{snapshot_id}/graph` returning visualizer-ready bounded subgraphs containing nodes and evidence-backed edges with provenance coordinates.
+  - `src/graph/queries.py`: Added `GET_SNAPSHOT_GRAPH` Cypher query with `coalesce(n.name, n.path, n.id)` fallback ensuring valid string names across all entity labels (including `SourceFile`).
+  - `src/graph/graph_reader.py`: Added `get_snapshot_graph()` method fetching nodes and relationships with configurable limits.
+  - `src/graph/models.py`: Added `GraphEdgeItem` and `SnapshotGraphData` graph DTOs.
+  - `src/api/schemas/response.py`: Added `GraphNodeResponse`, `GraphEdgeResponse`, and `SnapshotGraphResponse` models.
+  - `src/api/main.py`: Mounted static files from `public/` at `/` using Starlette `StaticFiles(directory=..., html=True)` after `/api/v1` routes to provide a single-command local development experience at `http://127.0.0.1:8000/`.
+  - `public/api.js`: Created zero-dependency vanilla JS client (`window.GraphTraceAPI`) encapsulating all 14 REST API endpoints.
+  - `public/app.js`: Connected frontend to live FastAPI endpoints:
+    - Repository upload dialog with drag-and-drop, progress status, and automated active snapshot reload.
+    - Repository and snapshot switcher modal with asynchronous snapshot list loading.
+    - Live node inspector displaying exact AST source coordinates, qualified names, and incoming/outgoing relationships.
+    - HTML5 Canvas visualizer rendering live nodes and edges with dynamic force-directed layout simulation in both 2D and 3D orthographic modes.
+    - Interactive cycle detection and connective path finding between software entities.
+    - Honest architectural status indicators distinguishing live Neo4j data, deterministic AST queries, and planned Milestone 3 features.
+  - `tests/integration/test_frontend_integration.py`: Authored 8 automated end-to-end integration tests verifying static asset serving, route coexistence, and full frontend UI workflows.
+  - Test suite expanded to 166 passing tests (100% pass rate).
+
 ## [0.6.0] - 2026-11-09
 
 ### Added

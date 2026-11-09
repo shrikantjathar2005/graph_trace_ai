@@ -240,3 +240,31 @@ table td strong{color:var(--ink)}
 }
 
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+
+/* Upload Dropzone & Repository Management */
+.upload-dropzone{border:2px dashed var(--line);border-radius:14px;padding:24px 18px;text-align:center;background:var(--panel-soft);cursor:pointer;transition:border-color .2s,background .2s;margin:14px 0}
+.upload-dropzone.dragover{border-color:var(--accent);background:var(--accent-soft)}
+.dropzone-icon{font-size:28px;color:var(--accent);margin-bottom:6px;display:block}
+.upload-file-name{font-family:var(--mono-font);font-size:11px;color:var(--ink);font-weight:600;margin-top:6px;word-break:break-all}
+.form-group{margin:12px 0}
+.form-group label{display:block;font-size:11px;font-weight:700;color:var(--ink-soft);margin-bottom:5px}
+.form-input{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel-soft);color:var(--ink);font-size:11px}
+.form-input:focus{outline:2px solid var(--accent);border-color:var(--accent)}
+.upload-status{padding:10px 12px;border-radius:10px;font-size:11px;line-height:1.5;margin:10px 0;display:none}
+.upload-status.show{display:block}
+.upload-status.info{background:var(--accent-soft);color:var(--accent);border:1px solid var(--line)}
+.upload-status.error{background:#fff0f1;color:#b82b3d;border:1px solid #ffd4d8}
+.upload-status.success{background:#e5f6ef;color:#167b59;border:1px solid #b5e9d4}
+.repo-select-list{display:flex;flex-direction:column;gap:8px;max-height:300px;overflow-y:auto;margin:14px 0}
+.repo-select-item{display:flex;align-items:center;justify-content:space-between;padding:11px 13px;border:1px solid var(--line);border-radius:10px;background:var(--panel-soft);cursor:pointer;transition:border-color .18s;text-align:left}
+.repo-select-item:hover,.repo-select-item.active{border-color:var(--accent);background:var(--panel-bg)}
+.live-status{background:#e5f9f0!important;color:#0b916a!important;border-color:#d2f2e4!important}
+.live-status i{background:#18b47f!important}
+.degraded-status{background:#fff4e5!important;color:#b36b00!important;border-color:#ffd8a8!important}
+.degraded-status i{background:#f59f00!important}
+.offline-status{background:#fff0f1!important;color:#c92a2a!important;border-color:#ffc9c9!important}
+.offline-status i{background:#fa5252!important}
+.repo-pill{cursor:pointer;transition:transform .15s,border-color .15s}
+.repo-pill:hover{transform:translateY(-1px);border-color:var(--accent)}
+.spinner{display:inline-block;width:14px;height:14px;border:2px solid rgba(0,0,0,.15);border-radius:50%;border-top-color:currentColor;animation:spin .8s linear infinite;vertical-align:middle;margin-right:6px}
+@keyframes spin{to{transform:rotate(360deg)}}

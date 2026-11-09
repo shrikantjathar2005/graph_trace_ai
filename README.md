@@ -25,37 +25,39 @@ The project strictly adheres to Clean Architecture, Modular Monolith principles,
 
 ## ⚡ Quick Start
 
-### 1. Run the Frontend Preview
-The current frontend is vanilla HTML, CSS, and browser JavaScript.
+### 1. Start Neo4j Database
+Run Neo4j 5.x Community locally or using Docker (100% free, ₹0 cost):
 ```bash
-# Serve the public directory
-python3 -m http.server 8000 --directory public
-```
-Open `http://localhost:8000` in your browser.
+# Via Docker
+docker run -d \
+  --name graphtrace-neo4j \
+  -p 7474:7474 -p 7687:7687 \
+  -e NEO4J_AUTH=neo4j/your_password \
+  neo4j:5-community
 
-### 2. Backend Setup
-The backend follows a Python Modular Monolith architecture:
+# Or via Homebrew on macOS
+brew services start neo4j
+```
+
+### 2. Configure Environment & Run Full-Stack Application
+The FastAPI backend serves both the `/api/v1` REST APIs and the interactive frontend UI directly at `http://127.0.0.1:8000/`:
 ```bash
 # Setup virtual environment
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# Run the API server
+# Configure database credentials (or copy .env.example to .env)
+export NEO4J_PASSWORD="your_password"
+
+# Launch the integrated application
 uvicorn src.api.main:app --reload --port 8000
 ```
+Open `http://127.0.0.1:8000/` in your browser:
+* **Interactive UI**: Upload any Python repository archive (`.zip`), inspect the parsed AST knowledge graph, trace call paths, and detect circular dependencies.
+* **REST API & Swagger Docs**: Accessible at `http://127.0.0.1:8000/docs`.
 
-### 3. Graph Database (Neo4j)
-Run Neo4j 5.x Community locally or using Docker (100% free):
-```bash
-docker run -d \
-  --name graphtrace-neo4j \
-  -p 7474:7474 -p 7687:7687 \
-  -e NEO4J_AUTH=neo4j/graphtrace_password \
-  neo4j:5-community
-```
-
-### 4. Local AI Reasoning (Ollama)
+### 3. Local AI Reasoning (Ollama - Planned for Milestone 3)
 Run local open-weight models via Ollama (100% free, ₹0 API charges):
 ```bash
 # Pull recommended code explanation model

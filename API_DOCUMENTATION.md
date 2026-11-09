@@ -156,6 +156,69 @@ Returns aggregate node and relationship distributions for a completed snapshot.
 
 ---
 
+### `GET /api/v1/snapshots/{snapshot_id}/graph`
+Returns a bounded, visualizer-ready subgraph containing nodes and evidentiary relationships for graph exploration canvases.
+
+* **Path Parameters**:
+  - `snapshot_id` *(string, required)*: Snapshot identifier.
+* **Query Parameters**:
+  - `limit` *(integer, optional, default: 200, max: 1000)*: Maximum number of nodes to return in the bounded view.
+* **Status Codes**:
+  - `200 OK`: Subgraph nodes and relationships returned.
+  - `404 Not Found`: Snapshot does not exist.
+
+#### Example Response
+```json
+{
+  "snapshot_id": "snap_9a8b7c6d5e4f",
+  "total_nodes": 2,
+  "total_edges": 1,
+  "nodes": [
+    {
+      "id": "func:snap_9a8b7c6d5e4f:service/auth.py:login",
+      "name": "login",
+      "qualified_name": "service.auth.login",
+      "type": "Function",
+      "file_path": "service/auth.py",
+      "start_line": 15,
+      "end_line": 25,
+      "symbol_key": "service.auth:login",
+      "snapshot_id": "snap_9a8b7c6d5e4f",
+      "docstring": "Authenticates user."
+    },
+    {
+      "id": "func:snap_9a8b7c6d5e4f:domain/auth.py:authenticate",
+      "name": "authenticate",
+      "qualified_name": "domain.auth.authenticate",
+      "type": "Function",
+      "file_path": "domain/auth.py",
+      "start_line": 30,
+      "end_line": 45,
+      "symbol_key": "domain.auth:authenticate",
+      "snapshot_id": "snap_9a8b7c6d5e4f",
+      "docstring": "Validates credentials."
+    }
+  ],
+  "edges": [
+    {
+      "id": "call:snap_9a8b7c6d5e4f:service/auth.py:18:4",
+      "source_id": "func:snap_9a8b7c6d5e4f:service/auth.py:login",
+      "target_id": "func:snap_9a8b7c6d5e4f:domain/auth.py:authenticate",
+      "type": "CALLS",
+      "source_file": "service/auth.py",
+      "start_line": 18,
+      "end_line": 18,
+      "start_column": 4,
+      "end_column": 26,
+      "relationship_nature": "deterministic",
+      "confidence": 1.0
+    }
+  ]
+}
+```
+
+---
+
 ### `GET /api/v1/snapshots/{snapshot_id}/entities`
 Queries, filters, and paginates code entities defined within a snapshot.
 
@@ -508,3 +571,15 @@ All error responses return a uniform schema with no credential leakage:
 | `DATABASE_UNAVAILABLE` | 503 | Neo4j service is unreachable or disconnected. |
 | `DATABASE_QUERY_ERROR` | 500 | Cypher transaction or query execution failed. |
 | `INTERNAL_SERVER_ERROR` | 500 | Unexpected internal application failure. |
+
+---
+
+## 6. Frontend Static Asset Serving
+
+The FastAPI application mounts the `public/` directory at `/` with `html=True` as a fallback static mount, mounted strictly after the `/api/v1` routes and Swagger docs endpoints.
+
+* `GET /`: Serves `public/index.html` (the GraphTrace AI UI).
+* `GET /styles.css`: Serves CSS styles and theme definitions.
+* `GET /api.js`: Serves the centralized zero-dependency vanilla JS client (`window.GraphTraceAPI`).
+* `GET /app.js`: Serves the UI controller and canvas renderer (`window.GraphTraceApp`).
+

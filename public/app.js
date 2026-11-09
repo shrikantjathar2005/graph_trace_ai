@@ -1,245 +1,1608 @@
 (() => {
 "use strict";
-const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
-const landing=$("#landing"),workspace=$("#workspace"),screen=$("#screen-content"),toast=$("#toast");
-let view="overview",selected="authenticate",filter="all",tab="overview",tourIndex=0,draft="",baseline="",dirty=false,toastTimer,graphMode="2d",graphRelFilter="all",graphShowLabels=true,graphZoom=1,graphPan={x:0,y:0},graphRotation={x:-.38,y:.58},graphPositions=null,graphHover=null,graphNodeScreenPoints=[];
-const N=[
-{id:"endpoint",name:"POST /api/login",type:"API endpoint",kind:"code",symbol:"↗",path:"src/main/java/.../LoginController.java",line:"Route mapping",x:75,y:175,desc:"HTTP entry point for a client sign-in request.",why:"Start here to see how an external request enters the application. Inspect its mapping, request model, validation and response contract.",in:[],out:[["ROUTES TO","controller"]],sample:"POST /api/login"},
-{id:"controller",name:"LoginController",type:"Class",kind:"code",symbol:"C",path:"src/main/java/.../LoginController.java",line:"Lines 12–58",x:220,y:175,desc:"Maps HTTP requests to authentication operations.",why:"Controllers form the boundary between web requests and application logic. Follow method calls to discover where the actual work happens.",in:[["ROUTES TO","endpoint"],["CONFIGURED BY","security"]],out:[["DECLARES","login"]],sample:"public class LoginController"},
-{id:"login",name:"login()",type:"Method",kind:"method",symbol:"ƒ",path:"src/main/java/.../LoginController.java",line:"Lines 28–45",x:355,y:175,desc:"Illustrative controller method that delegates a login request to the authentication service.",why:"Use this node to trace a request through the application. Confirm the precise validation and delegation sequence in source.",in:[["DECLARED IN","controller"],["IMPLEMENTS","req"]],out:[["CALLS","authenticate"]],sample:"login(LoginRequest request)"},
-{id:"req",name:"REQ-AUTH-001",type:"Requirement",kind:"req",symbol:"R",path:"requirements/authentication.md",line:"REQ-AUTH-001",x:355,y:70,desc:"Users can sign in with valid credentials.",why:"Requirements describe intended behaviour. Follow implementation and test links to understand how the expectation is represented in code.",in:[],out:[["IMPLEMENTED BY","login"],["VERIFIED BY","test"]],sample:"User login with valid credentials"},
-{id:"security",name:"SecurityConfig",type:"Configuration class",kind:"config",symbol:"⚙",path:"src/main/java/.../SecurityConfig.java",line:"Configuration",x:600,y:115,desc:"Represents security rules and request-access configuration.",why:"Inspect this component when investigating route protection, filters or authentication failures.",in:[],out:[["CONFIGURES","controller"]],sample:"SecurityFilterChain"},
-{id:"authservice",name:"AuthService",type:"Class",kind:"code",symbol:"C",path:"src/main/java/.../AuthService.java",line:"Lines 15–72",x:220,y:285,desc:"Groups business logic for authentication.",why:"Read this class to understand the service boundary, injected dependencies and operations offered to controllers.",in:[],out:[["DECLARES","authenticate"]],sample:"public class AuthService"},
-{id:"authenticate",name:"authenticate()",type:"Service method",kind:"method",symbol:"ƒ",path:"src/main/java/.../AuthService.java",line:"Lines 28–48",x:370,y:285,desc:"Illustrative method connecting account lookup, credential verification and token creation.",why:"Follow calls to see how a user is retrieved, credentials checked and a token returned.",in:[["CALLS","login"],["DECLARED IN","authservice"],["TESTED BY","test"]],out:[["CALLS","finduser"],["VERIFIES PASSWORD","matches"],["ISSUES TOKEN VIA","issueToken"]],sample:"authenticate(String email, String password)"},
-{id:"finduser",name:"findByEmail()",type:"Repository method",kind:"method",symbol:"ƒ",path:"src/main/java/.../UserRepository.java",line:"Repository method",x:550,y:260,desc:"Sample data-access operation that looks up an account by email.",why:"Inspect its declaration and persistence mapping to understand queries, missing-user handling and the data model.",in:[["CALLED BY","authenticate"]],out:[],sample:"findByEmail(String email)"},
-{id:"matches",name:"matches()",type:"Password check",kind:"method",symbol:"ƒ",path:"PasswordEncoder dependency",line:"Dependency method",x:550,y:355,desc:"Represents password verification through a configured encoder.",why:"This is security-sensitive. Inspect the actual provider and invocation to verify whether credentials are checked correctly.",in:[["CALLED BY","authenticate"]],out:[],sample:"passwordEncoder.matches(raw, encoded)"},
-{id:"jwt",name:"JwtService",type:"Class",kind:"code",symbol:"C",path:"src/main/java/.../JwtService.java",line:"Lines 10–76",x:405,y:385,desc:"Represents token-generation and token-related operations.",why:"Inspect token expiry, claims, signing configuration and validation compatibility before changing token behaviour.",in:[],out:[["DECLARES","issueToken"]],sample:"public class JwtService"},
-{id:"issueToken",name:"issueToken()",type:"Method",kind:"method",symbol:"ƒ",path:"src/main/java/.../JwtService.java",line:"Lines 32–56",x:405,y:435,desc:"Illustrative method that creates an authentication token.",why:"Review claims, expiration policy, signing logic and tests that exercise token creation and validation.",in:[["CALLED BY","authenticate"],["DECLARED IN","jwt"]],out:[],sample:"issueToken(UserDetails user)"},
-{id:"test",name:"LoginTest",type:"Test class",kind:"test",symbol:"✓",path:"src/test/java/.../LoginTest.java",line:"Test class",x:78,y:355,desc:"Illustrative test artifact associated with the login flow.",why:"Tests provide executable evidence of expected behaviour. Inspect actual assertions before assuming a method is covered.",in:[["VERIFIED BY","req"]],out:[["TESTS","authenticate"]],sample:"class LoginTest"},
-{id:"docs",name:"Authentication.md",type:"Documentation",kind:"doc",symbol:"▤",path:"docs/Authentication.md",line:"Document",x:225,y:420,desc:"Sample documentation describing the authentication workflow.",why:"Compare documentation with controller mappings, configuration, service behaviour and tests to spot potential drift.",in:[],out:[["DOCUMENTS","authservice"]],sample:"Authentication guide"},
-{id:"req-token",name:"REQ-AUTH-002",type:"Requirement",kind:"req",symbol:"R",path:"requirements/authentication.md",line:"REQ-AUTH-002",x:655,y:75,desc:"A successful sign-in issues a token with the expected subject and expiry.",why:"Trace token behavior to the service implementation and its verification test. Confirm the actual token claims and expiry policy in source.",in:[],out:[["IMPLEMENTS","issueToken"],["VERIFIED BY","jwt-test"]],sample:"Issue a token after successful login"},
-{id:"req-password-reset",name:"REQ-USER-008",type:"Requirement",kind:"req",symbol:"R",path:"requirements/user-management.md",line:"REQ-USER-008",x:78,y:72,desc:"Users can recover access when they forget their password.",why:"This sample requirement currently has no implementation or test relationship. Treat it as an unresolved traceability gap, not proof that the feature is absent.",in:[],out:[],sample:"Recover forgotten password"},
-{id:"auth-test",name:"AuthServiceTest",type:"Test class",kind:"test",symbol:"✓",path:"src/test/java/.../AuthServiceTest.java",line:"Test class",x:78,y:470,desc:"Sample unit test associated with authentication service behavior.",why:"Inspect credential verification, missing-user and error-path assertions before changing authentication logic.",in:[],out:[["TESTS","authenticate"]],sample:"class AuthServiceTest"},
-{id:"jwt-test",name:"JwtServiceTest",type:"Test class",kind:"test",symbol:"✓",path:"src/test/java/.../JwtServiceTest.java",line:"Test class",x:725,y:465,desc:"Sample test artifact associated with token creation and expiry behavior.",why:"Check token claims, expiry boundaries and signature validation assertions.",in:[["VERIFIED BY","req-token"]],out:[["TESTS","issueToken"]],sample:"class JwtServiceTest"}
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const landing = $("#landing"), workspace = $("#workspace"), screen = $("#screen-content"), toast = $("#toast");
+
+// Application State
+let activeRepoId = null;
+let activeSnapshotId = null;
+let activeRepoName = "Sample Project";
+let backendAvailable = false;
+let backendStatus = "checking";
+
+// View & Navigation State
+let view = "overview";
+let selected = "authenticate";
+let filter = "all";
+let tab = "overview";
+let tourIndex = 0;
+let draft = "";
+let baseline = "";
+let dirty = false;
+let toastTimer = null;
+
+// Graph Visualization State
+let graphMode = "2d";
+let graphRelFilter = "all";
+let graphShowLabels = true;
+let graphZoom = 1;
+let graphPan = { x: 0, y: 0 };
+let graphRotation = { x: -0.38, y: 0.58 };
+let graphPositions = null;
+let graphHover = null;
+let graphNodeScreenPoints = [];
+
+// Live Data Stores
+let liveNodes = [];
+let liveEdges = [];
+let liveMetrics = null;
+let selectedEntityDetails = null;
+let selectedDependencies = null;
+
+// Fallback Sample Nodes & Edges (preserved from UI mock when in offline/sample mode)
+const SAMPLE_NODES = [
+  { id: "endpoint", name: "POST /api/login", type: "API endpoint", kind: "code", symbol: "↗", path: "src/api/auth.py", line: "Lines 10-25", x: 75, y: 175, desc: "HTTP entry point for a client sign-in request.", why: "Start here to trace external requests into application logic.", in: [], out: [["ROUTES TO", "controller"]], sample: "POST /api/login" },
+  { id: "controller", name: "LoginController", type: "Class", kind: "code", symbol: "C", path: "src/services/auth.py", line: "Lines 12-58", x: 220, y: 175, desc: "Maps HTTP requests to authentication operations.", why: "Controllers coordinate domain operations.", in: [["ROUTES TO", "endpoint"]], out: [["DEFINES", "login"]], sample: "class LoginController:" },
+  { id: "login", name: "login()", type: "Method", kind: "method", symbol: "ƒ", path: "src/services/auth.py", line: "Lines 28-45", x: 355, y: 175, desc: "Handles credentials and delegates to authentication service.", why: "Traces validation and delegation sequence in source.", in: [["DEFINED IN", "controller"]], out: [["CALLS", "authenticate"]], sample: "def login(self, request):" },
+  { id: "authenticate", name: "authenticate()", type: "Function", kind: "method", symbol: "ƒ", path: "src/domain/auth.py", line: "Lines 28-48", x: 370, y: 285, desc: "Connects account lookup, credential verification and token creation.", why: "Follow calls to inspect credential verification.", in: [["CALLS", "login"]], out: [["CALLS", "find_user"], ["CALLS", "verify_password"]], sample: "def authenticate(email, password):" },
+  { id: "find_user", name: "find_by_email()", type: "Function", kind: "method", symbol: "ƒ", path: "src/db/users.py", line: "Lines 15-30", x: 550, y: 260, desc: "Data access operation looking up an account by email.", why: "Inspect persistence mapping and missing-user handling.", in: [["CALLS", "authenticate"]], out: [], sample: "def find_by_email(email):" },
+  { id: "verify_password", name: "verify_password()", type: "Function", kind: "method", symbol: "ƒ", path: "src/security/crypto.py", line: "Lines 10-22", x: 550, y: 355, desc: "Cryptographic password verification.", why: "Security sensitive password hashing logic.", in: [["CALLS", "authenticate"]], out: [], sample: "def verify_password(raw, hashed):" }
 ];
-const E=[["endpoint","controller","ROUTES TO"],["controller","login","DECLARES"],["login","authenticate","CALLS"],["req","login","IMPLEMENTS"],["req","test","VERIFIED BY"],["security","controller","CONFIGURES"],["authservice","authenticate","DECLARES"],["authenticate","finduser","CALLS"],["authenticate","matches","VERIFIES PASSWORD"],["authenticate","issueToken","ISSUES TOKEN VIA"],["jwt","issueToken","DECLARES"],["test","authenticate","TESTS"],["docs","authservice","DOCUMENTS"],["req-token","issueToken","IMPLEMENTS"],["req-token","jwt-test","VERIFIED BY"],["auth-test","authenticate","TESTS"],["jwt-test","issueToken","TESTS"]];
-const CODE={
-controller:'package com.example.auth.controller;\n\n@RestController\n@RequestMapping("/api")\npublic class LoginController {\n    private final AuthService authService;\n\n    public LoginController(AuthService authService) {\n        this.authService = authService;\n    }\n\n    @PostMapping("/login")\n    public AuthResponse login(@RequestBody LoginRequest request) {\n        return authService.authenticate(request.email(), request.password());\n    }\n}',
-authenticate:'public AuthResponse authenticate(String email, String password) {\n    User user = userRepository.findByEmail(email)\n        .orElseThrow(() -> new AuthenticationException("User not found"));\n\n    if (!passwordEncoder.matches(password, user.getPassword())) {\n        throw new AuthenticationException("Invalid credentials");\n    }\n\n    String token = jwtService.issueToken(user);\n    return new AuthResponse(token, user.getEmail());\n}',
-jwt:'public String issueToken(UserDetails user) {\n    Instant now = Instant.now();\n    return tokenBuilder.subject(user.getUsername())\n        .issuedAt(now)\n        .expiresAt(now.plus(tokenTtl))\n        .sign(signingKey);\n}',
-finduser:'Optional<User> findByEmail(String email);',
-matches:'if (!passwordEncoder.matches(rawPassword, user.getPassword())) {\n    throw new AuthenticationException("Invalid credentials");\n}',
-issueToken:'public String issueToken(UserDetails user) {\n    Instant now = Instant.now();\n    return tokenBuilder.subject(user.getUsername())\n        .issuedAt(now).expiresAt(now.plus(tokenTtl)).sign(signingKey);\n}'
+
+const SAMPLE_EDGES = [
+  ["endpoint", "controller", "ROUTES TO"],
+  ["controller", "login", "DEFINES"],
+  ["login", "authenticate", "CALLS"],
+  ["authenticate", "find_user", "CALLS"],
+  ["authenticate", "verify_password", "CALLS"]
+];
+
+function isLiveMode() {
+  return backendAvailable && activeSnapshotId && liveNodes.length > 0;
+}
+
+function getActiveNodes() {
+  return isLiveMode() ? liveNodes : SAMPLE_NODES;
+}
+
+function getActiveEdges() {
+  return isLiveMode() ? liveEdges : SAMPLE_EDGES;
+}
+
+function esc(v) {
+  return String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function getNode(id) {
+  const nodes = getActiveNodes();
+  return nodes.find(n => n.id === id) || nodes[0] || { id: "unknown", name: "Unknown", type: "Entity", kind: "code", symbol: "◇", path: "", line: "" };
+}
+
+function notify(msg) {
+  if (!toast) return;
+  toast.textContent = msg;
+  toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), 3500);
+}
+
+function cls(n) {
+  const k = (n.kind || n.type || "").toLowerCase();
+  if (k.includes("req")) return "node-req";
+  if (k.includes("method") || k.includes("func")) return "node-method";
+  if (k.includes("test")) return "node-test";
+  if (k.includes("doc")) return "node-doc";
+  if (k.includes("config")) return "node-config";
+  return "node-code";
+}
+
+function symbolForType(type) {
+  const t = (type || "").toLowerCase();
+  if (t === "class") return "C";
+  if (t === "function") return "ƒ";
+  if (t === "method") return "m";
+  if (t === "module" || t === "sourcefile") return "M";
+  if (t === "test") return "✓";
+  return "◇";
+}
+
+// -------------------------------------------------------------
+// Live Backend Synchronization & Initialization
+// -------------------------------------------------------------
+async function checkBackendHealth() {
+  try {
+    const health = await window.GraphTraceAPI.getHealth();
+    backendAvailable = health.status === "healthy" || health.status === "ok";
+    backendStatus = backendAvailable ? "connected" : "degraded";
+    updateStatusPill(health.neo4j_connected ? `Connected (v${health.version})` : "Degraded (Neo4j unreachable)", health.neo4j_connected ? "live" : "degraded");
+  } catch (err) {
+    backendAvailable = false;
+    backendStatus = "offline";
+    updateStatusPill("Local Demo Mode (Offline)", "offline");
+  }
+}
+
+function updateStatusPill(label, state) {
+  const pill = $("#backend-status");
+  if (!pill) return;
+  pill.innerHTML = `<i></i> ${esc(label.toUpperCase())}`;
+  pill.className = `demo-status ${state}-status`;
+
+  const notice = $("#demo-notice-text");
+  if (notice) {
+    if (state === "live") {
+      notice.textContent = `Connected to local Neo4j backend (Snapshot: ${activeSnapshotId ? activeSnapshotId.slice(0, 8) : "None"}). Real code intelligence active.`;
+    } else if (state === "degraded") {
+      notice.textContent = "Backend reachable at 127.0.0.1:8000, but Neo4j is degraded or disconnected.";
+    } else {
+      notice.textContent = "Backend offline at 127.0.0.1:8000. Exploring local illustrative graph.";
+    }
+  }
+}
+
+function updateRepoPill(repoName, snapId) {
+  const nameEl = $("#repo-pill-name");
+  const snapEl = $("#repo-pill-snap");
+  if (nameEl) nameEl.textContent = repoName || "Repository";
+  if (snapEl) snapEl.textContent = snapId ? `Snapshot ${snapId.slice(0, 8)}` : "Sample Mode";
+}
+
+async function loadLatestOrSampleRepository() {
+  await checkBackendHealth();
+  if (!backendAvailable) {
+    initSamplePositions();
+    render(view);
+    return;
+  }
+
+  try {
+    const repos = await window.GraphTraceAPI.getRepositories();
+    if (repos && repos.length > 0) {
+      const latestRepo = repos[0];
+      activeRepoId = latestRepo.repository_id;
+      activeRepoName = latestRepo.name;
+      const snapshots = await window.GraphTraceAPI.getSnapshots(activeRepoId);
+      if (snapshots && snapshots.length > 0) {
+        const latestSnap = snapshots[0];
+        await switchSnapshot(latestSnap.snapshot_id, latestRepo.name);
+        return;
+      }
+    }
+  } catch (err) {
+    console.warn("Failed loading repositories, using sample mode:", err);
+  }
+
+  // Fallback if no repos uploaded yet
+  initSamplePositions();
+  render(view);
+}
+
+async function switchSnapshot(snapshotId, repoName = "") {
+  activeSnapshotId = snapshotId;
+  if (repoName) activeRepoName = repoName;
+
+  updateRepoPill(activeRepoName, activeSnapshotId);
+  try {
+    const [graphData, metricsData] = await Promise.all([
+      window.GraphTraceAPI.getSnapshotGraph(snapshotId, 250),
+      window.GraphTraceAPI.getSnapshotMetrics(snapshotId).catch(() => null)
+    ]);
+
+    liveMetrics = metricsData;
+    transformGraphData(graphData);
+    if (liveNodes.length > 0) {
+      selected = liveNodes[0].id;
+      await fetchEntityInspectorData(selected);
+    }
+    notify(`Loaded snapshot: ${snapshotId.slice(0, 8)}... (${liveNodes.length} nodes)`);
+  } catch (err) {
+    console.error("Failed loading snapshot graph:", err);
+    notify(`Failed loading snapshot: ${err.message}`);
+  }
+
+  render(view);
+}
+
+function transformGraphData(graphData) {
+  if (!graphData || !graphData.nodes) {
+    liveNodes = [];
+    liveEdges = [];
+    return;
+  }
+
+  liveNodes = graphData.nodes.map(n => ({
+    id: n.id,
+    name: n.name || n.id,
+    type: n.type || "Entity",
+    kind: (n.type || "code").toLowerCase(),
+    symbol: symbolForType(n.type),
+    path: n.file_path || "",
+    line: n.start_line ? `Lines ${n.start_line}–${n.end_line || n.start_line}` : "Declaration",
+    desc: `${n.type} defined in ${n.file_path || "repository"}.`,
+    why: n.qualified_name ? `Qualified name: ${n.qualified_name}` : `ID: ${n.id}`,
+    in: [],
+    out: [],
+    sample: n.name
+  }));
+
+  const nodeMap = new Map(liveNodes.map(n => [n.id, n]));
+  liveEdges = (graphData.edges || []).map(e => {
+    const src = nodeMap.get(e.source_id);
+    const tgt = nodeMap.get(e.target_id);
+    if (src) src.out.push([e.type, e.target_id]);
+    if (tgt) tgt.in.push([e.type, e.source_id]);
+    return [e.source_id, e.target_id, e.type];
+  });
+
+  initLivePositions();
+}
+
+async function fetchEntityInspectorData(entityId) {
+  if (!isLiveMode()) return;
+  try {
+    const [details, deps] = await Promise.all([
+      window.GraphTraceAPI.getEntity(entityId).catch(() => null),
+      window.GraphTraceAPI.getEntityDependencies(entityId).catch(() => null)
+    ]);
+    selectedEntityDetails = details;
+    selectedDependencies = deps;
+  } catch (err) {
+    console.warn("Could not fetch detailed entity data:", err);
+  }
+}
+
+// -------------------------------------------------------------
+// Force-Directed Graph Layout Simulation
+// -------------------------------------------------------------
+function initSamplePositions() {
+  graphPositions = SAMPLE_NODES.map((n, i) => ({
+    id: n.id,
+    x: 54 + n.x * 1.2,
+    y: 42 + n.y * 1.2,
+    z: ((i % 3) - 1) * 85,
+    ax: 54 + n.x * 1.2,
+    ay: 42 + n.y * 1.2
+  }));
+}
+
+function initLivePositions() {
+  const nodes = liveNodes;
+  const count = nodes.length;
+  if (count === 0) {
+    graphPositions = [];
+    return;
+  }
+
+  const radius = Math.max(180, Math.min(420, Math.sqrt(count) * 45));
+  graphPositions = nodes.map((n, i) => {
+    const angle = (i / count) * 2 * Math.PI;
+    const px = 450 + Math.cos(angle) * (radius * (0.6 + (i % 3) * 0.25));
+    const py = 290 + Math.sin(angle) * (radius * (0.6 + (i % 3) * 0.25));
+    return {
+      id: n.id,
+      x: px,
+      y: py,
+      z: ((i % 5) - 2) * 55,
+      ax: px,
+      ay: py
+    };
+  });
+
+  const posMap = new Map(graphPositions.map((p, i) => [p.id, i]));
+  for (let step = 0; step < 120; step++) {
+    const forces = nodes.map(() => ({ x: 0, y: 0 }));
+    // Repulsion between nodes
+    for (let i = 0; i < count; i++) {
+      for (let j = i + 1; j < count; j++) {
+        const a = graphPositions[i], b = graphPositions[j];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const d = Math.hypot(dx, dy) || 0.1;
+        if (d < 140) {
+          const push = (140 - d) * 0.025;
+          const fx = (dx / d) * push, fy = (dy / d) * push;
+          forces[i].x -= fx; forces[i].y -= fy;
+          forces[j].x += fx; forces[j].y += fy;
+        }
+      }
+    }
+    // Attraction along edges
+    liveEdges.forEach(e => {
+      const i = posMap.get(e[0]), j = posMap.get(e[1]);
+      if (i === undefined || j === undefined) return;
+      const a = graphPositions[i], b = graphPositions[j];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const d = Math.hypot(dx, dy) || 0.1;
+      const delta = d - 100;
+      const force = delta * 0.003;
+      const fx = (dx / d) * force, fy = (dy / d) * force;
+      forces[i].x += fx; forces[i].y += fy;
+      forces[j].x -= fx; forces[j].y -= fy;
+    });
+
+    graphPositions.forEach((p, idx) => {
+      p.x += forces[idx].x + (450 - p.x) * 0.002;
+      p.y += forces[idx].y + (290 - p.y) * 0.002;
+      p.x = Math.max(30, Math.min(870, p.x));
+      p.y = Math.max(30, Math.min(550, p.y));
+    });
+  }
+}
+
+// -------------------------------------------------------------
+// UI Views and HTML Builders
+// -------------------------------------------------------------
+function hdr(k, t, d, actions) {
+  return `<div class="page-header"><div><div class="page-kicker">${k}</div><h1>${t}</h1><p>${d}</p></div><div class="page-actions">${actions || ""}</div></div>`;
+}
+
+function btn(text, action, cl) {
+  return `<button type="button" class="${cl || "button button-outline button-small"}" data-action="${action}">${text}</button>`;
+}
+
+function metricBox(items) {
+  return `<div class="metrics">${items.map(m => `<div class="metric"><span class="metric-icon">${m.i}</span><span class="metric-label">${m.l}</span><strong>${m.n}</strong><small>${m.s}</small></div>`).join("")}</div>`;
+}
+
+function relations(items) {
+  if (!items || !items.length) {
+    return `<p class="empty-note">No linked relationships recorded.</p>`;
+  }
+  return items.map(r => `
+    <div class="relation-row">
+      <span class="relation-type">${esc(r[0])}</span>
+      <button type="button" class="relation-node" data-select-node="${esc(r[1])}">
+        ${esc(getNode(r[1]).name)}
+      </button>
+    </div>
+  `).join("");
+}
+
+function inspectorContent(n) {
+  if (tab === "code") {
+    const loc = selectedEntityDetails ? `${selectedEntityDetails.file_path} (Lines ${selectedEntityDetails.start_line}–${selectedEntityDetails.end_line})` : n.path;
+    return `
+      <h4>Source location</h4>
+      <div class="inline-source">${esc(loc)}</div>
+      <p class="tiny-muted" style="margin-top:0.75rem;">Source viewing extracts syntax entities directly using Tree-sitter. Code modifications are kept in local draft mode.</p>
+    `;
+  }
+  if (tab === "dependencies") {
+    return `
+      <h4>Incoming Callers & References</h4>
+      ${relations(n.in)}
+      <h4 class="inspector-spaced">Outgoing Calls & Declarations</h4>
+      ${relations(n.out)}
+    `;
+  }
+  if (tab === "tests") {
+    const testRelations = (n.in || []).concat(n.out || []).filter(r => r[0].toLowerCase().includes("test"));
+    return `
+      <h4>Verification Links</h4>
+      ${relations(testRelations)}
+      <p class="tiny-muted" style="margin-top:0.75rem;">Verified through AST relationship builder. Dynamic test runner execution will be enabled in upcoming milestones.</p>
+    `;
+  }
+
+  // Overview Tab
+  const details = selectedEntityDetails;
+  return `
+    <h4>Purpose & Provenance</h4>
+    <p>${esc(n.desc)}</p>
+    <h4>Qualified Name</h4>
+    <div class="inline-source">${esc(details ? details.qualified_name : (n.why || n.name))}</div>
+    <h4 class="inspector-spaced">Source Coordinates</h4>
+    <div class="inline-source">${esc(details ? `${details.file_path}:${details.start_line}-${details.end_line}` : `${n.path} (${n.line})`)}</div>
+    <h4 class="inspector-spaced">Relationships</h4>
+    <p>${n.in ? n.in.length : 0} incoming · ${n.out ? n.out.length : 0} outgoing evidence links.</p>
+  `;
+}
+
+function inspector(n) {
+  const isReal = isLiveMode();
+  return `
+    <aside class="panel inspector">
+      <div class="inspector-top">
+        <div class="flex-between">
+          <span class="pill">${esc(n.type)}</span>
+          <span class="tiny-muted">${isReal ? "LIVE NEO4J ENTITY" : "SAMPLE NODE"}</span>
+        </div>
+        <h3>${esc(n.name)}</h3>
+        <div class="inspector-path">${esc(n.path || "Source artifact")}</div>
+      </div>
+      <div class="inspector-tabs">
+        ${[["overview", "Overview"], ["code", "Code"], ["dependencies", "Links"], ["tests", "Tests"]].map(t =>
+          `<button type="button" data-tab="${t[0]}" class="${tab === t[0] ? "active" : ""}">${t[1]}</button>`
+        ).join("")}
+      </div>
+      <div class="inspector-content">${inspectorContent(n)}</div>
+      <div class="inspector-actions">
+        ${btn("⌘ Edit code", "edit-code", "button button-dark button-small")}
+        ${btn("Trace callers", "trace-callers", "button button-outline button-small")}
+        ${btn("Trace callees", "trace-callees", "button button-outline button-small")}
+      </div>
+    </aside>
+  `;
+}
+
+function legend() {
+  return `
+    <div class="graph-legend legend-row">
+      <span><i class="legend-dot code"></i>Class / Module</span>
+      <span><i class="legend-dot" style="background:#59a7ed"></i>Function / Method</span>
+      <span><i class="legend-dot test"></i>Test Artifact</span>
+      <span><i class="legend-dot req"></i>Requirement</span>
+      <span><i class="legend-dot docs"></i>Documentation</span>
+    </div>
+  `;
+}
+
+function row(icon, title, desc, tag) {
+  return `<div class="list-item"><span class="list-symbol">${icon}</span><div><strong>${esc(title)}</strong><p>${esc(desc)}</p></div><span class="tag">${esc(tag)}</span></div>`;
+}
+
+// -------------------------------------------------------------
+// Pages: Overview, Graph, Architecture, Traversal, etc.
+// -------------------------------------------------------------
+function overviewPage() {
+  const nodes = getActiveNodes();
+  const edges = getActiveEdges();
+  const isReal = isLiveMode();
+  const m = liveMetrics;
+
+  const totalEntities = m ? (m.total_nodes ?? m.total_entities ?? nodes.length) : nodes.length;
+  const totalRels = m ? (m.total_relationships ?? edges.length) : edges.length;
+  const totalClasses = m && m.node_counts ? (m.node_counts["Class"] || 0) : nodes.filter(n => n.type === "Class").length;
+  const totalFuncs = m && m.node_counts ? ((m.node_counts["Function"] || 0) + (m.node_counts["Method"] || 0)) : nodes.filter(n => n.type === "Function" || n.type === "Method").length;
+  const totalFiles = m && m.node_counts ? (m.node_counts["SourceFile"] || m.node_counts["Module"] || 1) : 1;
+
+  const actions = `
+    ${btn("Upload Repository", "open-upload-modal", "button button-dark button-small")}
+    ${btn("Switch Repository", "open-repo-modal", "button button-outline button-small")}
+  `;
+
+  return hdr("WORKSPACE OVERVIEW", activeRepoName, isReal ? `Active Snapshot: ${activeSnapshotId ? activeSnapshotId.slice(0, 10) : "Default"}` : "Exploring sample project. Upload a ZIP archive to analyze a real codebase.", actions) +
+    metricBox([
+      { n: totalEntities, l: "Graph entities", s: isReal ? "Indexed in Neo4j" : "In sample graph", i: "⌘" },
+      { n: totalRels, l: "Relationships", s: isReal ? "Evidence-backed links" : "Recorded links", i: "↗" },
+      { n: totalClasses, l: "Classes", s: "Parsed AST classes", i: "C" },
+      { n: totalFuncs, l: "Functions & Methods", s: "Resolvable call targets", i: "ƒ" },
+      { n: totalFiles, l: "Source Files", s: "Ingested Python files", i: "▤" }
+    ]) +
+    `<div class="overview-grid">
+      <section class="panel">
+        <div class="panel-head">
+          <div><h2>Knowledge graph</h2><p>Interactive visualization of dependencies and call hierarchies.</p></div>
+          ${btn("Explore Full Graph", "goto-graph")}
+        </div>
+        <div class="panel-body mini-graph" style="height:340px;">
+          <canvas id="mini-graph-renderer" style="width:100%;height:100%;display:block;"></canvas>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-head">
+          <div><h2>Repository Actions</h2><p>Ingest and manage software knowledge graphs.</p></div>
+        </div>
+        <div class="panel-body onboarding-list">
+          <button class="onboarding-item item-button" type="button" data-action="open-upload-modal">
+            <span class="step-number">1</span>
+            <span><strong>Upload Python Repository ZIP</strong><small>Extracts AST entities, builds relationships and persists directly to Neo4j.</small></span>
+            <span class="duration">Fast</span>
+          </button>
+          <button class="onboarding-item item-button" type="button" data-action="open-repo-modal">
+            <span class="step-number">2</span>
+            <span><strong>Select Existing Repository Snapshot</strong><small>Switch between existing parsed repositories and snapshots.</small></span>
+            <span class="duration">Instant</span>
+          </button>
+          <button class="onboarding-item item-button" type="button" data-action="run-cycle-detection">
+            <span class="step-number">3</span>
+            <span><strong>Detect Circular Dependencies</strong><small>Executes Neo4j Tarjan's SCC cycle analysis over CALLS & IMPORTS edges.</small></span>
+            <span class="duration">Graph</span>
+          </button>
+        </div>
+      </section>
+    </div>
+    <div class="two-col section-gap">
+      <section class="panel">
+        <div class="panel-head">
+          <div><h3>Architecture Integrity</h3><p>Graph analysis & call-traceability status.</p></div>
+          ${btn("Detect Cycles", "run-cycle-detection")}
+        </div>
+        <div class="panel-body" id="cycle-summary-container">
+          ${row("↗", "Dependency Cycles", "Run cycle detection to discover circular references in this repository.", "Analysis")}
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><div><h3>Evidence First Policy</h3><p>Zero-cost, local explainability.</p></div></div>
+        <div class="panel-body body-copy">
+          GraphTrace AI generates all software knowledge graphs deterministically via Tree-sitter CST parsing and Neo4j graph algorithms. Every relationship retains evidentiary source coordinate links.
+        </div>
+      </section>
+    </div>`;
+}
+
+function graphPage() {
+  const nodes = getActiveNodes();
+  const edges = getActiveEdges();
+  const node = getNode(selected);
+
+  return hdr("EXPLORE", "Knowledge Graph", isLiveMode() ? `Connected to live Neo4j database (${activeRepoName}).` : "Exploring sample project. Upload a Python ZIP for real repository analysis.",
+    btn("Trace Path Between Entities", "prompt-path-modal", "button button-dark button-small") + " " +
+    btn("Upload ZIP", "open-upload-modal", "button button-outline button-small")
+  ) +
+  `<div class="graph-layout">
+    <section class="panel graph-panel">
+      <div class="graph-toolbar">
+        <div>
+          <h2>Repository Relationship Map</h2>
+          <p>Drag nodes to arrange · Scroll to zoom · Click node to inspect details.</p>
+        </div>
+        <div class="toolbar-actions">
+          <select class="filter-select" id="graph-filter" aria-label="Filter node types">
+            <option value="all">All entities</option>
+            <option value="class">Classes</option>
+            <option value="function">Functions & Methods</option>
+            <option value="sourcefile">Files & Modules</option>
+          </select>
+          <select class="filter-select" id="graph-rel-filter" aria-label="Filter relationship types">
+            <option value="all">All relationships</option>
+            <option value="CALLS">CALLS</option>
+            <option value="DEFINES">DEFINES</option>
+            <option value="EXTENDS">EXTENDS</option>
+            <option value="IMPORTS">IMPORTS</option>
+            <option value="CONTAINS">CONTAINS</option>
+          </select>
+        </div>
+      </div>
+      <div class="graph-viewbar">
+        <div class="segmented" role="group" aria-label="Graph view mode">
+          <button type="button" data-graph-mode="2d" class="${graphMode === "2d" ? "active" : ""}" aria-pressed="${graphMode === "2d"}">2D Map</button>
+          <button type="button" data-graph-mode="3d" class="${graphMode === "3d" ? "active" : ""}" aria-pressed="${graphMode === "3d"}">3D Space</button>
+        </div>
+        <div class="graph-tools">
+          <button type="button" data-action="graph-zoom-out" title="Zoom out">−</button>
+          <button type="button" data-action="graph-zoom-in" title="Zoom in">＋</button>
+          <button type="button" data-action="graph-fit" title="Fit graph">Fit</button>
+          <button type="button" data-action="graph-labels" title="Toggle labels">${graphShowLabels ? "Hide labels" : "Show labels"}</button>
+          <button type="button" data-action="graph-fullscreen" title="Fullscreen">⛶</button>
+        </div>
+      </div>
+      <div class="graph-canvas graph-stage" id="main-graph">
+        <canvas id="graph-renderer" aria-label="Interactive software knowledge graph canvas"></canvas>
+        <div class="graph-mode-hint">${graphMode === "2d" ? "2D · Drag nodes to position · Scroll to zoom" : "3D · Drag to rotate · Scroll to zoom"}</div>
+      </div>
+      ${legend()}
+      <div class="graph-statusline">
+        <span><i class="live-dot"></i> ${isLiveMode() ? "Neo4j Live" : "Sample Graph"} · ${nodes.length} entities · ${edges.length} relationships</span>
+        <span>Selected: <b>${esc(node.name)}</b> (${esc(node.type)})</span>
+      </div>
+      <div id="trace-path-note" class="trace-path-note" hidden></div>
+    </section>
+    ${inspector(node)}
+  </div>`;
+}
+
+function architecturePage() {
+  const nodes = getActiveNodes();
+  const classes = nodes.filter(n => n.type === "Class");
+  const funcs = nodes.filter(n => n.type === "Function" || n.type === "Method");
+  const files = nodes.filter(n => n.type === "SourceFile" || n.type === "Module");
+  const others = nodes.filter(n => !["Class", "Function", "Method", "SourceFile", "Module"].includes(n.type));
+
+  const groups = [
+    { title: "Source Modules & Files", desc: "Top-level modules and repository source files.", items: files },
+    { title: "Class Definitions & Hierarchy", desc: "Object-oriented classes and data structures.", items: classes },
+    { title: "Functions & Methods", desc: "Executable call graph units.", items: funcs },
+    { title: "Support & Miscellaneous", desc: "Requirements, tests and documentation.", items: others }
+  ];
+
+  return hdr("EXPLORE", "Architecture Layers", "Inspect repository structure categorized into architectural layers.", btn("Open Knowledge Graph", "goto-graph", "button button-dark button-small")) +
+    `<div class="architecture-grid">
+      ${groups.map(g => `
+        <section class="panel architecture-layer">
+          <div class="panel-head">
+            <div><h2>${esc(g.title)}</h2><p>${esc(g.desc)}</p></div>
+            <span class="layer-count">${g.items.length}</span>
+          </div>
+          <div class="panel-body architecture-nodes">
+            ${g.items.slice(0, 20).map(n => `
+              <button class="architecture-node" type="button" data-select-node="${n.id}">
+                <span class="architecture-kind ${cls(n)}">${esc(n.symbol)}</span>
+                <span><strong>${esc(n.name)}</strong><small>${esc(n.type)} · ${esc((n.path || "").split("/").pop())}</small></span>
+                <span class="node-open">↗</span>
+              </button>
+            `).join("")}
+            ${g.items.length > 20 ? `<p class="tiny-muted" style="padding:0.5rem;">+ ${g.items.length - 20} more entities in this layer</p>` : ""}
+          </div>
+        </section>
+      `).join("")}
+    </div>`;
+}
+
+function impactPage() {
+  const node = getNode(selected);
+  const nodes = getActiveNodes();
+  return hdr("CHANGE SAFETY", "Impact Analysis", "Inspect connected callers and dependencies before modifying code.",
+    `<label class="select-label" for="impact-target">Target</label>
+     <select id="impact-target" class="filter-select">
+       ${nodes.slice(0, 30).map(n => `<option value="${n.id}" ${n.id === selected ? "selected" : ""}>${esc(n.name)} (${esc(n.type)})</option>`).join("")}
+     </select>
+     <button class="button button-dark button-small" data-action="run-impact">Analyze Impact →</button>`
+  ) +
+  `<div id="impact-results">
+    ${metricBox([
+      { n: (node.in ? node.in.length : 0), l: "Direct Callers", s: "Incoming connections", i: "↗" },
+      { n: (node.out ? node.out.length : 0), l: "Dependencies", s: "Outgoing connections", i: "◎" },
+      { n: (node.in ? node.in.length : 0) + (node.out ? node.out.length : 0), l: "Total Degree", s: "Graph centrality", i: "⌘" }
+    ])}
+    <div class="two-col">
+      <section class="panel">
+        <div class="panel-head"><div><h2>Recorded Callers & Dependencies</h2><p>Entities directly linked to ${esc(node.name)}</p></div></div>
+        <div class="panel-body">${relations((node.in || []).concat(node.out || []))}</div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><div><h2>Safety Checklist</h2><p>Pre-modification verification steps.</p></div></div>
+        <div class="panel-body">
+          ${row("1", "Check Callers", "Ensure all callers can accommodate changes to signature or return types.", "Required")}
+          ${row("2", "Review Callees", "Verify that internal dependencies remain satisfied.", "Check")}
+          ${row("3", "Run Tests", "Execute targeted unit tests verifying caller and callee contracts.", "Verify")}
+        </div>
+      </section>
+    </div>
+  </div>`;
+}
+
+function testsPage() {
+  return hdr("VERIFICATION", "Test Explorer", "Inspect test relationships and candidate verification targets.", btn("Explore Graph", "goto-graph")) +
+    `<section class="panel">
+      <div class="panel-head">
+        <div><h2>Test Coverage & Relationships</h2><p>Entities linked via TESTS relationships in Neo4j.</p></div>
+        <span class="pill">${isLiveMode() ? "Live Graph" : "Sample Mode"}</span>
+      </div>
+      <div class="panel-body">
+        <div class="callout-info">
+          <b>Note:</b> Dynamic test runner execution is planned for upcoming milestones. Currently displaying static test associations identified in the knowledge graph.
+        </div>
+      </div>
+    </section>`;
+}
+
+function assistantPage() {
+  return hdr("INTELLIGENCE", "Ask Codebase Questions", "Deterministic AST symbol and graph lookup. (Generative GraphRAG scheduled for Milestone 3)", '<span class="pill">AST / GRAPH LOOKUP</span>') +
+    `<div class="assistant-workspace">
+      <section class="panel assistant-compose">
+        <div class="assistant-intro">
+          <span class="assistant-orb">✳</span>
+          <div>
+            <h2>What are you trying to understand?</h2>
+            <p>Query extracted entities, call hierarchies, and relationships in the active repository.</p>
+          </div>
+        </div>
+        <form id="assistant-workspace-form">
+          <textarea id="assistant-workspace-prompt" rows="3" placeholder="e.g., What functions call authenticate()?"></textarea>
+          <div class="assistant-form-footer">
+            <span>↵ Enter to submit · AST & Graph Lookup</span>
+            <button class="button button-dark button-small" type="submit">Search Graph ↗</button>
+          </div>
+        </form>
+        <div class="suggestion-list">
+          <span>TRY QUERYING</span>
+          <button type="button" data-suggest-query="What calls login">What calls login?</button>
+          <button type="button" data-suggest-query="find authenticate">find authenticate</button>
+          <button type="button" data-suggest-query="Dependencies of Controller">Dependencies of Controller</button>
+        </div>
+        <div id="assistant-workspace-answer" class="assistant-workspace-answer" hidden aria-live="polite"></div>
+      </section>
+      <aside class="panel assistant-context">
+        <div class="panel-head"><h3>Honest Architecture Notice</h3></div>
+        <div class="panel-body">
+          ${row("1", "Exact AST Matching", "Queries match extracted symbols and Neo4j node attributes.", "M1 & M2")}
+          ${row("2", "Graph Traversal", "Retrieves call paths and dependency chains from live Neo4j.", "M1.5")}
+          ${row("3", "GraphRAG & LLM", "Full natural language synthesis scheduled for Milestone 3.", "Planned")}
+          <div class="callout-warning" style="margin-top:1rem;">
+            GraphTrace AI does not fake LLM answers. Real natural language generation with citation embeddings will arrive in Milestone 3.
+          </div>
+        </div>
+      </aside>
+    </div>`;
+}
+
+function toursPage() {
+  return hdr("ONBOARDING", "Guided Code Tours", "Structured routes through unfamiliar parts of the repository.") +
+    `<section class="panel">
+      <div class="panel-head"><div><h2>Architectural Exploration</h2><p>Understand the codebase systematically.</p></div></div>
+      <div class="panel-body">
+        ${row("1", "High-level overview", "Start with modules and class declarations to build a mental map.", "Step 1")}
+        ${row("2", "Trace Entrypoints", "Follow entry functions down through internal calls to data layers.", "Step 2")}
+        ${row("3", "Cycle Check", "Ensure architectural layers are cleanly separated without circular imports.", "Step 3")}
+        <div style="margin-top:1.5rem;">${btn("Open Knowledge Graph", "goto-graph", "button button-dark button-small")}</div>
+      </div>
+    </section>`;
+}
+
+function setupPage() {
+  const items = [
+    ["Local Neo4j Database", "Verify Neo4j Community Edition is running locally on port 7687."],
+    ["FastAPI Server", "FastAPI backend running at http://127.0.0.1:8000/ with CORS and static file serving."],
+    ["Ingestion Engine", "Tree-sitter Python AST parser extracting syntax nodes from ZIP uploads."],
+    ["Graph Traversal", "BFS traversal and Tarjan's SCC cycle detection operating over Neo4j."]
+  ];
+  return hdr("SYSTEM STATUS", "Environment & Verification", "Verify your local zero-cost development setup.") +
+    `<section class="panel">
+      <div class="panel-head"><div><h2>Architecture Checklist</h2><p>All components execute locally with ₹0 external spend.</p></div></div>
+      <div class="panel-body">
+        ${items.map((r, i) => `
+          <label class="check-row checked">
+            <input type="checkbox" checked disabled>
+            <span class="step-number">0${i + 1}</span>
+            <span><strong>${esc(r[0])}</strong><small>${esc(r[1])}</small></span>
+          </label>
+        `).join("")}
+      </div>
+    </section>`;
+}
+
+function codePage() {
+  const n = getNode(selected);
+  const loc = n.path ? `${n.path} (${n.line})` : "No source location";
+  if (!draft || !dirty) {
+    draft = `# Source inspection for ${n.name}\n# Qualified Name: ${n.why || n.name}\n# Location: ${loc}\n# Type: ${n.type}\n`;
+    baseline = draft;
+    dirty = false;
+  }
+  return hdr("CODE WORKSPACE", "Inspect Code Context", `Viewing syntax details for ${n.name}`, `<span class="pill">LOCAL DRAFT</span> ${btn("Back to Graph", "goto-graph")}`) +
+    `<div class="code-workspace">
+      <section class="panel">
+        <div class="panel-head"><div><h2>Entity Metadata</h2><p>${esc(n.name)} · ${esc(n.type)}</p></div></div>
+        <div class="panel-body">
+          ${row("⌘", n.name, n.desc, "Selected")}
+          ${row("↗", "Incoming links", (n.in ? n.in.length : 0) + " recorded caller links.", "Graph")}
+          ${row("◎", "Dependencies", (n.out ? n.out.length : 0) + " outgoing calls.", "Links")}
+          <div class="callout-info" style="margin-top:1rem;">In-memory draft workspace. Local changes are not written back to disk archives.</div>
+        </div>
+      </section>
+      <section class="panel editor-panel">
+        <div class="editor-top">
+          <div><strong>${esc(n.name)}.py</strong><small>${esc(n.path)}</small></div>
+          <div class="page-actions">
+            <button class="button button-outline button-small" data-action="reset-draft">Reset</button>
+            <button class="button button-dark button-small" data-action="save-draft">Save Draft</button>
+          </div>
+        </div>
+        <textarea class="editor-area" id="code-editor" spellcheck="false">${esc(draft)}</textarea>
+        <div class="editor-note" id="draft-state">Local in-memory draft · No files modified on host.</div>
+      </section>
+    </div>`;
+}
+
+// -------------------------------------------------------------
+// Canvas Graph Drawing Engine (2D & 3D Projection)
+// -------------------------------------------------------------
+function graphNodeVisible(n) {
+  if (filter === "all") return true;
+  const t = (n.type || "").toLowerCase();
+  if (filter === "class") return t === "class";
+  if (filter === "function") return t === "function" || t === "method";
+  if (filter === "sourcefile") return t === "sourcefile" || t === "module";
+  return true;
+}
+
+function graphEdgeVisible(e) {
+  return graphRelFilter === "all" || e[2] === graphRelFilter;
+}
+
+function graphProject(p, w, h) {
+  const scale = Math.min(w / 920, h / 620) * graphZoom;
+  if (graphMode === "2d") {
+    return { x: w / 2 + (p.x - 450) * scale + graphPan.x, y: h / 2 + (p.y - 290) * scale + graphPan.y, depth: 0, scale };
+  }
+  const cy = Math.cos(graphRotation.y), sy = Math.sin(graphRotation.y);
+  const cx = Math.cos(graphRotation.x), sx = Math.sin(graphRotation.x);
+  const x = p.x - 450, y = p.y - 290, z = p.z || 0;
+  const xr = x * cy + z * sy, zr = -x * sy + z * cy;
+  const yr = y * cx - zr * sx, depth = y * sx + zr * cx;
+  const perspective = 820 / (820 + depth);
+  return { x: w / 2 + xr * scale * perspective + graphPan.x, y: h / 2 + yr * scale * perspective + graphPan.y, depth, scale };
+}
+
+function drawGraph() {
+  const canvas = $("#graph-renderer");
+  if (!canvas) return;
+
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(320, rect.width), h = Math.max(360, rect.height);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const css = getComputedStyle(document.documentElement);
+  const bg = css.getPropertyValue("--graph-bg").trim() || "#f8fafc";
+  const grid = css.getPropertyValue("--graph-grid").trim() || "rgba(110,130,160,.16)";
+  const edge = css.getPropertyValue("--graph-edge").trim() || "#aebbd0";
+  const text = css.getPropertyValue("--graph-text").trim() || "#26364d";
+  const muted = css.getPropertyValue("--graph-muted").trim() || "#8190a5";
+
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Grid background
+  ctx.save();
+  ctx.strokeStyle = grid;
+  ctx.lineWidth = 1;
+  const step = 28;
+  for (let x = (w % step) / 2; x < w; x += step) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+  for (let y = (h % step) / 2; y < h; y += step) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+  ctx.restore();
+
+  if (!graphPositions || graphPositions.length === 0) {
+    if (isLiveMode()) initLivePositions(); else initSamplePositions();
+  }
+
+  const nodes = getActiveNodes();
+  const edges = getActiveEdges();
+  const points = (graphPositions || []).map(p => ({
+    id: p.id,
+    p,
+    screen: graphProject(p, w, h),
+    node: getNode(p.id)
+  }));
+  graphNodeScreenPoints = points;
+
+  const selectedNode = getNode(selected);
+  const neighbors = new Set([...(selectedNode.in || []).map(r => r[1]), ...(selectedNode.out || []).map(r => r[1])]);
+  const pointById = new Map(points.map(p => [p.id, p]));
+
+  // Draw Edges
+  edges.filter(graphEdgeVisible).forEach(e => {
+    const a = pointById.get(e[0]), b = pointById.get(e[1]);
+    if (!a || !b || !graphNodeVisible(a.node) || !graphNodeVisible(b.node)) return;
+    const active = e[0] === selected || e[1] === selected || e[0] === graphHover || e[1] === graphHover;
+
+    ctx.beginPath();
+    ctx.moveTo(a.screen.x, a.screen.y);
+    ctx.lineTo(b.screen.x, b.screen.y);
+    ctx.strokeStyle = active ? "#4b9bd8" : edge;
+    ctx.globalAlpha = active ? 0.95 : 0.55;
+    ctx.lineWidth = active ? 2.2 : 1.2;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    if (active && graphZoom > 0.85) {
+      ctx.font = "600 9px 'IBM Plex Mono', monospace";
+      ctx.fillStyle = muted;
+      ctx.textAlign = "center";
+      ctx.fillText(e[2], (a.screen.x + b.screen.x) / 2, (a.screen.y + b.screen.y) / 2 - 5);
+    }
+  });
+
+  // Draw Nodes
+  points.filter(p => graphNodeVisible(p.node))
+    .sort((a, b) => (a.screen.depth || 0) - (b.screen.depth || 0))
+    .forEach(({ id, screen: s, node: n }) => {
+      const isSelected = id === selected;
+      const isNeighbor = neighbors.has(id);
+      const isHover = id === graphHover;
+      const color = n.type === "Class" ? "#9a91e8" : (n.type === "Function" || n.type === "Method") ? "#59a7ed" : (n.type === "SourceFile" || n.type === "Module") ? "#4c87d9" : "#e2a93b";
+      const radius = (isSelected ? 13 : 9) * (graphMode === "3d" ? Math.max(0.7, Math.min(1.35, 820 / (820 + s.depth))) : 1);
+
+      ctx.save();
+      ctx.globalAlpha = (isSelected || isNeighbor || isHover) ? 1 : 0.88;
+
+      if (isSelected || isHover) {
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, radius + 7, 0, Math.PI * 2);
+        ctx.fillStyle = isSelected ? "rgba(66,153,225,.22)" : "rgba(120,150,190,.14)";
+        ctx.fill();
+      }
+
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.lineWidth = isSelected ? 2.5 : 1.2;
+      ctx.strokeStyle = isSelected ? "#ffffff" : "rgba(255,255,255,.8)";
+      ctx.stroke();
+
+      ctx.font = "700 9px 'IBM Plex Mono', monospace";
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(n.symbol || "◇", s.x, s.y + 0.5);
+
+      const showLabels = graphShowLabels && (graphZoom > 0.75 || isSelected || isNeighbor || isHover);
+      if (showLabels) {
+        ctx.font = (isSelected ? "600 11px" : "500 10px") + " 'IBM Plex Mono', monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        const label = n.name.length > 25 ? n.name.slice(0, 23) + "…" : n.name;
+        ctx.fillStyle = text;
+        ctx.fillText(label, s.x, s.y + radius + 5);
+
+        if (isSelected || isHover) {
+          ctx.font = "500 8px 'IBM Plex Sans', sans-serif";
+          ctx.fillStyle = muted;
+          ctx.fillText(n.type, s.x, s.y + radius + 18);
+        }
+      }
+      ctx.restore();
+    });
+}
+
+function wireGraph() {
+  const canvas = $("#graph-renderer");
+  if (!canvas) return;
+
+  requestAnimationFrame(drawGraph);
+  const f = $("#graph-filter"), rf = $("#graph-rel-filter");
+  if (f) { f.value = filter; f.addEventListener("change", () => { filter = f.value; drawGraph(); }); }
+  if (rf) { rf.value = graphRelFilter; rf.addEventListener("change", () => { graphRelFilter = rf.value; drawGraph(); }); }
+
+  $$("[data-graph-mode]").forEach(b => b.addEventListener("click", () => {
+    graphMode = b.dataset.graphMode;
+    graphPan = { x: 0, y: 0 };
+    render("graph");
+  }));
+
+  let drag = null, moved = false;
+  function localPoint(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  function nearest(pt) {
+    let best = null, dist = Infinity;
+    graphNodeScreenPoints.forEach(v => {
+      if (!graphNodeVisible(v.node)) return;
+      const d = Math.hypot(v.screen.x - pt.x, v.screen.y - pt.y);
+      if (d < Math.max(18, 28 * graphZoom) && d < dist) { best = v; dist = d; }
+    });
+    return best;
+  }
+
+  canvas.addEventListener("pointerdown", e => {
+    const pt = localPoint(e), hit = nearest(pt);
+    canvas.setPointerCapture(e.pointerId);
+    moved = false;
+    drag = { start: pt, last: pt, node: graphMode === "2d" && hit ? hit.id : null, hit: hit ? hit.id : null };
+    canvas.classList.add("dragging");
+  });
+
+  canvas.addEventListener("pointermove", e => {
+    const pt = localPoint(e);
+    if (!drag) {
+      const hit = nearest(pt), next = hit ? hit.id : null;
+      if (next !== graphHover) { graphHover = next; drawGraph(); }
+      canvas.style.cursor = hit ? "pointer" : "grab";
+      return;
+    }
+    const dx = pt.x - drag.last.x, dy = pt.y - drag.last.y;
+    if (Math.hypot(pt.x - drag.start.x, pt.y - drag.start.y) > 4) moved = true;
+
+    if (graphMode === "3d") {
+      graphRotation.y += dx * 0.008;
+      graphRotation.x = Math.max(-1.25, Math.min(1.25, graphRotation.x + dy * 0.008));
+    } else if (drag.node) {
+      const pos = graphPositions.find(p => p.id === drag.node);
+      const scale = Math.min(canvas.clientWidth / 920, canvas.clientHeight / 620) * graphZoom;
+      if (pos && scale) { pos.x += dx / scale; pos.y += dy / scale; }
+    } else {
+      graphPan.x += dx;
+      graphPan.y += dy;
+    }
+    drag.last = pt;
+    drawGraph();
+  });
+
+  function finish() {
+    if (!drag) return;
+    const hit = drag.hit, wasMoved = moved;
+    drag = null;
+    canvas.classList.remove("dragging");
+    if (!wasMoved && hit) {
+      selectNode(hit);
+    } else {
+      drawGraph();
+    }
+  }
+
+  canvas.addEventListener("pointerup", finish);
+  canvas.addEventListener("pointercancel", finish);
+  canvas.addEventListener("pointerleave", () => { if (!drag) { graphHover = null; drawGraph(); } });
+  canvas.addEventListener("wheel", e => {
+    e.preventDefault();
+    graphZoom = Math.max(0.45, Math.min(2.8, graphZoom * (e.deltaY < 0 ? 1.12 : 0.89)));
+    drawGraph();
+  }, { passive: false });
+  canvas.addEventListener("dblclick", () => {
+    graphZoom = 1;
+    graphPan = { x: 0, y: 0 };
+    graphRotation = { x: -0.38, y: 0.58 };
+    drawGraph();
+  });
+}
+
+function drawMiniGraph() {
+  const canvas = $("#mini-graph-renderer");
+  if (!canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(200, rect.width), h = Math.max(180, rect.height);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const css = getComputedStyle(document.documentElement);
+  ctx.fillStyle = css.getPropertyValue("--graph-bg").trim() || "#f8fafc";
+  ctx.fillRect(0, 0, w, h);
+
+  const nodes = getActiveNodes().slice(0, 30);
+  const edges = getActiveEdges();
+  if (nodes.length === 0) return;
+
+  const count = nodes.length;
+  const radius = Math.min(w, h) * 0.35;
+  const miniPos = nodes.map((n, i) => ({
+    id: n.id,
+    x: w / 2 + Math.cos((i / count) * 2 * Math.PI) * radius,
+    y: h / 2 + Math.sin((i / count) * 2 * Math.PI) * radius,
+    type: n.type
+  }));
+  const pMap = new Map(miniPos.map(p => [p.id, p]));
+
+  ctx.strokeStyle = css.getPropertyValue("--graph-edge").trim() || "#aebbd0";
+  ctx.lineWidth = 1;
+  ctx.globalAlpha = 0.45;
+  edges.forEach(e => {
+    const a = pMap.get(e[0]), b = pMap.get(e[1]);
+    if (!a || !b) return;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  });
+
+  ctx.globalAlpha = 0.9;
+  miniPos.forEach(p => {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = p.type === "Class" ? "#9a91e8" : "#59a7ed";
+    ctx.fill();
+  });
+}
+
+// -------------------------------------------------------------
+// Interactive Operations: Upload, Repositories, Traversal
+// -------------------------------------------------------------
+function selectNode(id) {
+  selected = id;
+  tab = "overview";
+  fetchEntityInspectorData(id).then(() => {
+    if (view === "graph") {
+      drawGraph();
+      const insp = $(".inspector");
+      if (insp) {
+        const n = getNode(selected);
+        insp.outerHTML = inspector(n);
+        attach();
+      }
+    } else {
+      go("graph");
+    }
+  });
+}
+
+function wireAssistant() {
+  const form = $("#assistant-workspace-form");
+  const input = $("#assistant-workspace-prompt");
+  const answer = $("#assistant-workspace-answer");
+  if (!form || !input || !answer) return;
+
+  form.addEventListener("submit", e => {
+    e.preventDefault();
+    const q = input.value.trim();
+    if (!q) { notify("Enter an entity or symbol to search."); return; }
+
+    const nodes = getActiveNodes();
+    const query = q.toLowerCase();
+    const matches = nodes.filter(n =>
+      (n.name || "").toLowerCase().includes(query) ||
+      (n.path || "").toLowerCase().includes(query) ||
+      (n.type || "").toLowerCase().includes(query) ||
+      (n.why || "").toLowerCase().includes(query)
+    );
+
+    if (matches.length === 0) {
+      answer.hidden = false;
+      answer.innerHTML = `
+        <div class="answer-kicker">NO DIRECT MATCH FOUND</div>
+        <p>No entity in the active snapshot matched "${esc(q)}". Try searching for a specific class or function name.</p>
+      `;
+      return;
+    }
+
+    const first = matches[0];
+    const linked = [...(first.in || []), ...(first.out || [])];
+    answer.hidden = false;
+    answer.innerHTML = `
+      <div class="answer-kicker">AST & GRAPH LOOKUP · NOT AN LLM PREDICTION</div>
+      <h3>${esc(first.name)}</h3>
+      <p>${esc(first.desc)}</p>
+      <div class="answer-source"><span>Source</span><code>${esc(first.path)} (${esc(first.line)})</code></div>
+      <strong class="answer-links-title">Connected Entities (${linked.length})</strong>
+      <div class="answer-links">
+        ${linked.slice(0, 6).map(r => `
+          <button type="button" data-select-node="${esc(r[1])}">
+            <span>${esc(r[0])}</span><b>${esc(getNode(r[1]).name)}</b> ↗
+          </button>
+        `).join("")}
+      </div>
+      <button class="button button-outline button-small answer-open" type="button" data-select-node="${first.id}">Inspect in Knowledge Graph ↗</button>
+    `;
+
+    $$("[data-select-node]", answer).forEach(b => b.addEventListener("click", () => selectNode(b.dataset.selectNode)));
+  });
+
+  $$("[data-suggest-query]").forEach(b => b.addEventListener("click", () => {
+    input.value = b.dataset.suggestQuery;
+    form.requestSubmit();
+  }));
+}
+
+function openUploadDialog() {
+  const dialog = $("#upload-dialog");
+  if (dialog) {
+    const fileInput = $("#zip-file-input") || $("#upload-file-input");
+    const label = $("#selected-file-label") || $("#dropzone-text");
+    const repoName = $("#repo-name-input");
+    const progress = $("#upload-status") || $("#upload-progress");
+    if (fileInput) fileInput.value = "";
+    if (label) label.textContent = "";
+    if (repoName) repoName.value = "";
+    if (progress) { progress.hidden = true; progress.textContent = ""; }
+    dialog.showModal();
+  }
+}
+
+function closeUploadDialog() {
+  const dialog = $("#upload-dialog");
+  if (dialog) dialog.close();
+}
+
+function setupUploadListeners() {
+  const dropzone = $("#upload-dropzone");
+  const fileInput = $("#zip-file-input") || $("#upload-file-input");
+  const cancelBtn = $("#upload-cancel-btn") || $("#upload-cancel");
+  const submitBtn = $("#upload-submit-btn") || $("#upload-submit");
+  const uploadStatus = $("#upload-status") || $("#upload-progress");
+
+  if (dropzone && fileInput) {
+    dropzone.addEventListener("click", () => fileInput.click());
+    dropzone.addEventListener("dragover", e => { e.preventDefault(); dropzone.classList.add("dragover"); });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", e => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      if (e.dataTransfer.files.length) fileInput.files = e.dataTransfer.files;
+      updateDropzoneLabel();
+    });
+    fileInput.addEventListener("change", updateDropzoneLabel);
+  }
+
+  function updateDropzoneLabel() {
+    const text = $("#selected-file-label") || $("#dropzone-text");
+    if (text && fileInput && fileInput.files.length) {
+      text.textContent = `Selected: ${fileInput.files[0].name} (${Math.round(fileInput.files[0].size / 1024)} KB)`;
+    }
+  }
+
+  if (cancelBtn) cancelBtn.addEventListener("click", closeUploadDialog);
+  if (submitBtn) {
+    submitBtn.addEventListener("click", async () => {
+      if (!fileInput || !fileInput.files || !fileInput.files[0]) {
+        notify("Please select a .zip archive first.");
+        return;
+      }
+      const file = fileInput.files[0];
+      const customName = ($("#repo-name-input").value || "").trim();
+      if (uploadStatus) {
+        uploadStatus.hidden = false;
+        uploadStatus.innerHTML = '<div class="spinner" style="display:inline-block;margin-right:6px;"></div> Ingesting and parsing repository...';
+      }
+      submitBtn.disabled = true;
+
+      try {
+        const result = await window.GraphTraceAPI.uploadRepository(file, customName);
+        notify(`Repository uploaded! Extracted ${result.entities_extracted} entities in ${result.files_processed} files.`);
+        closeUploadDialog();
+        await switchSnapshot(result.snapshot_id, result.repository_name || customName || file.name.replace(".zip", ""));
+      } catch (err) {
+        if (uploadStatus) uploadStatus.textContent = `Upload failed: ${err.message}`;
+        notify(`Upload failed: ${err.message}`);
+      } finally {
+        if (uploadStatus) uploadStatus.hidden = true;
+        submitBtn.disabled = false;
+      }
+    });
+  }
+
+  const repoUploadBtn = $("#repo-dialog-upload-btn");
+  if (repoUploadBtn) {
+    repoUploadBtn.addEventListener("click", () => {
+      const rd = $("#repo-dialog");
+      if (rd) rd.close();
+      openUploadDialog();
+    });
+  }
+}
+
+async function openRepoDialog() {
+  const dialog = $("#repo-dialog");
+  if (!dialog) return;
+
+  const listContainer = $("#repo-select-list") || $("#repo-list-container");
+  listContainer.innerHTML = '<div class="spinner" style="margin:2rem auto;"></div><p class="tiny-muted" style="text-align:center;">Fetching repositories from Neo4j...</p>';
+  dialog.showModal();
+
+  try {
+    const repos = await window.GraphTraceAPI.getRepositories();
+    if (!repos || repos.length === 0) {
+      listContainer.innerHTML = '<p class="empty-note">No repositories found. Use "Upload Repository" to ingest your first codebase.</p>';
+      return;
+    }
+
+    listContainer.innerHTML = `
+      <div class="repo-selector-list">
+        ${repos.map(r => `
+          <div class="repo-card" style="border:1px solid var(--border);border-radius:6px;padding:0.75rem;margin-bottom:0.75rem;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong>${esc(r.name)}</strong>
+              <small class="tiny-muted">${new Date(r.created_at).toLocaleDateString()}</small>
+            </div>
+            <p class="tiny-muted" style="margin:0.25rem 0;">ID: ${esc(r.repository_id)}</p>
+            <div style="margin-top:0.5rem;display:flex;gap:0.5rem;" id="snap-list-${r.repository_id}">
+              <button class="button button-outline button-small" data-fetch-snaps="${r.repository_id}" data-repo-name="${esc(r.name)}">View Snapshots</button>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    `;
+
+    $$("[data-fetch-snaps]", listContainer).forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const rId = btn.dataset.fetchSnaps;
+        const rName = btn.dataset.repoName;
+        btn.disabled = true;
+        try {
+          const snaps = await window.GraphTraceAPI.getSnapshots(rId);
+          const snapDiv = $(`#snap-list-${rId}`);
+          snapDiv.innerHTML = snaps.map(s => `
+            <button class="button button-dark button-small" data-select-snap="${s.snapshot_id}" data-repo-name="${esc(rName)}">
+              Load ${s.snapshot_id.slice(0, 8)}... (${new Date(s.created_at).toLocaleTimeString()})
+            </button>
+          `).join("");
+          $$("[data-select-snap]", snapDiv).forEach(sBtn => {
+            sBtn.addEventListener("click", async () => {
+              dialog.close();
+              await switchSnapshot(sBtn.dataset.selectSnap, sBtn.dataset.repoName);
+            });
+          });
+        } catch (err) {
+          notify(`Failed loading snapshots: ${err.message}`);
+          btn.disabled = false;
+        }
+      });
+    });
+  } catch (err) {
+    listContainer.innerHTML = `<p class="empty-note">Error connecting to Neo4j: ${esc(err.message)}</p>`;
+  }
+}
+
+async function runCycleDetection() {
+  if (!activeSnapshotId) {
+    notify("Please upload or select an active repository snapshot first.");
+    return;
+  }
+  notify("Running Tarjan's strongly connected components cycle detection...");
+  try {
+    const report = await window.GraphTraceAPI.detectCycles(activeSnapshotId);
+    const container = $("#cycle-summary-container");
+    if (container) {
+      if (report.has_cycles) {
+        container.innerHTML = `
+          <div class="callout-warning" style="margin-bottom:0.75rem;">
+            <strong>Detected ${report.cycle_count} circular dependency components!</strong>
+          </div>
+          ${report.cycles.slice(0, 5).map((c, idx) => `
+            <div class="list-item">
+              <span class="list-symbol">⟲</span>
+              <div>
+                <strong>Cycle #${idx + 1} (${c.cycle_length} entities)</strong>
+                <p>${c.entities.map(e => esc(e.name || e.id)).join(" → ")}</p>
+              </div>
+            </div>
+          `).join("")}
+        `;
+      } else {
+        container.innerHTML = `
+          <div class="callout-info">
+            <strong>✓ Clean Architecture:</strong> No circular dependencies detected among entities in this snapshot.
+          </div>
+        `;
+      }
+    }
+    notify(`Cycle analysis complete: ${report.cycle_count} cycles found.`);
+  } catch (err) {
+    notify(`Cycle analysis failed: ${err.message}`);
+  }
+}
+
+async function promptPathTraversal() {
+  if (!activeSnapshotId) {
+    notify("Please upload or select a repository snapshot first.");
+    return;
+  }
+  const nodes = getActiveNodes();
+  if (nodes.length < 2) {
+    notify("Need at least 2 entities in graph to trace paths.");
+    return;
+  }
+  const sourceId = selected;
+  const targetId = prompt(`Trace path from ${getNode(sourceId).name} to another entity ID:\n(Available IDs: ${nodes.slice(0, 10).map(n => n.name + " [" + n.id + "]").join(", ")})`);
+  if (!targetId) return;
+
+  try {
+    const pathResult = await window.GraphTraceAPI.findPath(activeSnapshotId, sourceId, targetId.trim());
+    const note = $("#trace-path-note");
+    if (note) {
+      note.hidden = false;
+      if (pathResult.found) {
+        note.innerHTML = `
+          <strong>Found Path (Length ${pathResult.path_length}):</strong><br>
+          ${pathResult.nodes.map(n => esc(n.name || n.id)).join(" → ")}
+        `;
+      } else {
+        note.innerHTML = `<strong>No path found</strong> between ${esc(getNode(sourceId).name)} and ${esc(targetId)}.`;
+      }
+    }
+  } catch (err) {
+    notify(`Path trace failed: ${err.message}`);
+  }
+}
+
+// -------------------------------------------------------------
+// Action Routing & Event Binding
+// -------------------------------------------------------------
+function attach() {
+  $$("[data-select-node]", screen).forEach(b => b.addEventListener("click", () => selectNode(b.dataset.selectNode)));
+  $$("[data-tab]", screen).forEach(b => b.addEventListener("click", () => { tab = b.dataset.tab; render("graph"); }));
+  if (view === "assistant") wireAssistant();
+}
+
+function action(a, b) {
+  if (a === "open-workspace") go((b && b.dataset.view) || "overview");
+  else if (a === "back-home" || a === "home") home();
+  else if (a === "goto-graph") go("graph");
+  else if (a === "goto-architecture") go("architecture");
+  else if (a === "goto-impact") go("impact");
+  else if (a === "goto-setup") go("setup");
+  else if (a === "goto-tours") go("tours");
+  else if (a === "edit-code") go("code");
+  else if (a === "open-upload-modal" || a === "open-upload") openUploadDialog();
+  else if (a === "open-repo-modal" || a === "open-repo-selector") openRepoDialog();
+  else if (a === "run-cycle-detection") runCycleDetection();
+  else if (a === "prompt-path-modal") promptPathTraversal();
+  else if (a === "trace-callers") {
+    if (!activeSnapshotId) { notify("Select an active snapshot first."); return; }
+    window.GraphTraceAPI.getEntityCallers(selected).then(callers => {
+      notify(`Found ${callers.length} callers for ${getNode(selected).name}.`);
+    }).catch(err => notify(err.message));
+  }
+  else if (a === "trace-callees") {
+    if (!activeSnapshotId) { notify("Select an active snapshot first."); return; }
+    window.GraphTraceAPI.getEntityCallees(selected).then(callees => {
+      notify(`Found ${callees.length} callees for ${getNode(selected).name}.`);
+    }).catch(err => notify(err.message));
+  }
+  else if (a === "reset-draft") {
+    draft = baseline;
+    dirty = false;
+    render("code");
+    notify("Draft reset.");
+  }
+  else if (a === "save-draft") {
+    const ed = $("#code-editor");
+    if (ed) {
+      draft = ed.value;
+      baseline = draft;
+      dirty = false;
+      const st = $("#draft-state");
+      if (st) st.textContent = "Draft saved in memory. No repository files modified.";
+      notify("Draft saved to memory session.");
+    }
+  }
+  else if (a === "graph-zoom-in") {
+    graphZoom = Math.min(2.8, graphZoom * 1.15);
+    drawGraph();
+  }
+  else if (a === "graph-zoom-out") {
+    graphZoom = Math.max(0.45, graphZoom / 1.15);
+    drawGraph();
+  }
+  else if (a === "graph-fit") {
+    graphZoom = 1;
+    graphPan = { x: 0, y: 0 };
+    graphRotation = { x: -0.38, y: 0.58 };
+    drawGraph();
+  }
+  else if (a === "graph-labels") {
+    graphShowLabels = !graphShowLabels;
+    render("graph");
+  }
+  else if (a === "graph-fullscreen") {
+    const stage = $("#main-graph");
+    if (stage && stage.requestFullscreen) {
+      stage.requestFullscreen().catch(() => notify("Fullscreen unavailable."));
+    }
+  }
+}
+
+function render(v) {
+  view = v;
+  $$(".side-link[data-view]").forEach(b => b.classList.toggle("active", b.dataset.view === v));
+  const renderers = {
+    overview: overviewPage,
+    graph: graphPage,
+    architecture: architecturePage,
+    impact: impactPage,
+    tests: testsPage,
+    assistant: assistantPage,
+    setup: setupPage,
+    code: codePage,
+    tours: toursPage
+  };
+  screen.innerHTML = (renderers[v] || overviewPage)();
+  attach();
+
+  if (v === "graph") wireGraph();
+  if (v === "overview") requestAnimationFrame(drawMiniGraph);
+  if (v === "code") {
+    const ed = $("#code-editor");
+    if (ed) {
+      ed.addEventListener("input", () => {
+        draft = ed.value;
+        dirty = draft !== baseline;
+        const st = $("#draft-state");
+        if (st) st.textContent = dirty ? "Unsaved in-memory changes." : "No unsaved changes.";
+      });
+    }
+  }
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function go(v) {
+  landing.hidden = true;
+  workspace.hidden = false;
+  render(v);
+  history.replaceState(null, "", location.pathname + location.search + "#workspace-" + v);
+}
+
+function home() {
+  workspace.hidden = true;
+  landing.hidden = false;
+  history.replaceState(null, "", location.pathname + location.search);
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+// -------------------------------------------------------------
+// Global Listeners & App Lifecycle
+// -------------------------------------------------------------
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-action]");
+  if (!b) return;
+  const a = b.dataset.action;
+  if (b.closest("#screen-content")) {
+    action(a, b);
+  } else if (a === "open-workspace") {
+    e.preventDefault();
+    go(b.dataset.view || "overview");
+  } else if (a === "back-home" || a === "home") {
+    e.preventDefault();
+    home();
+  } else if (a === "open-upload-modal" || a === "open-upload") {
+    openUploadDialog();
+  } else if (a === "open-repo-modal" || a === "open-repo-selector") {
+    openRepoDialog();
+  }
+});
+
+$$(".side-link[data-view]").forEach(b => b.addEventListener("click", () => go(b.dataset.view)));
+
+const dismissBtn = $("#dismiss-notice");
+if (dismissBtn) dismissBtn.addEventListener("click", () => { const dn = $("#demo-notice"); if (dn) dn.hidden = true; });
+
+const repoCloseBtn = $("#repo-close");
+if (repoCloseBtn) repoCloseBtn.addEventListener("click", () => { const rd = $("#repo-dialog"); if (rd) rd.close(); });
+
+function search(q) {
+  q = (q || "").trim().toLowerCase();
+  if (!q) return;
+  const nodes = getActiveNodes();
+  const n = nodes.find(x => (x.name + " " + x.path + " " + x.type).toLowerCase().includes(q));
+  if (n) {
+    selectNode(n.id);
+  } else {
+    go("graph");
+    notify(`No entity matched "${q}".`);
+  }
+}
+
+const gSearch = $("#global-search");
+if (gSearch) {
+  gSearch.addEventListener("keydown", e => {
+    if (e.key === "Enter") search(e.currentTarget.value);
+  });
+}
+
+document.addEventListener("keydown", e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    if (workspace.hidden) go("graph");
+    if (gSearch) gSearch.focus();
+  }
+});
+
+function setTheme(theme, persist = true) {
+  const next = theme === "dark" ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", next);
+  if (persist) { try { localStorage.setItem("graphtrace-theme", next); } catch (e) {} }
+  const button = $("#theme-toggle");
+  if (button) {
+    button.innerHTML = next === "dark" ? "<span aria-hidden='true'>☀</span><small>Light</small>" : "<span aria-hidden='true'>◐</span><small>Dark</small>";
+    button.setAttribute("aria-label", next === "dark" ? "Switch to light theme" : "Switch to dark theme");
+    button.title = next === "dark" ? "Switch to light theme" : "Switch to dark theme";
+  }
+  if (view === "graph") requestAnimationFrame(drawGraph);
+  if (view === "overview") requestAnimationFrame(drawMiniGraph);
+}
+
+let preferredTheme = "light";
+try { preferredTheme = localStorage.getItem("graphtrace-theme") || "light"; } catch (e) {}
+setTheme(preferredTheme, false);
+
+const themeToggle = $("#theme-toggle");
+if (themeToggle) themeToggle.addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
+
+document.addEventListener("fullscreenchange", () => {
+  if (view === "graph") requestAnimationFrame(drawGraph);
+});
+
+window.addEventListener("resize", () => {
+  if (view === "graph") requestAnimationFrame(drawGraph);
+  if (view === "overview") requestAnimationFrame(drawMiniGraph);
+});
+
+// Initialize on DOM load
+setupUploadListeners();
+loadLatestOrSampleRepository();
+
+const validViews = ["overview", "graph", "architecture", "impact", "tests", "assistant", "setup", "code", "tours"];
+const hashView = (location.hash || "").replace("#workspace-", "");
+if (validViews.includes(hashView)) go(hashView);
+
+window.GraphTraceApp = {
+  go,
+  selectNode,
+  switchSnapshot,
+  getActiveNodes,
+  getActiveEdges,
+  getState: () => ({ activeRepoId, activeSnapshotId, activeRepoName, backendAvailable, backendStatus })
 };
-const TOURS=[
-{title:"Understand the architecture",time:"3 min",intro:"Build a high-level mental model before opening individual files.",steps:[["Start with entry points","Identify HTTP routes, the main method, scheduled jobs or message listeners."],["Find the boundaries","Follow controller, service, repository and external integration relationships."],["Check configuration","Review dependency injection, security configuration and environment settings."]]},
-{title:"Trace a login request",time:"5 min",intro:"Follow a request from its HTTP endpoint into application logic and out to its response.",steps:[["Enter at POST /api/login","Inspect route mapping and request model."],["Follow the controller method","Open LoginController.login() and inspect its call to the service."],["Inspect dependencies","Follow account lookup, password verification and token creation."],["Verify behaviour","Inspect related tests and compare assertions with the requirement."]]},
-{title:"Explore the authentication service",time:"5 min",intro:"Understand a central business-logic component and how its collaborators shape behaviour.",steps:[["Inspect authenticate()","Read the method body and error paths."],["Check dependencies","Explore the repository, password encoder and token service."],["Find verification evidence","Inspect tests and the relevant requirement."]]},
-{title:"Discover relevant tests",time:"4 min",intro:"Find tests connected to a code component before changing behaviour.",steps:[["Select the changed symbol","Use the graph to locate direct links and callers."],["Review test evidence","Inspect test names and assertions; do not treat a graph link as proof of coverage."],["Run a focused test","Use the build tool's configured test command after checking setup."]]}
-];
-function esc(v){return String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
-function getNode(id){return N.find(n=>n.id===id)||N[0];}
-function notify(msg){toast.textContent=msg;toast.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.classList.remove("show"),3000);}
-function cls(n){return n.kind==="req"?"node-req":n.kind==="method"?"node-method":n.kind==="test"?"node-test":n.kind==="doc"?"node-doc":n.kind==="config"?"node-config":"node-code";}
-function graphSvg(mini){
-const W=760,H=500,pos=new Map(N.map(n=>[n.id,{x:n.x,y:n.y}]));
-if(mini){pos.set("endpoint",{x:75,y:160});pos.set("controller",{x:220,y:160});pos.set("login",{x:355,y:160});pos.set("req",{x:355,y:65});pos.set("security",{x:600,y:105});pos.set("authservice",{x:220,y:285});pos.set("authenticate",{x:370,y:285});pos.set("finduser",{x:550,y:260});pos.set("matches",{x:550,y:355});pos.set("jwt",{x:405,y:385});pos.set("issueToken",{x:405,y:435});pos.set("test",{x:78,y:355});pos.set("docs",{x:225,y:420});}
-const links=E.map(e=>{const a=pos.get(e[0]),b=pos.get(e[1]),dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1,ux=dx/len,uy=dy/len,x1=a.x+ux*22,y1=a.y+uy*22,x2=b.x-ux*22,y2=b.y-uy*22,mx=(x1+x2)/2,my=(y1+y2)/2-(mini?0:10);return '<g class="graph-edges" data-a="'+e[0]+'" data-b="'+e[1]+'"><path d="M'+x1+' '+y1+' Q'+mx+' '+my+' '+x2+' '+y2+'"/><path class="flow" d="M'+x1+' '+y1+' Q'+mx+' '+my+' '+x2+' '+y2+'"/>'+(mini?'':'<text x="'+mx+'" y="'+(my-5)+'" text-anchor="middle">'+esc(e[2])+'</text>')+'</g>';}).join("");
-const gs=N.filter(n=>!mini||n.id!=="issueToken").map(n=>{const p=pos.get(n.id),r=mini?15:(n.id===selected?24:21),name=n.name.length>20?n.name.slice(0,19)+"…":n.name;return '<g class="graph-node '+cls(n)+(n.id===selected?' selected':'')+'" data-node="'+n.id+'" data-kind="'+n.kind+'" tabindex="0" role="button" aria-label="Select '+esc(n.name)+'"><circle class="node-circle" cx="'+p.x+'" cy="'+p.y+'" r="'+r+'"/><text class="node-symbol" x="'+p.x+'" y="'+(p.y+4)+'">'+esc(n.symbol)+'</text><text class="node-name" x="'+p.x+'" y="'+(p.y+r+15)+'">'+esc(name)+'</text><text class="node-type" x="'+p.x+'" y="'+(p.y+r+27)+'">'+esc(n.type)+'</text></g>';}).join("");
-return '<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Interactive software knowledge graph"><defs><pattern id="gtDots-'+(mini?'mini':'full')+'" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".8" fill="#d1dced"/></pattern><marker id="gt-arrow-main" markerWidth="7" markerHeight="7" refX="5.5" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7z" fill="#a9bad3"/></marker></defs><rect width="'+W+'" height="'+H+'" fill="url(#gtDots-'+(mini?'mini':'full')+')"/>'+links+gs+'</svg>';
-}
-function hdr(k,t,d,actions){return '<div class="page-header"><div><div class="page-kicker">'+k+'</div><h1>'+t+'</h1><p>'+d+'</p></div><div class="page-actions">'+(actions||"")+'</div></div>';}
-function btn(text,action,cl){return '<button type="button" class="'+(cl||"button button-outline button-small")+'" data-action="'+action+'">'+text+'</button>';}
-function metricBox(items){return '<div class="metrics">'+items.map(m=>'<div class="metric"><span class="metric-icon">'+m.i+'</span><span class="metric-label">'+m.l+'</span><strong>'+m.n+'</strong><small>'+m.s+'</small></div>').join("")+'</div>';}
-function relations(items){return items.length?items.map(r=>'<div class="relation-row"><span class="relation-type">'+esc(r[0])+'</span><button type="button" class="relation-node" data-select-node="'+r[1]+'">'+esc(getNode(r[1]).name)+'</button></div>').join(""):'<p class="empty-note">No linked artifacts in this sample graph.</p>';}
-function inspectorContent(n){
-if(tab==="code")return '<h4>Source preview</h4><div class="inline-source">'+esc(CODE[n.id]||("// Example view for "+n.name+"\n// Connect your repository to inspect real source."))+'</div><p>Illustrative source only — not retrieved from a connected repository.</p>';
-if(tab==="dependencies")return '<h4>Connected from</h4>'+relations(n.in)+'<h4 class="inspector-spaced">Connects to</h4>'+relations(n.out);
-if(tab==="tests")return '<h4>Related test example</h4>'+relations([["RELATED TEST","test"]])+'<p>A graph link alone does not prove full branch coverage or passing tests.</p>';
-return '<h4>Purpose</h4><p>'+esc(n.desc)+'</p><h4>Why it matters</h4><p>'+esc(n.why)+'</p><h4>Source location</h4><div class="inline-source">'+esc(n.path)+'<br>'+esc(n.line)+'</div><h4 class="inspector-spaced">Relationships</h4><p>'+n.in.length+' incoming · '+n.out.length+' outgoing sample links.</p>';
-}
-function inspector(n){return '<aside class="panel inspector"><div class="inspector-top"><div class="flex-between"><span class="pill">'+esc(n.type)+'</span><span class="tiny-muted">SAMPLE NODE</span></div><h3>'+esc(n.name)+'</h3><div class="inspector-path">'+esc(n.path)+'</div></div><div class="inspector-tabs">'+[["overview","Overview"],["code","Code"],["dependencies","Links"],["tests","Tests"]].map(t=>'<button type="button" data-tab="'+t[0]+'" class="'+(tab===t[0]?"active":"")+'">'+t[1]+'</button>').join("")+'</div><div class="inspector-content">'+inspectorContent(n)+'</div><div class="inspector-actions">'+btn("⌘ Edit code","edit-code","button button-dark button-small")+btn("Analyse impact →","impact-selected","button button-outline button-small")+'</div></aside>';}
-function legend(){return '<div class="graph-legend legend-row"><span><i class="legend-dot req"></i>Requirement</span><span><i class="legend-dot code"></i>Class / code</span><span><i class="legend-dot" style="background:#929ff0"></i>Method</span><span><i class="legend-dot test"></i>Test</span><span><i class="legend-dot docs"></i>Documentation</span></div>';}
-function row(icon,title,desc,tag){return '<div class="list-item"><span class="list-symbol">'+icon+'</span><div><strong>'+esc(title)+'</strong><p>'+esc(desc)+'</p></div><span class="tag">'+esc(tag)+'</span></div>';}
-function overview(){return hdr("WORKSPACE OVERVIEW","Your codebase, understood.","A focused starting point for exploring the sample authentication project.",btn("Explore graph →","goto-graph","button button-dark button-small"))+metricBox([{n:N.length,l:"Graph entities",s:"Nodes in the sample map",i:"⌘"},{n:E.length,l:"Relationships",s:"Recorded evidence links",i:"↗"},{n:N.filter(n=>n.kind==="req"&&E.some(e=>e[0]===n.id&&e[2]==="IMPLEMENTS")).length+"/"+N.filter(n=>n.kind==="req").length,l:"Requirements traced",s:"Mapped in the sample graph",i:"R"},{n:N.filter(n=>n.kind==="test").length,l:"Test artifacts",s:"Linked sample test nodes",i:"✓"},{n:N.filter(n=>n.kind==="doc").length,l:"Documentation",s:"Linked sample documents",i:"▤"}])+'<div class="overview-grid"><section class="panel"><div class="panel-head"><div><h2>Knowledge graph</h2><p>Follow a feature through connected artifacts.</p></div>'+btn("Explore","goto-graph")+'</div><div class="panel-body mini-graph">'+graphSvg(true)+'</div></section><section class="panel"><div class="panel-head"><div><h2>Start your onboarding</h2><p>Build a mental model one step at a time.</p></div></div><div class="panel-body onboarding-list">'+TOURS.map((t,i)=>'<button class="onboarding-item item-button" type="button" data-tour="'+i+'"><span class="step-number">'+(i+1)+'</span><span><strong>'+esc(t.title)+'</strong><small>'+esc(t.intro)+'</small></span><span class="duration">'+t.time+'</span></button>').join("")+'</div></section></div><div class="two-col section-gap"><section class="panel"><div class="panel-head"><div><h3>Traceability gap</h3><p>Example issue to inspect.</p></div>'+btn("Review","goto-traceability")+'</div><div class="panel-body">'+row("↗","REQ-USER-008","No implementation link is present in the example mapping.","Review")+'</div></section><section class="panel"><div class="panel-head"><div><h3>Evidence first</h3><p>Keep explanations grounded.</p></div></div><div class="panel-body body-copy">The graph is intended to store structured project facts and relationships. AI should explain retrieved context, while unsupported relationships remain suggestions rather than verified facts.</div></section></div>';}
-function graphPage(){return hdr("EXPLORE","Knowledge graph","Explore how requirements, code, tests and documentation connect.",btn("Trace request path","trace-path","button button-dark button-small"))+'<div class="graph-layout"><section class="panel graph-panel"><div class="graph-toolbar"><div><h2>Repository relationship map</h2><p>Drag to explore · Select a node to inspect evidence and links.</p></div><div class="toolbar-actions"><select class="filter-select" id="graph-filter" aria-label="Filter node types"><option value="all">All entities</option><option value="code">Classes & methods</option><option value="req">Requirements</option><option value="support">Tests & docs</option></select><select class="filter-select" id="graph-rel-filter" aria-label="Filter relationship types"><option value="all">All relationships</option><option value="CALLS">Calls</option><option value="DECLARES">Declares</option><option value="IMPLEMENTS">Implements</option><option value="TESTS">Tests</option><option value="VERIFIED BY">Verified by</option><option value="CONFIGURES">Configures</option></select></div></div><div class="graph-viewbar"><div class="segmented" role="group" aria-label="Graph view mode"><button type="button" data-graph-mode="2d" class="'+(graphMode==="2d"?"active":"")+'" aria-pressed="'+(graphMode==="2d"?"true":"false")+'">2D map</button><button type="button" data-graph-mode="3d" class="'+(graphMode==="3d"?"active":"")+'" aria-pressed="'+(graphMode==="3d"?"true":"false")+'">3D space</button></div><div class="graph-tools"><button type="button" data-action="graph-zoom-out" title="Zoom out" aria-label="Zoom out">−</button><button type="button" data-action="graph-zoom-in" title="Zoom in" aria-label="Zoom in">＋</button><button type="button" data-action="graph-fit" title="Fit graph" aria-label="Fit graph">Fit</button><button type="button" data-action="graph-labels" title="Toggle labels" aria-label="Toggle labels">'+(graphShowLabels?"Hide labels":"Show labels")+'</button><button type="button" data-action="graph-fullscreen" title="Fullscreen" aria-label="Fullscreen">⛶</button></div></div><div class="graph-canvas graph-stage" id="main-graph"><canvas id="graph-renderer" aria-label="Interactive software knowledge graph. Use pointer to pan, drag nodes in 2D or rotate in 3D, and click a node to inspect it."></canvas><div class="graph-mode-hint">'+(graphMode==="2d"?"2D · Drag nodes to rearrange · Scroll to zoom":"3D · Drag to rotate · Scroll to zoom")+'</div></div>'+legend()+'<div class="graph-statusline"><span><i class="live-dot"></i> Sample graph · '+N.length+' entities · '+E.length+' relationships</span><span>Selection: <b>'+esc(getNode(selected).name)+'</b></span></div><div id="trace-path-note" class="trace-path-note" hidden></div></section>'+inspector(getNode(selected))+'</div>';}
-function architecturePage(){
-const groups=[
-{title:"API & delivery",desc:"External entry points and request boundaries.",ids:["endpoint","controller"]},
-{title:"Application logic",desc:"Core business operations and orchestration.",ids:["login","authservice","authenticate"]},
-{title:"Security & data",desc:"Access policy, account lookup and credential handling.",ids:["security","finduser","matches","jwt","issueToken"]},
-{title:"Verification & evidence",desc:"Requirements, tests and documentation.",ids:["req","req-token","req-password-reset","test","auth-test","jwt-test","docs"]}
-];
-return hdr("EXPLORE","Architecture","Read the system as connected layers, not a pile of files.",btn("Open knowledge graph","goto-graph","button button-dark button-small"))+'<div class="architecture-grid">'+groups.map(g=>'<section class="panel architecture-layer"><div class="panel-head"><div><h2>'+esc(g.title)+'</h2><p>'+esc(g.desc)+'</p></div><span class="layer-count">'+g.ids.length+'</span></div><div class="panel-body architecture-nodes">'+g.ids.map(id=>{const n=getNode(id);return '<button class="architecture-node" type="button" data-select-node="'+id+'"><span class="architecture-kind '+cls(n)+'">'+esc(n.symbol)+'</span><span><strong>'+esc(n.name)+'</strong><small>'+esc(n.type)+' · '+esc(n.path.split("/").pop())+'</small></span><span class="node-open">↗</span></button>';}).join("")+'</div></section>').join("")+'</div><section class="panel section-gap"><div class="panel-head"><div><h2>How the sample system connects</h2><p>Illustrative dependency flow. Select any component to inspect its recorded relationships.</p></div></div><div class="architecture-flow"><span>HTTP entry</span><b>→</b><span>Controller</span><b>→</b><span>Service</span><b>→</b><span>Repository / security</span><b>→</b><span>Token</span></div></section><div class="callout-info">Architecture layers are inferred from the sample graph. A connected repository analyzer should derive these boundaries from source files, imports, configuration and runtime entry points.</div>';
-}
-function docsPage(){
-const docs=[{id:"docs",title:"Authentication.md",path:"docs/Authentication.md",desc:"Explains the authentication flow, service boundaries and token lifecycle.",status:"Linked",links:["authservice","authenticate","req"]},{id:"req",title:"authentication.md",path:"requirements/authentication.md",desc:"Defines the sign-in requirement and expected credential behavior.",status:"Requirement source",links:["login","test"]}];
-return hdr("QUALITY","Documentation","Find the documents that explain how the system is expected to work.",btn("Inspect graph links","goto-graph","button button-dark button-small"))+'<section class="panel"><div class="panel-head"><div><h2>Document library</h2><p>Sample documentation records linked to code and requirements.</p></div><span class="pill">2 sample artifacts</span></div><div class="panel-body doc-list">'+docs.map(d=>'<article class="doc-card"><div class="doc-icon">▤</div><div class="doc-main"><div class="doc-title-row"><strong>'+esc(d.title)+'</strong><span class="status-ok">'+esc(d.status)+'</span></div><code>'+esc(d.path)+'</code><p>'+esc(d.desc)+'</p><div class="doc-links"><span>Linked entities</span>'+d.links.map(id=>'<button type="button" class="text-link" data-select-node="'+id+'">'+esc(getNode(id).name)+'</button>').join("")+'</div></div></article>').join("")+'</div></section><div class="two-col section-gap"><section class="panel"><div class="panel-head"><h3>Documentation checks</h3></div><div class="panel-body">'+row("↗","Code-to-doc mapping","Check whether important modules have an explanatory document.","Review")+row("!","Documentation drift","Compare descriptions against implementation and tests.","Verify")+'</div></section><section class="panel"><div class="panel-head"><h3>Evidence standard</h3></div><div class="panel-body body-copy">A document relationship should include its source location and a reason for the association. A semantic match is a suggestion until reviewed; it is not proof that the documentation is accurate or current.</div></section></div>';
-}
-function assistantPage(){
-return hdr("INTELLIGENCE","Ask about this codebase","Explore the sample graph with evidence-linked answers. This preview is not connected to an LLM.",'<span class="pill">LOCAL SAMPLE GRAPH</span>')+'<div class="assistant-workspace"><section class="panel assistant-compose"><div class="assistant-intro"><span class="assistant-orb">✳</span><div><h2>What are you trying to understand?</h2><p>Ask about a component, dependency or requirement. Answers are derived from the local sample graph.</p></div></div><form id="assistant-workspace-form"><textarea id="assistant-workspace-prompt" rows="3" placeholder="e.g. What calls AuthService.authenticate()?" aria-label="Ask a question about the sample codebase"></textarea><div class="assistant-form-footer"><span>↵ Enter to submit · Sample data only</span><button class="button button-dark button-small" type="submit">Explore answer ↗</button></div></form><div class="suggestion-list"><span>TRY ASKING</span><button type="button" data-suggest-query="What calls authenticate()">What calls authenticate()?</button><button type="button" data-suggest-query="Which requirement is implemented by login()">Trace the login requirement</button><button type="button" data-suggest-query="Which tests are linked to authentication()">Find related tests</button><button type="button" data-suggest-query="What creates the token">How is a token created?</button></div><div id="assistant-workspace-answer" class="assistant-workspace-answer" hidden aria-live="polite"></div></section><aside class="panel assistant-context"><div class="panel-head"><h3>Evidence-first answers</h3></div><div class="panel-body">'+row("1","Find matching entities","Search names, paths and sample symbols.","Step 1")+row("2","Follow recorded edges","Show the relationship labels and connected nodes.","Step 2")+row("3","Inspect the source","Open the node inspector for file and line context.","Step 3")+'<div class="callout-warning">This is deterministic sample-graph lookup, not generative AI. Real AI answers need repository retrieval, citations and uncertainty handling.</div></div></aside></div>';
-}
-function traceability(){const rows=[["REQ-AUTH-001","User login with valid credentials","LoginController · AuthService","LoginTest","Mapped","req"],["REQ-AUTH-002","Issue a token after successful login","JwtService.issueToken()","JwtServiceTest","Mapped","req-token"],["REQ-USER-008","Recover forgotten password","No linked implementation","No linked test","Gap","req-password-reset"]];return hdr("TRACEABILITY","Follow each requirement","See what implements a requirement and where verification evidence should live.",btn("Open graph","goto-graph"))+'<section class="panel"><div class="panel-head"><div><h2>Requirement map</h2><p>Example mappings only; actual relationships need provenance.</p></div><span class="pill">3 example rows</span></div><div class="table-wrap"><table><thead><tr><th>REQUIREMENT</th><th>IMPLEMENTATION</th><th>TEST EVIDENCE</th><th>STATUS</th><th></th></tr></thead><tbody>'+rows.map(r=>'<tr><td><strong>'+r[0]+'</strong><small>'+r[1]+'</small></td><td>'+r[2]+'</td><td>'+r[3]+'</td><td><span class="'+(r[4]==="Mapped"?"status-ok":"status-gap")+'">'+r[4]+'</span></td><td><button class="text-link" type="button" data-select-node="'+r[5]+'">Inspect →</button></td></tr>').join("")+'</tbody></table></div></section><div class="two-col section-gap"><section class="panel"><div class="panel-head"><h3>What status means</h3></div><div class="panel-body">'+row("✓","Mapped","A relationship exists in the sample traceability data.","Example")+row("!","Gap","No example mapping is present. This does not prove code is absent.","Review")+'</div></section><section class="panel"><div class="panel-head"><h3>Evidence to preserve</h3></div><div class="panel-body body-copy">A real traceability record should identify the requirement source, how the mapping was established, the related source symbols and its test evidence. Semantic suggestions should be labelled separately.</div></section></div>';}
-function impact(){return hdr("CHANGE SAFETY","Impact analysis","Inspect connected components and tests before modifying a part of the system.",'<label class="select-label" for="impact-target">Target</label><select id="impact-target" class="filter-select"><option value="authenticate">AuthService.authenticate()</option><option value="issueToken">JwtService.issueToken()</option><option value="controller">LoginController</option><option value="matches">PasswordEncoder.matches()</option></select><button class="button button-dark button-small" data-action="run-impact">Analyse impact →</button>')+'<div id="impact-results">'+metricBox([{n:"3",l:"Direct links",s:"Illustrative traversal",i:"↗"},{n:"5",l:"Potentially related",s:"Needs verification",i:"◎"},{n:"2",l:"Related tests",s:"Sample links",i:"✓"},{n:"2",l:"Requirements",s:"Sample mappings",i:"R"}])+'<div class="two-col"><section class="panel"><div class="panel-head"><div><h2>Connected graph</h2><p>Select a node to inspect its relationships.</p></div></div><div class="panel-body mini-graph">'+graphSvg(true)+'</div></section><section class="panel"><div class="panel-head"><div><h2>Potentially affected</h2><p>Example relationships, not a validated prediction.</p></div></div><div class="panel-body">'+row("⌘","JwtService.issueToken()","Review callers and token behaviour.","Direct link")+row("✓","LoginTest","Inspect successful and failed login assertions.","Test to review")+row("R","REQ-AUTH-001","Confirm intended login behaviour.","Requirement")+row("▤","Authentication.md","Check whether token docs need updating.","Documentation")+'</div></section></div><div class="callout-warning"><strong>Interpretation matters.</strong> Graph reachability identifies recorded relationships; it does not prove every runtime consequence.</div></div>';}
-function toursPage(){const t=TOURS[tourIndex];return hdr("ONBOARDING","Guided code tours","Follow short, structured routes through unfamiliar parts of the repository.")+'<div class="tour-layout"><section class="panel"><div class="panel-head"><div><h2>Choose a tour</h2><p>Pick a question to answer.</p></div></div><div class="panel-body tour-list">'+TOURS.map((x,i)=>'<button type="button" data-tour="'+i+'" class="tour-item '+(i===tourIndex?"active":"")+'"><span class="tour-number">'+(i+1)+'</span><span><strong>'+esc(x.title)+'</strong><small>'+x.time+'</small></span></button>').join("")+'</div></section><section class="panel tour-detail"><div class="page-kicker">TOUR '+String(tourIndex+1).padStart(2,"0")+' · '+t.time.toUpperCase()+'</div><h2>'+esc(t.title)+'</h2><p>'+esc(t.intro)+'</p>'+t.steps.map((s,i)=>'<div class="tour-step"><b>0'+(i+1)+'</b><div><strong>'+esc(s[0])+'</strong><p>'+esc(s[1])+'</p></div></div>').join("")+'<div class="section-gap">'+btn("Open knowledge graph","goto-graph","button button-dark button-small")+' <button class="button button-outline button-small" data-action="next-tour">Next tour →</button></div><p class="tiny-muted">Example tour outline; connected repository data should provide exact paths and source evidence.</p></section></div>';}
-function testsPage(){return hdr("VERIFICATION","Test explorer","Find candidate tests for a code component and inspect their assertions.",btn("Explore graph","goto-graph"))+'<section class="panel"><div class="panel-head"><div><h2>Related test artifacts</h2><p>Sample associations only; no test runner is connected.</p></div><span class="pill">3 examples</span></div><div class="panel-body">'+row("✓","LoginTest","LoginController / login(). Inspect the source and assertions.","Example")+row("✓","AuthServiceTest","AuthService.authenticate(). Verify edge cases.","Example")+row("✓","JwtServiceTest","JwtService.issueToken(). Inspect expiration assertions.","Example")+'</div></section><div class="callout-info"><b>Important:</b> a link to a test file is not proof that a branch is covered or the test passes. Real test-run results should be shown separately.</div>';}
-function setupPage(){const items=[["Check required runtime","Inspect build files and docs for required language and tool versions."],["Install dependencies","Use the repository's configured wrapper or package manager."],["Review local configuration","Locate example environment files and never expose secrets."],["Start required services","Check databases, caches, or other declared dependencies."],["Run the application","Use a verified development command and inspect logs."],["Run a focused test","Choose an existing relevant test before running the full suite."]];return hdr("GET STARTED","Set up your environment","A repository-specific guide should help a developer run the app and reach a passing test.")+'<section class="panel"><div class="panel-head"><div><h2>First-run checklist</h2><p>Generic example steps; a connected repository is needed for exact commands.</p></div><span class="pill">6 steps</span></div><div class="panel-body">'+items.map((r,i)=>'<label class="check-row"><input type="checkbox"><span class="step-number">0'+(i+1)+'</span><span><strong>'+esc(r[0])+'</strong><small>'+esc(r[1])+'</small></span></label>').join("")+'</div></section><div class="callout-warning">Commands should be labelled verified only when found in project files or tested. Setup guides must not reveal secrets.</div>';}
-function codePage(){const n=getNode(selected),code=CODE[n.id]||CODE.authenticate;if(!draft||!dirty){draft=code;baseline=code;dirty=false;}return hdr("CODE WORKSPACE","Edit with context","Review a source draft while preserving the relationship to the selected graph node.",'<span class="pill">LOCAL DRAFT</span>'+btn("Back to graph","goto-graph"))+'<div class="code-workspace"><section class="panel"><div class="panel-head"><div><h2>Selected component</h2><p>'+esc(n.name)+' · '+esc(n.type)+'</p></div></div><div class="panel-body">'+row("⌘",n.name,n.desc,"Selected")+row("↗","Incoming links",n.in.length+" recorded incoming relationships.","Graph")+row("✓","Related tests","Inspect assertions before accepting a change.","Verify")+'<div class="callout-info">This editor keeps an in-memory draft. It does not edit GitHub or a local checkout.</div>'+btn("Inspect dependencies","show-dependencies")+'</div></section><section class="panel editor-panel"><div class="editor-top"><div><strong>'+esc(n.name.replace(/[()]/g,""))+'.java</strong><small>'+esc(n.path)+'</small></div><div class="page-actions"><button class="button button-outline button-small" data-action="reset-draft">Reset</button><button class="button button-dark button-small" data-action="save-draft">Save draft</button></div></div><textarea class="editor-area" id="code-editor" spellcheck="false" aria-label="Editable sample source code">'+esc(draft)+'</textarea><div class="editor-note" id="draft-state">Local draft only · No repository write access is connected.</div><div class="editor-bottom">'+btn("Ask AI about this code","ask-ai")+btn("Review impact →","impact-selected")+'</div></section></div>';}
-function render(v){
-view=v;$$(".side-link[data-view]").forEach(b=>b.classList.toggle("active",b.dataset.view===v));
-const renderers={overview,graph:graphPage,architecture:architecturePage,traceability,impact,tours:toursPage,tests:testsPage,docs:docsPage,assistant:assistantPage,setup:setupPage,code:codePage};
-screen.innerHTML=(renderers[v]||overview)();attach();
-if(v==="graph")wireGraph();
-if(v==="overview"||v==="impact")wireMiniGraph();
-if(v==="code")wireEditor();
-if(v==="setup")$$(".check-row input").forEach(b=>b.addEventListener("change",()=>b.closest(".check-row").classList.toggle("checked",b.checked)));
-window.scrollTo({top:0,behavior:"smooth"});
-}
-function go(v){landing.hidden=true;workspace.hidden=false;render(v);history.replaceState(null,"",location.pathname+location.search+"#workspace-"+v);}
-function home(){workspace.hidden=true;landing.hidden=false;history.replaceState(null,"",location.pathname+location.search);window.scrollTo({top:0,behavior:"smooth"});}
-function selectNode(id){if(!N.some(n=>n.id===id))return;selected=id;tab="overview";go("graph");}
-function attach(){
-$$("[data-select-node]",screen).forEach(b=>b.addEventListener("click",()=>selectNode(b.dataset.selectNode)));
-$$("[data-tour]",screen).forEach(b=>b.addEventListener("click",()=>{tourIndex=Number(b.dataset.tour)||0;go("tours");}));
-$$("[data-tab]",screen).forEach(b=>b.addEventListener("click",()=>{tab=b.dataset.tab;render("graph");}));
-if(view==="assistant")wireAssistant();
-}
-function initGraphPositions(){
-if(graphPositions)return;
-graphPositions=N.map((n,i)=>({id:n.id,x:54+n.x*1.2,y:42+n.y*1.2,z:n.kind==="req"?190:n.kind==="test"?-220:n.kind==="doc"?-285:n.kind==="config"?135:((i%3)-1)*85,ax:54+n.x*1.2,ay:42+n.y*1.2}));
-for(let step=0;step<150;step++){
-const forces=N.map(()=>({x:0,y:0}));
-for(let i=0;i<N.length;i++)for(let j=i+1;j<N.length;j++){
-const a=graphPositions[i],b=graphPositions[j],dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||.01;
-if(d<132){const push=(132-d)*.018,fx=dx/d*push,fy=dy/d*push;forces[i].x-=fx;forces[i].y-=fy;forces[j].x+=fx;forces[j].y+=fy;}
-}
-E.forEach(e=>{const i=N.findIndex(n=>n.id===e[0]),j=N.findIndex(n=>n.id===e[1]);if(i<0||j<0)return;const a=graphPositions[i],b=graphPositions[j],dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||.01,delta=d-174,force=delta*.0017,fx=dx/d*force,fy=dy/d*force;forces[i].x+=fx;forces[i].y+=fy;forces[j].x-=fx;forces[j].y-=fy;});
-graphPositions.forEach((p,i)=>{p.x+=(forces[i].x+(p.ax-p.x)*.012);p.y+=(forces[i].y+(p.ay-p.y)*.012);p.x=Math.max(48,Math.min(852,p.x));p.y=Math.max(48,Math.min(548,p.y));});
-}
-}
-function graphNodeVisible(n){return filter==="all"||(filter==="code"&&["code","method","config"].includes(n.kind))||(filter==="req"&&n.kind==="req")||(filter==="support"&&["test","doc"].includes(n.kind));}
-function graphEdgeVisible(e){return graphRelFilter==="all"||e[2]===graphRelFilter;}
-function graphProject(p,w,h){
-const scale=Math.min(w/920,h/620)*graphZoom;
-if(graphMode==="2d")return{x:w/2+(p.x-450)*scale+graphPan.x,y:h/2+(p.y-290)*scale+graphPan.y,depth:0,scale};
-const cy=Math.cos(graphRotation.y),sy=Math.sin(graphRotation.y),cx=Math.cos(graphRotation.x),sx=Math.sin(graphRotation.x);
-const x=p.x-450,y=p.y-290,z=p.z;
-const xr=x*cy+z*sy,zr=-x*sy+z*cy,yr=y*cx-zr*sx,depth=y*sx+zr*cx,perspective=820/(820+depth);
-return{x:w/2+xr*scale*perspective+graphPan.x,y:h/2+yr*scale*perspective+graphPan.y,depth,scale};
-}
-function drawGraph(){
-const canvas=$("#graph-renderer");if(!canvas)return;
-const rect=canvas.getBoundingClientRect(),w=Math.max(320,rect.width),h=Math.max(360,rect.height),dpr=Math.min(window.devicePixelRatio||1,2);
-canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);
-const ctx=canvas.getContext("2d");ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
-const css=getComputedStyle(document.documentElement),bg=css.getPropertyValue("--graph-bg").trim()||"#f8fafc",grid=css.getPropertyValue("--graph-grid").trim()||"rgba(110,130,160,.16)",edge=css.getPropertyValue("--graph-edge").trim()||"#aebbd0",text=css.getPropertyValue("--graph-text").trim()||"#26364d",muted=css.getPropertyValue("--graph-muted").trim()||"#8190a5";
-ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);
-ctx.save();ctx.strokeStyle=grid;ctx.lineWidth=1;const step=28;for(let x=(w%step)/2;x<w;x+=step){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke();}for(let y=(h%step)/2;y<h;y+=step){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}ctx.restore();
-initGraphPositions();
-const points=graphPositions.map(p=>({id:p.id,p,screen:graphProject(p,w,h),node:getNode(p.id)}));
-graphNodeScreenPoints=points;
-const selectedNode=getNode(selected),neighbors=new Set([...(selectedNode.in||[]),...(selectedNode.out||[])].map(r=>r[1]));
-const pointById=new Map(points.map(p=>[p.id,p]));
-E.filter(graphEdgeVisible).forEach(e=>{
-const a=pointById.get(e[0]),b=pointById.get(e[1]);if(!a||!b||!graphNodeVisible(a.node)||!graphNodeVisible(b.node))return;
-const active=e[0]===selected||e[1]===selected||e[0]===graphHover||e[1]===graphHover;
-ctx.beginPath();ctx.moveTo(a.screen.x,a.screen.y);ctx.lineTo(b.screen.x,b.screen.y);
-ctx.strokeStyle=active?"#4b9bd8":edge;ctx.globalAlpha=active?.95:.58;ctx.lineWidth=active?2.1:1.25;ctx.stroke();ctx.globalAlpha=1;
-if(active&&graphZoom>.9){ctx.font="600 9px 'IBM Plex Mono',monospace";ctx.fillStyle=muted;ctx.textAlign="center";ctx.fillText(e[2],(a.screen.x+b.screen.x)/2,(a.screen.y+b.screen.y)/2-6);}
-});
-points.filter(p=>graphNodeVisible(p.node)).sort((a,b)=>a.screen.depth-b.screen.depth).forEach(({id,p,screen:s,node:n})=>{
-const isSelected=id===selected,isNeighbor=neighbors.has(id),isHover=id===graphHover;
-const color=n.kind==="req"?"#c77be9":n.kind==="test"?"#2bb889":n.kind==="doc"?"#e2a93b":n.kind==="config"?"#9a91e8":n.kind==="method"?"#59a7ed":"#4c87d9";
-const radius=(isSelected?12:9)*(graphMode==="3d"?Math.max(.7,Math.min(1.35,820/(820+s.depth))):1);
-ctx.save();ctx.globalAlpha=(isSelected||isNeighbor||isHover)?1:.9;
-if(isSelected||isHover){ctx.beginPath();ctx.arc(s.x,s.y,radius+7,0,Math.PI*2);ctx.fillStyle=isSelected?"rgba(66,153,225,.18)":"rgba(120,150,190,.13)";ctx.fill();}
-ctx.beginPath();ctx.arc(s.x,s.y,radius,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();ctx.lineWidth=isSelected?2.5:1.2;ctx.strokeStyle=isSelected?"#ffffff":"rgba(255,255,255,.8)";ctx.stroke();
-ctx.font="700 9px 'IBM Plex Mono',monospace";ctx.fillStyle="#ffffff";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(n.symbol,s.x,s.y+.5);
-const show=graphShowLabels&&(graphZoom>.76||isSelected||isNeighbor||isHover);
-if(show){ctx.globalAlpha=(isSelected||isNeighbor||isHover)?1:.88;ctx.font=(isSelected?"600 11px":"500 10px")+"'IBM Plex Mono',monospace";ctx.textAlign="center";ctx.textBaseline="top";const label=n.name.length>26?n.name.slice(0,24)+"…":n.name;ctx.fillStyle=text;ctx.fillText(label,s.x,s.y+radius+5);if(isSelected||isHover){ctx.font="500 8px 'IBM Plex Sans',sans-serif";ctx.fillStyle=muted;ctx.fillText(n.type,s.x,s.y+radius+18);}}
-ctx.restore();
-});
-}
-function wireGraph(){
-const stage=$("#main-graph"),canvas=$("#graph-renderer");if(!stage||!canvas)return;
-const redraw=()=>drawGraph();requestAnimationFrame(redraw);
-const f=$("#graph-filter"),rf=$("#graph-rel-filter");f.value=filter;rf.value=graphRelFilter;
-f.addEventListener("change",()=>{filter=f.value;drawGraph();});
-rf.addEventListener("change",()=>{graphRelFilter=rf.value;drawGraph();});
-$$("[data-graph-mode]").forEach(b=>b.addEventListener("click",()=>{graphMode=b.dataset.graphMode;graphPan={x:0,y:0};render("graph");}));
-let drag=null,moved=false;
-function localPoint(e){const r=canvas.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};}
-function nearest(pt){let best=null,dist=Infinity;graphNodeScreenPoints.forEach(v=>{if(!graphNodeVisible(v.node))return;const d=Math.hypot(v.screen.x-pt.x,v.screen.y-pt.y);if(d<Math.max(18,28*graphZoom)&&d<dist){best=v;dist=d;}});return best;}
-canvas.addEventListener("pointerdown",e=>{const pt=localPoint(e),hit=nearest(pt);canvas.setPointerCapture(e.pointerId);moved=false;drag={start:pt,last:pt,node:graphMode==="2d"&&hit?hit.id:null,hit:hit&&hit.id};canvas.classList.add("dragging");});
-canvas.addEventListener("pointermove",e=>{const pt=localPoint(e);if(!drag){const hit=nearest(pt),next=hit?hit.id:null;if(next!==graphHover){graphHover=next;drawGraph();}canvas.style.cursor=hit?"pointer":"grab";return;}const dx=pt.x-drag.last.x,dy=pt.y-drag.last.y;if(Math.hypot(pt.x-drag.start.x,pt.y-drag.start.y)>4)moved=true;if(graphMode==="3d"){graphRotation.y+=dx*.008;graphRotation.x=Math.max(-1.25,Math.min(1.25,graphRotation.x+dy*.008));}else if(drag.node){const pos=graphPositions.find(p=>p.id===drag.node),scale=Math.min(canvas.clientWidth/920,canvas.clientHeight/620)*graphZoom;if(pos&&scale){pos.x+=dx/scale;pos.y+=dy/scale;}}else{graphPan.x+=dx;graphPan.y+=dy;}drag.last=pt;drawGraph();});
-function finish(){if(!drag)return;const hit=drag.hit,wasMoved=moved;drag=null;canvas.classList.remove("dragging");if(!wasMoved&&hit){selected=hit;tab="overview";render("graph");}else drawGraph();}
-canvas.addEventListener("pointerup",finish);canvas.addEventListener("pointercancel",finish);
-canvas.addEventListener("pointerleave",()=>{if(!drag){graphHover=null;drawGraph();}});
-canvas.addEventListener("wheel",e=>{e.preventDefault();graphZoom=Math.max(.55,Math.min(2.4,graphZoom*(e.deltaY<0?1.12:.89)));drawGraph();},{passive:false});
-canvas.addEventListener("dblclick",()=>{graphZoom=1;graphPan={x:0,y:0};graphRotation={x:-.38,y:.58};drawGraph();});
-}
-function applyFilter(g){const visible=id=>{const n=getNode(id);return filter==="all"||(filter==="code"&&["code","method","config"].includes(n.kind))||(filter==="req"&&n.kind==="req")||(filter==="support"&&["test","doc"].includes(n.kind));};$$("[data-node]",g).forEach(el=>el.style.display=visible(el.dataset.node)?"":"none");$$(".graph-edges",g).forEach(el=>el.style.display=visible(el.dataset.a)&&visible(el.dataset.b)?"":"none");}
-function wireMiniGraph(){$$(".mini-graph [data-node]").forEach(el=>{const pick=()=>selectNode(el.dataset.node);el.addEventListener("click",pick);el.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();pick();}});});}
-function wireEditor(){const ed=$("#code-editor");if(!ed)return;ed.addEventListener("input",()=>{draft=ed.value;dirty=draft!==baseline;$("#draft-state").textContent=dirty?"Unsaved local draft changes · Not written to repository.":"No unsaved changes · Local draft only.";});}
-function wireAssistant(){
-const form=$("#assistant-workspace-form"),input=$("#assistant-workspace-prompt"),answer=$("#assistant-workspace-answer");if(!form||!input||!answer)return;
-form.addEventListener("submit",e=>{e.preventDefault();const q=input.value.trim();if(!q){notify("Enter a question to explore the sample graph.");return;}
-const tokens=q.toLowerCase().replace(/[^a-z0-9_./()-]/g," ").split(/\s+/).filter(t=>t.length>2&&!["what","which","where","does","this","that","with","from","calls","show","find","about","the","are","how"].includes(t));
-const ranked=N.map(n=>({n,score:tokens.reduce((s,t)=>s+((n.name+" "+n.path+" "+n.sample+" "+n.desc).toLowerCase().includes(t)?(n.name.toLowerCase().includes(t)?3:1):0),0)})).sort((a,b)=>b.score-a.score);
-const match=ranked[0]&&ranked[0].score>0?ranked[0].n:null;
-if(!match){answer.hidden=false;answer.innerHTML='<div class="answer-kicker">NO DIRECT SAMPLE MATCH</div><p>Try a symbol such as <code>authenticate()</code>, <code>LoginController</code>, <code>JwtService</code> or a requirement ID.</p>';return;}
-const linked=[...match.in,...match.out],unique=[...new Map(linked.map(r=>[r[1],r])).values()];
-answer.hidden=false;answer.innerHTML='<div class="answer-kicker">SAMPLE GRAPH EVIDENCE · NOT AN LLM RESPONSE</div><h3>'+esc(match.name)+'</h3><p>'+esc(match.desc)+'</p><div class="answer-source"><span>Source</span><code>'+esc(match.path)+' · '+esc(match.line)+'</code></div><strong class="answer-links-title">Recorded relationships</strong>'+(unique.length?'<div class="answer-links">'+unique.map(r=>'<button type="button" data-select-node="'+esc(r[1])+'"><span>'+esc(r[0])+'</span><b>'+esc(getNode(r[1]).name)+'</b> ↗</button>').join("")+'</div>':'<p>No connected entities are recorded for this sample node.</p>')+'<button class="button button-outline button-small answer-open" type="button" data-select-node="'+match.id+'">Open in graph inspector ↗</button>';
-$$("[data-select-node]",answer).forEach(b=>b.addEventListener("click",()=>selectNode(b.dataset.selectNode)));
-});
-$$("[data-suggest-query]").forEach(b=>b.addEventListener("click",()=>{input.value=b.dataset.suggestQuery;form.requestSubmit();}));
-}
-function action(a,b){
-if(a==="open-workspace")go((b&&b.dataset.view)||"overview");
-else if(a==="back-home"||a==="home"){home();}
-else if(a==="goto-graph")go("graph");
-else if(a==="goto-traceability")go("traceability");
-else if(a==="goto-impact"||a==="impact-selected")go("impact");
-else if(a==="goto-setup")go("setup");
-else if(a==="goto-tours")go("tours");
-else if(a==="edit-code")go("code");
-else if(a==="trace-path"){go("graph");const n=$("#trace-path-note");n.hidden=false;n.innerHTML="<strong>Illustrative request path</strong><br>POST /api/login → LoginController → login() → AuthService.authenticate() → account lookup / password check → token creation.<br><span>Confirm the exact order and branches in connected source.</span>";}
-else if(a==="reset-graph"){selected="authenticate";filter="all";tab="overview";render("graph");}
-else if(a==="show-dependencies"){tab="dependencies";go("graph");}
-else if(a==="next-tour"){tourIndex=(tourIndex+1)%TOURS.length;go("tours");}
-else if(a==="run-impact")runImpact();
-else if(a==="reset-draft"){draft=CODE[getNode(selected).id]||CODE.authenticate;baseline=draft;dirty=false;render("code");notify("Draft reset to sample source.");}
-else if(a==="save-draft"){const ed=$("#code-editor");if(ed){draft=ed.value;baseline=draft;dirty=false;$("#draft-state").textContent="Draft saved in this page session only · No repository was changed.";notify("Local draft updated. No repository files were changed.");}}
-else if(a==="ask-ai"){const d=$("#assistant-dialog");if(d&&!d.open)d.showModal();}
-else if(a==="graph-zoom-in"){graphZoom=Math.min(2.4,graphZoom*1.15);drawGraph();}
-else if(a==="graph-zoom-out"){graphZoom=Math.max(.55,graphZoom/1.15);drawGraph();}
-else if(a==="graph-fit"){graphZoom=1;graphPan={x:0,y:0};graphRotation={x:-.18,y:.35};drawGraph();}
-else if(a==="graph-labels"){graphShowLabels=!graphShowLabels;render("graph");}
-else if(a==="graph-fullscreen"){const stage=$("#main-graph");if(stage&&stage.requestFullscreen)stage.requestFullscreen().catch(()=>notify("Fullscreen is unavailable in this browser."));}
-}
-function runImpact(){const s=$("#impact-target"),n=getNode(s?s.value:"authenticate"),result=$("#impact-results");result.innerHTML='<div class="callout-info"><strong>Sample analysis for '+esc(n.name)+'</strong><br>'+new Set(n.in.concat(n.out).map(x=>x[1])).size+' direct links in this illustrative graph. This is graph navigation, not a validated runtime-impact prediction.</div><div class="two-col section-gap"><section class="panel"><div class="panel-head"><div><h2>Recorded relationships</h2><p>Inspect the reason for each connection.</p></div></div><div class="panel-body">'+relations(n.in.concat(n.out))+'</div></section><section class="panel"><div class="panel-head"><div><h2>Review checklist</h2><p>Confirm before modifying code.</p></div></div><div class="panel-body">'+row("1","Read source","Check implementation and call sites.","Required")+row("2","Review tests","Inspect assertions and run related tests.","Verify")+row("3","Check requirements/docs","Confirm intended behaviour and update documentation.","Review")+'</div></section></div><div class="callout-warning"><strong>Limitations:</strong> graph reachability shows recorded links, not every runtime consequence. This frontend does not execute static analysis or tests.</div>';$$("[data-select-node]",result).forEach(b=>b.addEventListener("click",()=>selectNode(b.dataset.selectNode)));}
-document.addEventListener("click",e=>{const b=e.target.closest("[data-action]");if(!b)return;const a=b.dataset.action;if(b.closest("#screen-content"))action(a,b);else if(a==="open-workspace"){e.preventDefault();go(b.dataset.view||"overview");}else if(a==="back-home"||a==="home"){e.preventDefault();home();}});
-$$(".side-link[data-view]").forEach(b=>b.addEventListener("click",()=>go(b.dataset.view)));
-$("#dismiss-notice").addEventListener("click",()=>$("#demo-notice").hidden=true);
-function search(q){q=(q||"").trim().toLowerCase();if(!q)return;const n=N.find(n=>(n.name+" "+n.path+" "+n.type+" "+n.sample).toLowerCase().includes(q));if(n)selectNode(n.id);else{go("graph");notify("No sample node matched. A connected version would search extracted symbols and files.");}}
-$("#global-search").addEventListener("keydown",e=>{if(e.key==="Enter")search(e.currentTarget.value);});
-document.addEventListener("keydown",e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){e.preventDefault();if(workspace.hidden)go("graph");$("#global-search").focus();}});
-const dialog=$("#assistant-dialog");
-$("#assistant-submit").addEventListener("click",e=>{e.preventDefault();const q=$("#assistant-prompt").value.trim(),ans=$("#assistant-answer");ans.hidden=false;ans.textContent=q?("Demo response to: "+q+"\n\nThis preview is not connected to repository retrieval or an LLM. In the integrated product, answers should cite source locations, relevant graph relationships and tests, and label unsupported conclusions."):"Enter a question first.";});
-function setTheme(theme,persist=true){
-const next=theme==="dark"?"dark":"light";document.documentElement.setAttribute("data-theme",next);
-if(persist){try{localStorage.setItem("graphtrace-theme",next);}catch(e){}}
-const button=$("#theme-toggle");if(button){button.innerHTML=next==="dark"?"<span aria-hidden='true'>☀</span><small>Light</small>":"<span aria-hidden='true'>◐</span><small>Dark</small>";button.setAttribute("aria-label",next==="dark"?"Switch to light theme":"Switch to dark theme");button.title=next==="dark"?"Switch to light theme":"Switch to dark theme";}
-const meta=$('meta[name="theme-color"]');if(meta)meta.content=next==="dark"?"#10151d":"#f7f9fd";
-if(view==="graph")requestAnimationFrame(drawGraph);
-}
-let preferredTheme="light";try{preferredTheme=localStorage.getItem("graphtrace-theme")||"light";}catch(e){}
-setTheme(preferredTheme,false);
-const themeToggle=$("#theme-toggle");if(themeToggle)themeToggle.addEventListener("click",()=>setTheme(document.documentElement.dataset.theme==="dark"?"light":"dark"));
-document.addEventListener("fullscreenchange",()=>requestAnimationFrame(drawGraph));
-window.addEventListener("resize",()=>{if(view==="graph")requestAnimationFrame(drawGraph);});
-const validViews=["overview","graph","architecture","traceability","impact","tours","tests","docs","assistant","setup","code"];
-const hashView=(location.hash||"").replace("#workspace-","");
-if(validViews.includes(hashView))go(hashView);
-window.GraphTracePreview={go,selectNode,nodes:N};
+
 })();

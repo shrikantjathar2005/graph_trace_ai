@@ -143,6 +143,16 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
 - Centralized structured logging.
 - File system helpers, temporary snapshot storage, and security sanitization (detecting secrets/keys).
 
+### 2.9 Presentation & Frontend Integration Layer (`public/`)
+- Pure zero-cost vanilla HTML5, CSS3, and modern JavaScript (`public/index.html`, `public/styles.css`, `public/api.js`, `public/app.js`).
+- Served directly by FastAPI via Starlette's `StaticFiles(directory=..., html=True)` mounted at `/` as a fallback following all `/api/v1` routes.
+- **REST Client Module (`public/api.js`)**:
+  - Implements `window.GraphTraceAPI` encapsulating all 14 backend REST API endpoints with robust network error handling.
+- **Application Controller & Canvas Visualizer (`public/app.js`)**:
+  - Implements `window.GraphTraceApp` orchestrating repository upload modal, repository/snapshot selector, active snapshot synchronization, and entity inspection.
+  - Interactive HTML5 Canvas rendering dual-mode 2D force-directed layout and 3D orthographic projection without external rendering libraries.
+  - Honest UX labeling: clearly distinguishes deterministic AST/Neo4j graph intelligence from upcoming Milestone 3 features (GraphRAG LLM synthesis and dynamic test runner execution).
+
 ---
 
 ## 3. Team Member Division of Responsibilities

@@ -156,3 +156,35 @@ class GraphMetrics(BaseModel):
     relationship_counts: Dict[str, int]
     total_nodes: int
     total_relationships: int
+
+
+class GraphEdgeItem(BaseModel):
+    """
+    Edge item within a snapshot graph response.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    source_id: str
+    target_id: str
+    type: str
+    source_file: Optional[str] = None
+    start_line: Optional[int] = None
+    end_line: Optional[int] = None
+    start_column: Optional[int] = None
+    end_column: Optional[int] = None
+    relationship_nature: str = "deterministic"
+    confidence: float = 1.0
+
+
+class SnapshotGraphData(BaseModel):
+    """
+    Combined container of nodes and edges representing a snapshot graph.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    snapshot_id: str
+    nodes: List[EntityGraphNode]
+    edges: List[GraphEdgeItem]
+    total_nodes: int
+    total_edges: int

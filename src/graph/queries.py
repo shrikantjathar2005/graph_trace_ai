@@ -223,10 +223,10 @@ GET_ENTITY_BY_ID = """
 MATCH (n {id: $entity_id})
 WHERE (n:SourceFile OR n:Module OR n:Class OR n:Function OR n:Method)
 RETURN n.id AS id,
-       n.name AS name,
+       coalesce(n.name, n.path, n.id) AS name,
        n.qualified_name AS qualified_name,
        labels(n)[0] AS type,
-       n.file_path AS file_path,
+       coalesce(n.file_path, n.path) AS file_path,
        n.start_line AS start_line,
        n.end_line AS end_line,
        n.symbol_key AS symbol_key,
@@ -241,19 +241,19 @@ MATCH (n)
 WHERE (n:SourceFile OR n:Module OR n:Class OR n:Function OR n:Method)
   AND n.snapshot_id = s.id
   AND ($entity_type IS NULL OR labels(n)[0] = $entity_type)
-  AND ($file_path IS NULL OR n.file_path CONTAINS $file_path)
-  AND ($query IS NULL OR toLower(n.name) CONTAINS toLower($query) OR toLower(coalesce(n.qualified_name, '')) CONTAINS toLower($query))
+  AND ($file_path IS NULL OR coalesce(n.file_path, n.path) CONTAINS $file_path)
+  AND ($query IS NULL OR toLower(coalesce(n.name, n.path, '')) CONTAINS toLower($query) OR toLower(coalesce(n.qualified_name, '')) CONTAINS toLower($query))
 RETURN n.id AS id,
-       n.name AS name,
+       coalesce(n.name, n.path, n.id) AS name,
        n.qualified_name AS qualified_name,
        labels(n)[0] AS type,
-       n.file_path AS file_path,
+       coalesce(n.file_path, n.path) AS file_path,
        n.start_line AS start_line,
        n.end_line AS end_line,
        n.symbol_key AS symbol_key,
        n.snapshot_id AS snapshot_id,
        n.docstring AS docstring
-ORDER BY n.name ASC
+ORDER BY name ASC
 SKIP $skip
 LIMIT $limit
 """
@@ -264,7 +264,45 @@ MATCH (n)
 WHERE (n:SourceFile OR n:Module OR n:Class OR n:Function OR n:Method)
   AND n.snapshot_id = s.id
   AND ($entity_type IS NULL OR labels(n)[0] = $entity_type)
-  AND ($file_path IS NULL OR n.file_path CONTAINS $file_path)
-  AND ($query IS NULL OR toLower(n.name) CONTAINS toLower($query) OR toLower(coalesce(n.qualified_name, '')) CONTAINS toLower($query))
+  AND ($file_path IS NULL OR coalesce(n.file_path, n.path) CONTAINS $file_path)
+  AND ($query IS NULL OR toLower(coalesce(n.name, n.path, '')) CONTAINS toLower($query) OR toLower(coalesce(n.qualified_name, '')) CONTAINS toLower($query))
 RETURN count(n) AS total
+"""
+
+GET_SNAPSHOT_GRAPH = """
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+WITH s
+MATCH (n)
+WHERE n.snapshot_id = s.id AND (n:SourceFile OR n:Module OR n:Class OR n:Function OR n:Method)
+WITH s, n LIMIT $node_limit
+WITH s, collect(n) AS nodes
+OPTIONAL MATCH (src)-[r]->(tgt)
+WHERE r.snapshot_id = s.id AND src IN nodes AND tgt IN nodes
+WITH nodes, collect(CASE WHEN r IS NOT NULL THEN {
+    id: r.id,
+    source_id: src.id,
+    target_id: tgt.id,
+    type: type(r),
+    source_file: r.source_file,
+    start_line: r.start_line,
+    end_line: r.end_line,
+    start_column: r.start_column,
+    end_column: r.end_column,
+    relationship_nature: coalesce(r.relationship_nature, 'deterministic'),
+    confidence: coalesce(r.confidence, 1.0)
+} END) AS raw_rels
+RETURN size(nodes) AS node_count,
+       [node IN nodes | {
+           id: node.id,
+           name: coalesce(node.name, node.path, node.id),
+           qualified_name: node.qualified_name,
+           type: labels(node)[0],
+           file_path: coalesce(node.file_path, node.path),
+           start_line: node.start_line,
+           end_line: node.end_line,
+           symbol_key: node.symbol_key,
+           snapshot_id: node.snapshot_id,
+           docstring: node.docstring
+       }] AS nodes,
+       [rel IN raw_rels WHERE rel IS NOT NULL][0..$edge_limit] AS relationships
 """

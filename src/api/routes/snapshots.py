@@ -12,7 +12,10 @@ from src.graph.graph_reader import GraphReader
 from src.api.dependencies import get_graph_reader
 from src.api.schemas.response import (
     EntityDetailResponse,
+    GraphEdgeResponse,
+    GraphNodeResponse,
     PaginatedEntitiesResponse,
+    SnapshotGraphResponse,
     SnapshotMetricsResponse,
 )
 
@@ -116,4 +119,92 @@ def get_snapshot_entities(
         skip=skip,
         limit=limit,
         items=items,
+    )
+
+
+@router.get(
+    "/{snapshot_id}/graph",
+    response_model=SnapshotGraphResponse,
+    summary="Get complete bounded snapshot graph for visualization",
+    description="Returns nodes and relationships together with evidentiary metadata for interactive graph canvases.",
+)
+def get_snapshot_graph(
+    snapshot_id: str,
+    node_limit: int = Query(500, ge=1, le=1000, description="Max entity nodes to return (1-1000)"),
+    edge_limit: int = Query(1000, ge=1, le=2000, description="Max relationships to return (1-2000)"),
+    reader: GraphReader = Depends(get_graph_reader),
+) -> SnapshotGraphResponse:
+    """
+    Retrieve bounded connected graph for a completed snapshot.
+
+    Purpose:
+        Provide graph nodes and interconnecting edges in a single payload for canvas visualization.
+    Arguments:
+        snapshot_id: Target snapshot identifier.
+        node_limit: Maximum nodes to return.
+        edge_limit: Maximum edges to return.
+        reader: Injected GraphReader instance.
+    Return Value:
+        SnapshotGraphResponse with nodes and edges.
+    Exceptions Raised:
+        HTTPException 404: If snapshot is not found or not completed.
+    """
+    snapshot = reader.get_snapshot(snapshot_id)
+    if not snapshot:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Snapshot '{snapshot_id}' not found.",
+        )
+
+    graph_data = reader.get_snapshot_graph(
+        snapshot_id=snapshot_id,
+        node_limit=node_limit,
+        edge_limit=edge_limit,
+    )
+
+    if graph_data is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Snapshot '{snapshot_id}' has no completed graph data.",
+        )
+
+    nodes = [
+        GraphNodeResponse(
+            id=n.id,
+            name=n.name,
+            qualified_name=n.qualified_name,
+            type=n.label,
+            file_path=n.file_path,
+            start_line=n.start_line,
+            end_line=n.end_line,
+            symbol_key=n.symbol_key,
+            snapshot_id=n.snapshot_id,
+            docstring=n.docstring,
+        )
+        for n in graph_data.nodes
+    ]
+
+    edges = [
+        GraphEdgeResponse(
+            id=e.id,
+            source_id=e.source_id,
+            target_id=e.target_id,
+            type=e.type,
+            source_file=e.source_file,
+            start_line=e.start_line,
+            end_line=e.end_line,
+            start_column=e.start_column,
+            end_column=e.end_column,
+            relationship_nature=e.relationship_nature,
+            confidence=e.confidence,
+        )
+        for e in graph_data.edges
+    ]
+
+    return SnapshotGraphResponse(
+        snapshot_id=snapshot_id,
+        total_nodes=graph_data.total_nodes,
+        total_edges=graph_data.total_edges,
+        nodes=nodes,
+        edges=edges,
     )

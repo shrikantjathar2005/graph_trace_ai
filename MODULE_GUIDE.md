@@ -105,12 +105,16 @@ This guide explains the internal modules of GraphTrace AI, their specific respon
   4. Enforce citation rules: ensure LLM answers cite specific files and lines extracted from graph nodes.
 
 ### Module 4: Frontend & Visualization (`Member 4`)
-* **Package**: `public/` (and subsequent React/Next.js frontend)
+* **Package**: `public/` (`public/index.html`, `public/styles.css`, `public/api.js`, `public/app.js`)
+* **Key Components**:
+  - `GraphTraceAPI` (`public/api.js`): Zero-dependency API client communicating with FastAPI endpoints (`/api/v1/...`).
+  - `GraphTraceApp` (`public/app.js`): Interactive application controller managing views, snapshot switching, live status indicators, modal dialogs, and HTML5 Canvas graph rendering (2D force simulation and 3D orthographic projection).
 * **Responsibilities**:
-  1. Render interactive nodes and edges with intuitive coloring by artifact type.
-  2. Provide interactive pan/zoom, filtering by label, and node search.
-  3. Display clickable provenance inspector: selecting an edge shows the source file, line span, and confidence.
-  4. Provide clean project management (ZIP upload, status bar, error reports).
+  1. Render interactive nodes and edges with intuitive coloring by artifact type (Class, Function, Method, SourceFile).
+  2. Provide interactive pan/zoom, filtering by label/relationship type, and node search.
+  3. Display clickable provenance inspector: selecting an entity shows the source coordinates, incoming callers, outgoing callees, and dependencies.
+  4. Provide clean project management (ZIP upload modal with drag-and-drop, repository snapshot switcher, live backend health status bar).
+  5. Provide honest UX communication, distinguishing deterministic AST/Neo4j graph intelligence from upcoming Milestone 3 features (GraphRAG and dynamic test execution).
 
 ### Module 5: Application API & Pipeline Orchestration Layer (`Full Stack Backend`)
 * **Package**: `src/api` (`main.py`, `dependencies.py`, `routes/`, `schemas/`), `src/services/pipeline_service.py`

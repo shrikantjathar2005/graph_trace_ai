@@ -7,6 +7,7 @@ request logging middleware, and API v1 route mounting.
 
 from contextlib import asynccontextmanager
 import logging
+from pathlib import Path
 import time
 from typing import AsyncGenerator
 
@@ -14,6 +15,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.infrastructure.security import PathSecurityError
@@ -201,6 +203,11 @@ def create_app() -> FastAPI:
 
     # Mount API v1 router
     application.include_router(api_v1_router)
+
+    # Mount static frontend files if public directory exists
+    public_dir = Path(__file__).resolve().parent.parent.parent / "public"
+    if public_dir.exists():
+        application.mount("/", StaticFiles(directory=str(public_dir), html=True), name="static")
 
     return application
 

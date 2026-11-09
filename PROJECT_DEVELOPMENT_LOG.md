@@ -2,14 +2,79 @@
 
 ## Project Status
 
-Current Milestone: M2.1 — FastAPI Application & Backend API Layer  
-Status: Completed (Pipeline Orchestration, API v1 Routes, & Integration Verification Complete)  
+Current Milestone: M2.2 — Frontend and Backend Integration  
+Status: Completed (Live Frontend UI Connected to FastAPI Backend & Neo4j Knowledge Graph)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 09 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 013 — Milestone 2.2: Frontend and Backend Integration
+Date: 09 November 2026  
+Status: Completed  
+Objective:
+Connect the existing GraphTrace AI frontend (`public/`) to the completed FastAPI backend (`127.0.0.1:8000`) and Neo4j Community Edition. Enable a developer to upload a real Python repository, process it through the extraction and persistence pipeline, explore the resulting knowledge graph in 2D and 3D canvas modes, inspect individual code entities, and analyze call paths and dependency cycles using actual Neo4j data with ₹0 cost.
+
+Work Completed:
+1. Static Asset Serving & Route Coexistence:
+   - Configured FastAPI `src/api/main.py` to serve frontend static files directly from `public/` at `/` using Starlette `StaticFiles(directory=..., html=True)`.
+   - Preserved routing precedence: `/api/v1` routers and Swagger docs (`/docs`, `/openapi.json`) are mounted strictly prior to static file mounting, avoiding route collision or endpoint shadowing.
+2. Bounded Snapshot Graph Backend Endpoint:
+   - Implemented `GET_SNAPSHOT_GRAPH` Cypher query in `src/graph/queries.py` extracting nodes and evidentiary relationships within a completed snapshot, using `coalesce(n.name, n.path, n.id)` to guarantee non-null node names across all node types (including `SourceFile`).
+   - Extended `src/graph/graph_reader.py` with `get_snapshot_graph(snapshot_id, limit=200)` returning `SnapshotGraphData`.
+   - Created Pydantic DTO models `GraphNodeResponse`, `GraphEdgeResponse`, and `SnapshotGraphResponse` in `src/api/schemas/response.py`.
+   - Implemented `GET /api/v1/snapshots/{snapshot_id}/graph` route in `src/api/routes/snapshots.py`.
+3. Centralized REST Client (`public/api.js`):
+   - Implemented `window.GraphTraceAPI` as a zero-dependency vanilla JS REST client communicating with `http://127.0.0.1:8000/api/v1`.
+   - Encapsulates 14 endpoints: `getHealth()`, `uploadRepository()`, `getRepositories()`, `getSnapshots()`, `getSnapshotMetrics()`, `getSnapshotGraph()`, `getEntities()`, `getEntity()`, `getEntityDependencies()`, `getEntityCallers()`, `getEntityCallees()`, `getEntityHierarchy()`, `findPath()`, and `detectCycles()`.
+   - Provides resilient error handling, status decoding, and non-blocking JSON parsing.
+4. Interactive Application Controller & Canvas Visualizer (`public/app.js`):
+   - Replaced static sample data reliance with live backend synchronization, preserving sample data purely as an offline fallback when backend or Neo4j is offline.
+   - Connected Repository Upload dialog with drag-and-drop, file picker, progress spinner, and automatic active snapshot reload.
+   - Connected Repository Selector modal allowing seamless switching between stored repositories and snapshots.
+   - Wired live node selection to inspector panel displaying exact AST source coordinates, qualified names, and incoming/outgoing relationships from Neo4j.
+   - Updated Canvas graph rendering: executes an automated 2D force-directed layout simulation on live graph nodes, supporting both 2D force map and 3D orthographic projection modes.
+   - Added interactive Traversal controls: connected "Detect Cycles" button executing Tarjan's SCC cycle analysis and "Trace Path Between Entities" finding shortest directed paths.
+   - Enforced honest UX labeling: clearly marked AI Reasoning dialog as "Milestone 3 Preview" (deterministic AST symbol lookup currently active) and dynamic test execution as "Scheduled for future milestones".
+5. Testing & Verification:
+   - Authored unit tests `test_get_snapshot_graph_success` and `test_get_snapshot_graph_not_found` in `tests/unit/test_api_routes.py`.
+   - Authored live integration test `test_live_snapshot_graph` in `tests/integration/test_api_live_integration.py`.
+   - Authored 8 comprehensive end-to-end frontend integration tests in `tests/integration/test_frontend_integration.py` verifying HTML/CSS/JS static serving, API route coexistence, and a complete simulated frontend workflow (ZIP upload -> repository listing -> snapshot metrics -> graph canvas fetch -> entity inspector -> cycle detection).
+   - Verified 100% test pass rate across the full suite: **166 passed out of 166 tests** in 2.73s.
+
+Technical Decisions:
+- Zero-Dependency Client: Used standard `fetch` API and native Promises in `public/api.js` without bundling external HTTP libraries (Axios) to maintain zero build steps and ₹0 footprint.
+- Robust Node Fallbacks in Graph Cypher: Wrapped node name and file path selectors with `coalesce` in Cypher queries to handle `SourceFile` nodes that store `path` instead of `name`.
+- Dual 2D/3D Force Simulation: Calculated dynamic force-directed coordinates on live nodes upon snapshot switch, seamlessly scaling between 2D canvas and 3D perspective projection.
+- Honest Architectural UX: Rather than faking LLM responses, the frontend explicitly identifies deterministic AST/graph lookup and communicates the roadmap for M3 GraphRAG.
+
+Files Created / Modified:
+- `src/graph/queries.py`: Added `GET_SNAPSHOT_GRAPH` Cypher query.
+- `src/graph/models.py`: Added `GraphEdgeItem` and `SnapshotGraphData` models.
+- `src/graph/graph_reader.py`: Implemented `get_snapshot_graph()`.
+- `src/api/schemas/response.py`: Added `GraphNodeResponse`, `GraphEdgeResponse`, `SnapshotGraphResponse`.
+- `src/api/schemas/__init__.py`: Exported new graph response schemas.
+- `src/api/routes/snapshots.py`: Added `GET /api/v1/snapshots/{snapshot_id}/graph`.
+- `src/api/main.py`: Mounted static files from `public/` at `/` with `html=True`.
+- `public/api.js`: Created centralized REST API client.
+- `public/app.js`: Integrated live backend synchronization, modals, and canvas renderer.
+- `public/styles.css`: Added styles for upload dropzones, status badges, and spinners.
+- `public/index.html`: Added dialog elements and loaded `/api.js`.
+- `tests/unit/test_api_routes.py`: Added snapshot graph unit tests.
+- `tests/integration/test_api_live_integration.py`: Added live snapshot graph test.
+- `tests/integration/test_frontend_integration.py`: Created frontend integration test suite.
+- `API_DOCUMENTATION.md`: Documented graph endpoint and static asset serving.
+- `ARCHITECTURE.md`: Documented frontend integration layer.
+- `MODULE_GUIDE.md`: Updated Module 4 specifications.
+- `DEVELOPMENT_GUIDE.md`: Added full-stack local workflow guide.
+- `CHANGELOG.md`: Logged Milestone 2.2 release.
+
+Next Milestone:
+M3.1 — Grounded AI Reasoning & GraphRAG Assistant.
+
+---
 
 ### Entry 012 — Milestone 2.1: FastAPI Application & Backend API Layer
 Date: 09 November 2026  

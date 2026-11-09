@@ -62,6 +62,50 @@ class SnapshotMetricsResponse(BaseModel):
     total_relationships: int
 
 
+class GraphNodeResponse(BaseModel):
+    """Node item within a snapshot graph response."""
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    name: str
+    qualified_name: Optional[str] = None
+    type: str
+    file_path: Optional[str] = None
+    start_line: Optional[int] = None
+    end_line: Optional[int] = None
+    symbol_key: Optional[str] = None
+    snapshot_id: Optional[str] = None
+    docstring: Optional[str] = None
+
+
+class GraphEdgeResponse(BaseModel):
+    """Edge item within a snapshot graph response."""
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    source_id: str
+    target_id: str
+    type: str
+    source_file: Optional[str] = None
+    start_line: Optional[int] = None
+    end_line: Optional[int] = None
+    start_column: Optional[int] = None
+    end_column: Optional[int] = None
+    relationship_nature: str = "deterministic"
+    confidence: float = 1.0
+
+
+class SnapshotGraphResponse(BaseModel):
+    """Complete bounded snapshot graph with nodes and relationships for visualizers."""
+    model_config = ConfigDict(frozen=True)
+
+    snapshot_id: str
+    total_nodes: int
+    total_edges: int
+    nodes: List[GraphNodeResponse]
+    edges: List[GraphEdgeResponse]
+
+
 class EntityDetailResponse(BaseModel):
     """Detailed view of an individual code symbol entity."""
     model_config = ConfigDict(frozen=True)

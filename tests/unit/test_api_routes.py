@@ -23,9 +23,11 @@ from src.graph.models import (
     DependencyEdge,
     EntityGraphNode,
     EvidenceRelationship,
+    GraphEdgeItem,
     GraphMetrics,
     GraphSnapshotInfo,
     RepositoryInfo,
+    SnapshotGraphData,
     SnapshotStatus,
 )
 from src.services.pipeline_service import PipelineExecutionResult
@@ -290,6 +292,62 @@ def test_get_snapshot_entities_search_and_paginate(client, mock_reader):
     assert data["total"] == 1
     assert len(data["items"]) == 1
     assert data["items"][0]["name"] == "calculate"
+
+
+def test_get_snapshot_graph_success(client, mock_reader):
+    mock_reader.get_snapshot.return_value = GraphSnapshotInfo(
+        snapshot_id="snap_graph_1",
+        repository_id="repo:sample",
+        repository_name="sample",
+        content_hash="h1",
+        status=SnapshotStatus.COMPLETED,
+        created_at="2026-11-09T00:00:00Z",
+    )
+    mock_reader.get_snapshot_graph.return_value = SnapshotGraphData(
+        snapshot_id="snap_graph_1",
+        nodes=[
+            EntityGraphNode(
+                id="func:snap_graph_1:a.py:hello",
+                label="Function",
+                name="hello",
+                snapshot_id="snap_graph_1",
+            ),
+            EntityGraphNode(
+                id="func:snap_graph_1:a.py:world",
+                label="Function",
+                name="world",
+                snapshot_id="snap_graph_1",
+            ),
+        ],
+        edges=[
+            GraphEdgeItem(
+                id="rel:1",
+                source_id="func:snap_graph_1:a.py:hello",
+                target_id="func:snap_graph_1:a.py:world",
+                type="CALLS",
+                relationship_nature="deterministic",
+                confidence=1.0,
+            ),
+        ],
+        total_nodes=2,
+        total_edges=1,
+    )
+
+    response = client.get("/api/v1/snapshots/snap_graph_1/graph?node_limit=100&edge_limit=200")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["snapshot_id"] == "snap_graph_1"
+    assert data["total_nodes"] == 2
+    assert data["total_edges"] == 1
+    assert len(data["nodes"]) == 2
+    assert len(data["edges"]) == 1
+    assert data["edges"][0]["type"] == "CALLS"
+
+
+def test_get_snapshot_graph_not_found(client, mock_reader):
+    mock_reader.get_snapshot.return_value = None
+    response = client.get("/api/v1/snapshots/snap_missing/graph")
+    assert response.status_code == 404
 
 
 # ==================== Entity Details & Traversal Endpoints Tests ====================
