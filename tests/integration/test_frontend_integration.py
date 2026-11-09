@@ -69,12 +69,14 @@ class TestStaticAssetsServing:
         assert response.status_code == 200
         assert "javascript" in response.headers["content-type"]
         assert "GraphTraceAPI" in response.text
+        assert "getSnapshotEntitySource" in response.text
 
     def test_serve_app_js(self, app_client: TestClient):
         response = app_client.get("/app.js")
         assert response.status_code == 200
         assert "javascript" in response.headers["content-type"]
         assert "GraphTraceApp" in response.text
+        assert "renderInspectorSource" in response.text
 
 
 class TestAPIRouteCoexistence:
@@ -187,3 +189,14 @@ class TestFrontendAPIWorkflowEmulation:
         cycle_data = cycle_resp.json()
         assert "has_cycles" in cycle_data
         assert "cycles" in cycle_data
+
+        # 8. Fetch source code slice (simulates Entity Inspector Code tab)
+        source_resp = app_client.get(f"/api/v1/snapshots/{snap_id}/source?entity_id={auth_node_id}&context_lines=5")
+        assert source_resp.status_code == 200
+        source_data = source_resp.json()
+        assert source_data["snapshot_id"] == snap_id
+        assert source_data["entity_id"] == auth_node_id
+        assert source_data["file_path"] == "service/auth.py"
+        assert "class AuthService:" in source_data["content"]
+        assert len(source_data["lines"]) > 0
+        assert any(l["is_target"] for l in source_data["lines"])

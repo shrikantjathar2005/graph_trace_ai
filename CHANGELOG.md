@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-09
+
+### Added
+- **Milestone 2.3: Persistent Source Storage & Code Viewer**:
+  - `src/services/source_store.py`: Implemented `SourceStore` managing permanently retained source code under `data/snapshots/<snapshot_id>/src/` accompanied by `manifest.json`.
+  - Built atomic staging (`.staging_<snapshot_id>`), commit promotion, and rollback discard (`discard_snapshot`).
+  - Added cryptographic SHA-256 tamper detection dynamically verifying stored files against snapshot manifest on slice retrieval.
+  - Implemented bounded contextual slicing (`get_source_slice`) clamping context lines (0–50) and returning structured line items with `is_target` highlight flags.
+  - Hardened sandbox path security with strict symlink rejection and path traversal (`..`) prevention.
+  - `src/services/pipeline_service.py`: Integrated `SourceStore` lifecycle into repository upload pipeline, ensuring a snapshot is only completed if both graph metadata and source artifacts are consistent.
+  - `src/api/routes/snapshots.py`: Added `GET /api/v1/snapshots/{snapshot_id}/source` endpoint with dependency-injected `SourceStore`.
+  - `src/api/schemas/response.py`: Added `SourceLineResponse` and `SourceCodeResponse` Pydantic DTOs.
+  - `public/api.js`: Added `getSnapshotEntitySource(snapshotId, entityId, contextLines)` to `GraphTraceAPI`.
+  - `public/app.js`: Replaced static metadata in Entity Inspector Code tab with an interactive, scrollable source viewer using safe DOM manipulation (`textContent`), target line highlighting, loading spinners, and error states.
+  - `public/styles.css`: Added code viewer styling for lines, numbers, highlight borders, and metadata.
+  - `tests/unit/test_source_store.py`: Added 10 unit tests for source store persistence, slicing, and security.
+  - `tests/unit/test_api_routes.py`: Added 5 unit tests for source retrieval endpoint.
+  - `tests/integration/test_api_live_integration.py`: Added live integration test for end-to-end source retrieval.
+  - Test suite expanded from 166 to 182 passing tests (+16 tests, 0 warnings).
+
 ## [0.7.0] - 2026-11-09
 
 ### Added

@@ -126,6 +126,20 @@ const GraphTraceAPI = (() => {
     },
 
     /**
+     * Retrieve persistent source code slice for a specific entity within a snapshot.
+     * @param {string} snapshotId - Snapshot UUID
+     * @param {string} entityId - Entity ID in the snapshot graph
+     * @param {number} contextLines - Number of context lines before and after (default 10, max 50)
+     */
+    getSnapshotEntitySource: (snapshotId, entityId, contextLines = 10) => {
+      const q = new URLSearchParams({
+        entity_id: entityId,
+        context_lines: String(contextLines),
+      });
+      return request(`/snapshots/${encodeURIComponent(snapshotId)}/source?${q.toString()}`);
+    },
+
+    /**
      * Retrieve granular metadata for a specific entity ID.
      */
     getEntity: (entityId) => request(`/entities/${encodeURIComponent(entityId)}`),

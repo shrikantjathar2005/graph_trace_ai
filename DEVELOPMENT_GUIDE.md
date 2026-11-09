@@ -78,11 +78,16 @@ GRAPH_TRACE_AI/
 |   `-- 0001-engineering-standards-and-architecture.md
 |-- docs/                          # Project documentation & background
 |-- Documentation/                 # Academic PDFs (Synopsis, Member roles, Papers)
+|-- data/                          # Persistent local storage (gitignored)
+|   `-- snapshots/                 # Snapshot-isolated source code & manifests
 |-- public/                        # Frontend UI (HTML, CSS, JS)
 |-- src/                           # Backend application source code
 |   |-- api/                       # HTTP routes & schemas (FastAPI)
 |   |-- domain/                    # Core domain entities & business rules
 |   |-- services/                  # Application orchestrators & use cases
+|   |   |-- source_store.py        # Persistent source storage & bounded slice retrieval
+|   |   |-- pipeline_service.py    # End-to-end repository ingestion & persistence pipeline
+|   |   `-- zip_extractor.py       # Secure ZIP extraction & bomb defense
 |   |-- parsers/                   # Artifact extractors (Code AST, SRS, Tests, Docs)
 |   |   |-- base.py                # LanguageParser interface & ParsingOrchestrator
 |   |   |-- models.py              # Extracted AST entity models (Class, Function, Method, Import, CallSite)

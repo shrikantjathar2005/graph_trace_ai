@@ -268,3 +268,22 @@ table td strong{color:var(--ink)}
 .repo-pill:hover{transform:translateY(-1px);border-color:var(--accent)}
 .spinner{display:inline-block;width:14px;height:14px;border:2px solid rgba(0,0,0,.15);border-radius:50%;border-top-color:currentColor;animation:spin .8s linear infinite;vertical-align:middle;margin-right:6px}
 @keyframes spin{to{transform:rotate(360deg)}}
+
+/* Persistent Source Storage & Code Viewer (M2.3) */
+.source-viewer-card{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.source-header{padding:8px 10px;background:var(--panel-soft);border:1px solid var(--line);border-radius:8px;display:flex;flex-direction:column;gap:4px}
+.source-file-path{font-family:var(--mono-font);font-size:10px;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.source-meta-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:9px;color:var(--muted)}
+.source-lines-tag{display:inline-block;padding:2px 6px;background:rgba(89,167,237,.15);color:#2979bb;border-radius:4px;font-weight:600}
+:root[data-theme="dark"] .source-lines-tag{background:rgba(100,181,232,.2);color:#8ecdf5}
+.source-code-viewer{font-family:var(--mono-font);font-size:11px;line-height:1.5;background:var(--panel-soft);border:1px solid var(--line);border-radius:8px;max-height:380px;overflow:auto;white-space:pre}
+.code-line{display:flex;min-width:100%}
+.code-line.line-target-highlight{background:rgba(89,167,237,.14);border-left:3px solid #3482c4}
+:root[data-theme="dark"] .code-line.line-target-highlight{background:rgba(100,181,232,.18);border-left:3px solid #64b5e8}
+.line-number{flex:0 0 42px;padding:1px 8px 1px 4px;text-align:right;color:var(--muted);user-select:none;border-right:1px solid var(--line);font-size:10px}
+.line-content{padding:1px 8px;white-space:pre;tab-size:4;color:var(--ink);flex:1}
+.code-line.line-target-highlight .line-number{color:#256ba8;font-weight:700}
+:root[data-theme="dark"] .code-line.line-target-highlight .line-number{color:#8ecdf5}
+.source-footer-meta{font-size:8px;color:var(--muted);padding:4px 2px;display:flex;justify-content:space-between;border-top:1px dashed var(--line);margin-top:4px}
+.source-loading,.source-unavailable{padding:24px 16px;text-align:center;color:var(--muted);font-size:11px}
+

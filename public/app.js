@@ -40,6 +40,10 @@ let liveEdges = [];
 let liveMetrics = null;
 let selectedEntityDetails = null;
 let selectedDependencies = null;
+let selectedEntitySource = null;
+let selectedEntitySourceLoading = false;
+let selectedEntitySourceError = null;
+let currentSourceEntityId = null;
 
 // Fallback Sample Nodes & Edges (preserved from UI mock when in offline/sample mode)
 const SAMPLE_NODES = [
@@ -252,16 +256,50 @@ function transformGraphData(graphData) {
 }
 
 async function fetchEntityInspectorData(entityId) {
+  if (!entityId) return;
+  currentSourceEntityId = entityId;
+  selectedEntitySource = null;
+  selectedEntitySourceLoading = isLiveMode() && Boolean(activeSnapshotId);
+  selectedEntitySourceError = null;
+
   if (!isLiveMode()) return;
   try {
-    const [details, deps] = await Promise.all([
+    const promises = [
       window.GraphTraceAPI.getEntity(entityId).catch(() => null),
-      window.GraphTraceAPI.getEntityDependencies(entityId).catch(() => null)
-    ]);
-    selectedEntityDetails = details;
-    selectedDependencies = deps;
+      window.GraphTraceAPI.getEntityDependencies(entityId).catch(() => null),
+    ];
+    if (activeSnapshotId) {
+      promises.push(
+        window.GraphTraceAPI.getSnapshotEntitySource(activeSnapshotId, entityId, 10).catch(err => {
+          return { error: (err && (err.payload?.detail || err.message)) || "Source code unavailable" };
+        })
+      );
+    }
+    const [details, deps, source] = await Promise.all(promises);
+    if (currentSourceEntityId === entityId) {
+      selectedEntityDetails = details;
+      selectedDependencies = deps;
+      if (source && source.error) {
+        selectedEntitySource = null;
+        selectedEntitySourceError = source.error;
+      } else {
+        selectedEntitySource = source || null;
+        selectedEntitySourceError = null;
+      }
+      selectedEntitySourceLoading = false;
+      if (tab === "code") {
+        renderInspectorSource();
+      }
+    }
   } catch (err) {
     console.warn("Could not fetch detailed entity data:", err);
+    if (currentSourceEntityId === entityId) {
+      selectedEntitySourceLoading = false;
+      selectedEntitySourceError = err.message || "Failed to load source";
+      if (tab === "code") {
+        renderInspectorSource();
+      }
+    }
   }
 }
 
@@ -371,14 +409,108 @@ function relations(items) {
   `).join("");
 }
 
+function renderInspectorSource() {
+  const viewer = document.getElementById("source-code-viewer");
+  if (!viewer) return;
+
+  if (selectedEntitySourceLoading) {
+    viewer.textContent = "";
+    const loadingDiv = document.createElement("div");
+    loadingDiv.className = "source-loading";
+    const spinSpan = document.createElement("span");
+    spinSpan.className = "spinner";
+    loadingDiv.appendChild(spinSpan);
+    loadingDiv.appendChild(document.createTextNode(" Loading persistent source code..."));
+    viewer.appendChild(loadingDiv);
+    return;
+  }
+
+  if (selectedEntitySourceError) {
+    viewer.textContent = "";
+    const errorDiv = document.createElement("div");
+    errorDiv.className = "source-unavailable";
+    errorDiv.textContent = `⚠️ ${selectedEntitySourceError}`;
+    viewer.appendChild(errorDiv);
+    return;
+  }
+
+  if (!selectedEntitySource || !Array.isArray(selectedEntitySource.lines)) {
+    return;
+  }
+
+  viewer.textContent = "";
+
+  let firstTargetLineEl = null;
+  selectedEntitySource.lines.forEach(lineItem => {
+    const lineRow = document.createElement("div");
+    lineRow.className = "code-line" + (lineItem.is_target ? " line-target-highlight" : "");
+
+    const lineNumSpan = document.createElement("span");
+    lineNumSpan.className = "line-number";
+    lineNumSpan.textContent = String(lineItem.line_number);
+
+    const lineContentSpan = document.createElement("span");
+    lineContentSpan.className = "line-content";
+    lineContentSpan.textContent = lineItem.content;
+
+    lineRow.appendChild(lineNumSpan);
+    lineRow.appendChild(lineContentSpan);
+    viewer.appendChild(lineRow);
+
+    if (lineItem.is_target && !firstTargetLineEl) {
+      firstTargetLineEl = lineRow;
+    }
+  });
+
+  if (firstTargetLineEl) {
+    firstTargetLineEl.scrollIntoView({ block: "nearest" });
+  }
+}
+
 function inspectorContent(n) {
   if (tab === "code") {
-    const loc = selectedEntityDetails ? `${selectedEntityDetails.file_path} (Lines ${selectedEntityDetails.start_line}–${selectedEntityDetails.end_line})` : (n.path ? `${n.path} (${n.line})` : "No coordinates");
+    if (!isLiveMode()) {
+      return `
+        <h4>Sample Entity Source</h4>
+        <div class="inline-source">${esc(n.sample || `${n.path} (${n.line})`)}</div>
+        <p class="tiny-muted" style="margin-top:0.75rem;">Sample mode: Upload a repository ZIP to inspect persistent source code with line-by-line highlighting.</p>
+      `;
+    }
+
+    const details = selectedEntityDetails;
+    const filePath = (selectedEntitySource && selectedEntitySource.file_path) || (details && details.file_path) || n.path || "Source artifact";
+    const startLine = (selectedEntitySource && selectedEntitySource.target_start_line) || (details && details.start_line) || (n.line || 1);
+    const endLine = (selectedEntitySource && selectedEntitySource.target_end_line) || (details && details.end_line) || (n.line || 1);
+    const totalLines = (selectedEntitySource && selectedEntitySource.total_lines) || null;
+
     return `
-      <h4>Source coordinates</h4>
-      <div class="inline-source">${esc(loc)}</div>
-      ${selectedEntityDetails && selectedEntityDetails.docstring ? `<h4>Docstring</h4><div class="inline-source">${esc(selectedEntityDetails.docstring)}</div>` : ""}
-      <p class="tiny-muted" style="margin-top:0.75rem;">Source metadata and coordinate spans are extracted by Tree-sitter and stored in Neo4j. Direct file content streaming from extracted repository disks is not yet implemented.</p>
+      <div class="source-viewer-card">
+        <div class="source-header">
+          <div class="source-file-path" title="${esc(filePath)}">${esc(filePath)}</div>
+          <div class="source-meta-row">
+            <span class="source-lines-tag">Lines ${esc(String(startLine))}–${esc(String(endLine))}</span>
+            ${totalLines ? `<span class="source-meta-item">${totalLines} lines in file</span>` : ""}
+          </div>
+        </div>
+        ${details && details.docstring ? `<h4>Docstring</h4><div class="inline-source">${esc(details.docstring)}</div>` : ""}
+        <div class="source-code-viewer" id="source-code-viewer">
+          ${selectedEntitySourceLoading ? `
+            <div class="source-loading"><span class="spinner"></span> Loading persistent source code...</div>
+          ` : selectedEntitySourceError ? `
+            <div class="source-unavailable"><span>⚠️ ${esc(selectedEntitySourceError)}</span></div>
+          ` : selectedEntitySource ? `
+            <!-- Source lines populated safely via renderInspectorSource -->
+          ` : `
+            <div class="source-loading"><span class="spinner"></span> Loading persistent source code...</div>
+          `}
+        </div>
+        ${selectedEntitySource ? `
+          <div class="source-footer-meta">
+            <span>SHA-256: ${esc(selectedEntitySource.sha256_hash ? selectedEntitySource.sha256_hash.slice(0, 16) + "…" : "Verified")}</span>
+            <span>Encoding: ${esc(selectedEntitySource.encoding || "utf-8")}</span>
+          </div>
+        ` : ""}
+      </div>
     `;
   }
   if (tab === "dependencies") {
@@ -1100,7 +1232,7 @@ function drawMiniGraph() {
 // -------------------------------------------------------------
 function selectNode(id) {
   selected = id;
-  tab = "overview";
+  if (!tab) tab = "overview";
   fetchEntityInspectorData(id).then(() => {
     if (view === "graph") {
       drawGraph();
@@ -1399,7 +1531,13 @@ async function promptPathTraversal() {
 // -------------------------------------------------------------
 function attach() {
   $$("[data-select-node]", screen).forEach(b => b.addEventListener("click", () => selectNode(b.dataset.selectNode)));
-  $$("[data-tab]", screen).forEach(b => b.addEventListener("click", () => { tab = b.dataset.tab; render("graph"); }));
+  $$("[data-tab]", screen).forEach(b => b.addEventListener("click", () => {
+    tab = b.dataset.tab;
+    render("graph");
+  }));
+  if (tab === "code") {
+    renderInspectorSource();
+  }
   if (view === "assistant") wireAssistant();
 }
 

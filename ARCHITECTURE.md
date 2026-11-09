@@ -95,6 +95,8 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
 - Coordinates between parsers, graph storage, and reasoning components.
 - Examples:
   - `IngestionService`: Unpacks repositories, filters out noise (e.g. `node_modules`, `venv`, secrets), generates file manifests.
+  - `SourceStore`: Retains original repository source code in isolated, persistent snapshot storage (`data/snapshots/<snapshot_id>/src/`) with SHA-256 integrity verification, atomic staging/commit lifecycle, symlink rejection, path traversal protection, and coordinate-bounded slice retrieval with contextual lines.
+  - `PipelineService`: Orchestrates the end-to-end repository ingestion, parsing, resolution, graph persistence, and persistent source storage workflow.
   - `TraceabilityService`: Finds complete paths connecting a requirement to implementing classes, calling functions, and validating unit tests.
   - `ChangeImpactService`: Performs BFS/DFS graph traversal to compute potential blast radius when a file or function changes.
 

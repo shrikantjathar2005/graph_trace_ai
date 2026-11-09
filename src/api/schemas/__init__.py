@@ -25,6 +25,8 @@ from src.api.schemas.response import (
     CycleDetectionResponse,
     ClassHierarchyResponse,
     PipelineUploadResponse,
+    SourceLineResponse,
+    SourceCodeResponse,
     ErrorResponse,
 )
 
@@ -49,5 +51,7 @@ __all__ = [
     "CycleDetectionResponse",
     "ClassHierarchyResponse",
     "PipelineUploadResponse",
+    "SourceLineResponse",
+    "SourceCodeResponse",
     "ErrorResponse",
 ]

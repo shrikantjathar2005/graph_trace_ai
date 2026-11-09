@@ -14,9 +14,11 @@ from src.integrations.neo4j.repository import Neo4jRepository
 from src.graph.graph_reader import GraphReader
 from src.traversal.traversal_service import TraversalService
 from src.services.pipeline_service import PipelineService
+from src.services.source_store import SourceStore
 
-# Global driver factory instance managed across application lifespan
+# Global driver factory and source store instances managed across application lifespan
 _driver_factory: Optional[Neo4jDriverFactory] = None
+_source_store: Optional[SourceStore] = None
 
 
 def get_driver_factory() -> Neo4jDriverFactory:
@@ -47,10 +49,21 @@ def reset_driver_factory() -> None:
     """
     Close and reset the global driver factory during application shutdown.
     """
-    global _driver_factory
+    global _driver_factory, _source_store
     if _driver_factory is not None:
         _driver_factory.close()
         _driver_factory = None
+    _source_store = None
+
+
+def get_source_store() -> SourceStore:
+    """
+    Dependency provider for persistent SourceStore singleton.
+    """
+    global _source_store
+    if _source_store is None:
+        _source_store = SourceStore()
+    return _source_store
 
 
 def get_neo4j_repository(
@@ -82,8 +95,9 @@ def get_traversal_service(
 
 def get_pipeline_service(
     repository: Neo4jRepository = Depends(get_neo4j_repository),
+    source_store: SourceStore = Depends(get_source_store),
 ) -> PipelineService:
     """
     Dependency provider for PipelineService.
     """
-    return PipelineService(repository)
+    return PipelineService(repository=repository, source_store=source_store)

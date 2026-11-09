@@ -2,14 +2,73 @@
 
 ## Project Status
 
-Current Milestone: M2.2 — Frontend and Backend Integration (Post-Implementation Audit)  
-Status: Completed & Reconciled (166 tests passing, 0 warnings)  
+Current Milestone: M2.3 — Persistent Source Storage & Code Viewer  
+Status: Completed (182 tests passing, 0 warnings)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 09 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 015 — Milestone 2.3: Persistent Source Storage & Code Viewer
+Date: 09 November 2026  
+Status: Completed  
+Objective:
+Implement persistent source-code storage and actual source-code retrieval for GraphTrace AI. Enable a developer to select any function, method, or class in the knowledge graph and inspect its original source code with contextual line-by-line syntax highlighting inside the frontend inspector, even after upload archives and temporary extraction directories are permanently removed. Maintain strictly local-first execution under the ₹0 zero-cost policy.
+
+Work Completed:
+1. Persistent Source Code Storage Service (`src/services/source_store.py`):
+   - Implemented `SourceStore` managing permanently isolated snapshot storage under `data/snapshots/<snapshot_id>/src/` accompanied by `manifest.json`.
+   - Built atomic staging and commitment lifecycle: unpacked repository files are staged into `.staging_<snapshot_id>`, verified against manifest SHA-256 digests, and atomically promoted to permanent storage upon successful Neo4j graph commitment.
+   - Enforced compensating cleanup (`discard_snapshot`): removes staging or partially persisted snapshot storage if parsing or graph persistence fails.
+   - Hardened security: strictly rejects directory traversal attacks (`..`), absolute escapes, and symbolic links via POSIX checks and `is_relative_to()`.
+   - Built tamper detection: dynamically verifies stored file digests against `manifest.json` on retrieval, raising `SourceIntegrityError` if files were altered on disk.
+   - Implemented bounded slicing: `get_source_slice()` retrieves target entity line spans with configurable contextual lines (clamped 0–50), returning structured line items with `line_number`, `content`, and `is_target` highlight flags.
+2. Ingestion & Pipeline Orchestration Integration (`src/services/pipeline_service.py`):
+   - Integrated `SourceStore` into `PipelineService.execute_pipeline()`.
+   - Updated extraction to use isolated temporary directories (`tempfile.mkdtemp()`) cleaned up immediately via `finally` blocks.
+   - Preserved snapshot lifecycle invariant: a snapshot is queryable as completed only when Neo4j metadata and persistent source storage on disk are both committed and consistent.
+3. Backend REST Endpoint (`GET /api/v1/snapshots/{snapshot_id}/source`):
+   - Implemented route in `src/api/routes/snapshots.py` with dependency-injected `SourceStore` and `GraphReader`.
+   - Validates completed snapshot existence, storage availability, entity existence, and source file path association.
+   - Returns typed `SourceCodeResponse` containing slice coordinates, target boundaries, total file lines, line items, SHA-256 digest, and character encoding.
+   - Maps errors to standard HTTP status codes: 404 (snapshot/entity/file not found), 400 (security traversal / invalid path), 409 (integrity mismatch), 500 (internal store error).
+4. Centralized REST Client Extension (`public/api.js`):
+   - Added `getSnapshotEntitySource(snapshotId, entityId, contextLines = 10)` to `window.GraphTraceAPI`.
+5. Frontend Entity Inspector Code Viewer (`public/app.js`, `public/styles.css`):
+   - Replaced static coordinate metadata placeholder in the Code tab with a responsive, scrollable code viewer.
+   - Implemented safe DOM rendering: lines and line numbers are constructed via `document.createElement()` and `textContent`, eliminating XSS vulnerabilities and raw `innerHTML` evaluation.
+   - Target lines within declared entity bounds (`is_target: true`) are highlighted with accent borders and tinted backgrounds (`.line-target-highlight`).
+   - Added loading spinner during retrieval and informative error states if source code is unavailable.
+   - Implemented automatic scroll centering onto the first target line upon code load.
+   - Ensured stale display prevention: selection of another node immediately clears previous source lines.
+6. Testing & Quality Verification:
+   - Authored 10 comprehensive unit tests in `tests/unit/test_source_store.py` covering staging, atomic promotion, rollback discard, contextual slicing, boundary clamping, symlink rejection, path traversal rejection, and SHA-256 tamper detection.
+   - Authored 5 new API route tests in `tests/unit/test_api_routes.py` verifying status codes, schema validation, entity validation, and error mappings.
+   - Authored live end-to-end integration test in `tests/integration/test_api_live_integration.py` proving ZIP upload -> Neo4j persistence -> SourceStore commit -> live code slice retrieval matching uploaded source.
+   - Extended `tests/integration/test_frontend_integration.py` to verify API client export and end-to-end workflow slice retrieval.
+   - Verified 100% test pass rate across the full suite: **182 passed out of 182 tests** (0 warnings).
+
+Files Created:
+- `src/services/source_store.py`: Persistent source storage service.
+- `tests/unit/test_source_store.py`: Unit test suite for `SourceStore`.
+
+Files Modified:
+- `.gitignore`: Ignored `data/` and `.graphtrace/`.
+- `src/api/dependencies.py`: Added `get_source_store` dependency singleton.
+- `src/api/routes/snapshots.py`: Added `GET /api/v1/snapshots/{snapshot_id}/source` endpoint.
+- `src/api/schemas/response.py` & `src/api/schemas/__init__.py`: Added `SourceLineResponse` and `SourceCodeResponse`.
+- `src/services/pipeline_service.py`: Integrated `SourceStore` staging, commit, and cleanup into pipeline execution.
+- `public/api.js`: Added `getSnapshotEntitySource` to `GraphTraceAPI`.
+- `public/app.js`: Added code viewer rendering, target highlighting, safe DOM manipulation, and stale code clearing.
+- `public/styles.css`: Added styling for source viewer card, code lines, line numbers, and target highlighting.
+- `tests/unit/test_api_routes.py`: Added 5 route tests for source retrieval.
+- `tests/integration/test_api_live_integration.py`: Added live integration test for source retrieval.
+- `tests/integration/test_frontend_integration.py`: Extended asset serving and API workflow tests.
+- `README.md`, `ARCHITECTURE.md`, `API_DOCUMENTATION.md`, `MODULE_GUIDE.md`, `DEVELOPMENT_GUIDE.md`, `CHANGELOG.md`: Updated documentation.
+
+---
 
 ### Entry 014 — Milestone 2.2: Post-Implementation Quality & Factuality Audit
 Date: 09 November 2026  

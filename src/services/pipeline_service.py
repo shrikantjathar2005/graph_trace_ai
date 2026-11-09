@@ -11,6 +11,7 @@ import tempfile
 import time
 import uuid
 import logging
+import shutil
 from typing import Optional
 from pydantic import BaseModel, ConfigDict
 
@@ -21,6 +22,7 @@ from src.resolution.relationship_builder import RelationshipBuilder
 from src.graph.graph_writer import GraphWriter
 from src.graph.models import SnapshotStatus, PersistenceResult
 from src.integrations.neo4j.repository import Neo4jRepository
+from src.services.source_store import SourceStore
 
 logger = logging.getLogger(__name__)
 
@@ -65,15 +67,17 @@ class PipelineService:
         self,
         repository: Neo4jRepository,
         storage_base_dir: Optional[Path] = None,
+        source_store: Optional[SourceStore] = None,
     ):
         """
-        Initialize PipelineService with database access and local storage root.
+        Initialize PipelineService with database access and persistent source storage.
 
         Purpose:
             Set up the pipeline coordinator with required infrastructure dependencies.
         Arguments:
             repository: Neo4jRepository instance for transactional graph persistence.
-            storage_base_dir: Base directory on local disk to store unpacked snapshots.
+            storage_base_dir: Base directory on local disk for temporary extraction staging.
+            source_store: Optional SourceStore instance for persistent source-code storage.
         Return Value:
             None.
         Exceptions Raised:
@@ -84,8 +88,9 @@ class PipelineService:
             PipelineService instance ready to process repository archives.
         """
         self.repository = repository
-        self.storage_base_dir = storage_base_dir or (Path.home() / ".graphtrace" / "snapshots")
+        self.storage_base_dir = storage_base_dir or (Path("data/snapshots")).resolve()
         self.storage_base_dir.mkdir(parents=True, exist_ok=True)
+        self.source_store = source_store or SourceStore(self.storage_base_dir)
         self.ingestion_service = IngestionService()
         self.orchestrator = ParsingOrchestrator([PythonAstParser()])
         self.relationship_builder = RelationshipBuilder()
@@ -126,12 +131,14 @@ class PipelineService:
             zip_path,
         )
 
+        temp_extract_root = Path(tempfile.mkdtemp(prefix="gt_extract_"))
+
         try:
-            # 1. Ingestion: Secure Extraction, Filtering, and Manifest Generation
+            # 1. Ingestion: Secure Extraction, Filtering, and Manifest Generation into temp root
             manifest, extract_target = self.ingestion_service.ingest_zip(
                 zip_path=zip_path,
                 repository_name=repo_name,
-                storage_base_dir=self.storage_base_dir,
+                storage_base_dir=temp_extract_root,
                 snapshot_id=snapshot_id,
             )
             logger.info(
@@ -140,7 +147,14 @@ class PipelineService:
                 manifest.content_hash,
             )
 
-            # 2. Parsing: Tree-sitter AST Extraction
+            # 2. Source Storage: Stage verified safe source files
+            self.source_store.stage_snapshot(
+                snapshot_id=snapshot_id,
+                extract_target=extract_target,
+                manifest=manifest,
+            )
+
+            # 3. Parsing: Tree-sitter AST Extraction
             extraction_result = self.orchestrator.parse_snapshot(
                 manifest=manifest,
                 repo_root=extract_target,
@@ -153,7 +167,7 @@ class PipelineService:
                 extraction_result.total_calls,
             )
 
-            # 3. Entity Resolution & Relationship Building
+            # 4. Entity Resolution & Relationship Building
             snapshot_graph = self.relationship_builder.build_snapshot_graph(extraction_result)
             logger.info(
                 "Relationship building complete: %d total relationships (%d deterministic, %d unresolved)",
@@ -162,7 +176,7 @@ class PipelineService:
                 snapshot_graph.unresolved_relationships_count,
             )
 
-            # 4. Neo4j Knowledge Graph Batch Persistence
+            # 5. Neo4j Knowledge Graph Batch Persistence
             persist_res = self.graph_writer.persist_snapshot(
                 snapshot_graph=snapshot_graph,
                 manifest=manifest,
@@ -171,6 +185,11 @@ class PipelineService:
             duration_ms = (time.perf_counter() - start_time) * 1000
 
             if persist_res.status == SnapshotStatus.COMPLETED:
+                # Atomically commit staged source storage
+                self.source_store.commit_snapshot(snapshot_id)
+                # Clean up temporary extraction directory
+                shutil.rmtree(temp_extract_root, ignore_errors=True)
+
                 logger.info(
                     "Pipeline completed successfully for snapshot '%s' in %.2f ms",
                     snapshot_id,
@@ -189,6 +208,10 @@ class PipelineService:
                     error_message=None,
                 )
             else:
+                # Compensating cleanup on persistence failure
+                self.source_store.discard_snapshot(snapshot_id)
+                shutil.rmtree(temp_extract_root, ignore_errors=True)
+
                 logger.error(
                     "Persistence failed for snapshot '%s': %s",
                     snapshot_id,
@@ -208,6 +231,10 @@ class PipelineService:
                 )
 
         except Exception as e:
+            self.source_store.discard_snapshot(snapshot_id)
+            if "temp_extract_root" in locals() and temp_extract_root.exists():
+                shutil.rmtree(temp_extract_root, ignore_errors=True)
+
             duration_ms = (time.perf_counter() - start_time) * 1000
             err_msg = str(e)
             logger.exception("Ingestion pipeline failed for snapshot '%s': %s", snapshot_id, err_msg)

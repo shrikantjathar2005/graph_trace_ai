@@ -260,6 +260,61 @@ Queries, filters, and paginates code entities defined within a snapshot.
 
 ---
 
+### `GET /api/v1/snapshots/{snapshot_id}/source`
+Retrieves original verified source code slice with surrounding context lines and target coordinate highlighting for a designated entity in a completed snapshot.
+
+* **Path Parameters**:
+  - `snapshot_id` *(string, required)*: Snapshot identifier.
+* **Query Parameters**:
+  - `entity_id` *(string, required)*: Target snapshot-qualified entity ID (e.g. `func:snap_123:src/auth.py:verify_token`).
+  - `context_lines` *(int, default 10, min 0, max 50)*: Number of context lines before and after declared symbol boundaries.
+* **Status Codes**:
+  - `200 OK`: Source slice returned with line items, line numbers, highlight flags, and integrity hash.
+  - `400 Bad Request`: Directory traversal detected, invalid bounds, or entity lacks file coordinates.
+  - `404 Not Found`: Completed snapshot, entity, or source artifact not found.
+  - `409 Conflict`: Source file integrity check failed (SHA-256 mismatch against snapshot manifest).
+
+#### Example Response
+```json
+{
+  "snapshot_id": "snap_9a8b7c6d5e4f",
+  "entity_id": "func:snap_9a8b7c6d5e4f:src/auth.py:verify_token",
+  "entity_name": "verify_token",
+  "entity_type": "Function",
+  "file_path": "src/auth.py",
+  "start_line": 15,
+  "end_line": 40,
+  "slice_start_line": 15,
+  "slice_end_line": 40,
+  "target_start_line": 20,
+  "target_end_line": 35,
+  "total_lines": 120,
+  "content": "    # Validate incoming token\n    def verify_token(token: str) -> bool:\n        return True\n",
+  "lines": [
+    {
+      "line_number": 19,
+      "content": "    # Validate incoming token",
+      "is_target": false
+    },
+    {
+      "line_number": 20,
+      "content": "    def verify_token(token: str) -> bool:",
+      "is_target": true
+    },
+    {
+      "line_number": 21,
+      "content": "        return True",
+      "is_target": true
+    }
+  ],
+  "source_hash": "a1b2c3d4e5f678901234567890abcdef1234567890abcdef1234567890abcdef",
+  "sha256_hash": "a1b2c3d4e5f678901234567890abcdef1234567890abcdef1234567890abcdef",
+  "encoding": "utf-8"
+}
+```
+
+---
+
 ### `GET /api/v1/entities/{entity_id}`
 Retrieves detailed metadata, file coordinates, and qualified name for an individual entity.
 

@@ -17,6 +17,7 @@ from src.api.dependencies import (
     get_graph_reader,
     get_traversal_service,
     get_pipeline_service,
+    get_source_store,
 )
 from src.graph.models import (
     CallerNode,
@@ -47,6 +48,13 @@ from src.integrations.neo4j.driver import GraphConnectionError
 from src.integrations.neo4j.repository import GraphQueryError
 from src.infrastructure.security import PathSecurityError
 from src.services.zip_extractor import ZipExtractionError
+from src.services.source_store import (
+    SourceIntegrityError,
+    SourceLineItem,
+    SourceNotFoundError,
+    SourcePathSecurityError,
+    SourceSliceResult,
+)
 
 
 @pytest.fixture
@@ -77,7 +85,14 @@ def mock_pipeline():
 
 
 @pytest.fixture
-def client(mock_driver_factory, mock_reader, mock_traversal, mock_pipeline):
+def mock_source_store():
+    store = MagicMock()
+    store.has_snapshot.return_value = True
+    return store
+
+
+@pytest.fixture
+def client(mock_driver_factory, mock_reader, mock_traversal, mock_pipeline, mock_source_store):
     """
     TestClient with mocked application dependencies.
     """
@@ -85,6 +100,7 @@ def client(mock_driver_factory, mock_reader, mock_traversal, mock_pipeline):
     app.dependency_overrides[get_graph_reader] = lambda: mock_reader
     app.dependency_overrides[get_traversal_service] = lambda: mock_traversal
     app.dependency_overrides[get_pipeline_service] = lambda: mock_pipeline
+    app.dependency_overrides[get_source_store] = lambda: mock_source_store
 
     with TestClient(app) as test_client:
         yield test_client
@@ -348,6 +364,142 @@ def test_get_snapshot_graph_not_found(client, mock_reader):
     mock_reader.get_snapshot.return_value = None
     response = client.get("/api/v1/snapshots/snap_missing/graph")
     assert response.status_code == 404
+
+
+def test_get_snapshot_source_success(client, mock_reader, mock_source_store):
+    mock_reader.get_snapshot.return_value = GraphSnapshotInfo(
+        snapshot_id="snap_123",
+        repository_id="repo:demo",
+        repository_name="demo",
+        content_hash="hash123",
+        status=SnapshotStatus.COMPLETED,
+        created_at="2026-11-09T10:00:00Z",
+        node_count=5,
+        relationship_count=4,
+    )
+    mock_reader.get_entity.return_value = EntityGraphNode(
+        id="func:snap_123:calc.py:add",
+        label="Function",
+        name="add",
+        qualified_name="calc.add",
+        file_path="calc.py",
+        start_line=10,
+        end_line=15,
+        docstring="Adds two numbers",
+    )
+    mock_source_store.has_snapshot.return_value = True
+    mock_source_store.get_source_slice.return_value = SourceSliceResult(
+        snapshot_id="snap_123",
+        file_path="calc.py",
+        start_line=8,
+        end_line=17,
+        target_start_line=10,
+        target_end_line=15,
+        total_file_lines=25,
+        content="def add(a, b):\n    return a + b",
+        lines=[
+            SourceLineItem(line_number=8, content="# Header", is_target=False),
+            SourceLineItem(line_number=9, content="", is_target=False),
+            SourceLineItem(line_number=10, content="def add(a, b):", is_target=True),
+            SourceLineItem(line_number=11, content="    return a + b", is_target=True),
+        ],
+        source_hash="sha256_mock_hash",
+        encoding="utf-8",
+    )
+
+    response = client.get("/api/v1/snapshots/snap_123/source?entity_id=func:snap_123:calc.py:add&context_lines=2")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["snapshot_id"] == "snap_123"
+    assert data["entity_id"] == "func:snap_123:calc.py:add"
+    assert data["file_path"] == "calc.py"
+    assert data["slice_start_line"] == 8
+    assert data["slice_end_line"] == 17
+    assert data["target_start_line"] == 10
+    assert data["target_end_line"] == 15
+    assert data["total_lines"] == 25
+    assert len(data["lines"]) == 4
+    assert data["lines"][2]["is_target"] is True
+    assert data["sha256_hash"] == "sha256_mock_hash"
+    assert data["encoding"] == "utf-8"
+
+
+def test_get_snapshot_source_snapshot_not_found(client, mock_reader):
+    mock_reader.get_snapshot.return_value = None
+    response = client.get("/api/v1/snapshots/snap_nonexistent/source?entity_id=func:1")
+    assert response.status_code == 404
+    assert "not found" in response.json()["detail"].lower()
+
+
+def test_get_snapshot_source_entity_not_found(client, mock_reader):
+    mock_reader.get_snapshot.return_value = GraphSnapshotInfo(
+        snapshot_id="snap_123",
+        repository_id="repo:demo",
+        repository_name="demo",
+        content_hash="hash123",
+        status=SnapshotStatus.COMPLETED,
+        created_at="2026-11-09T10:00:00Z",
+        node_count=5,
+        relationship_count=4,
+    )
+    mock_reader.get_entity.return_value = None
+    response = client.get("/api/v1/snapshots/snap_123/source?entity_id=missing_entity")
+    assert response.status_code == 404
+    assert "entity 'missing_entity' not found in snapshot" in response.json()["detail"].lower()
+
+
+def test_get_snapshot_source_path_security_error(client, mock_reader, mock_source_store):
+    mock_reader.get_snapshot.return_value = GraphSnapshotInfo(
+        snapshot_id="snap_123",
+        repository_id="repo:demo",
+        repository_name="demo",
+        content_hash="hash123",
+        status=SnapshotStatus.COMPLETED,
+        created_at="2026-11-09T10:00:00Z",
+        node_count=5,
+        relationship_count=4,
+    )
+    mock_reader.get_entity.return_value = EntityGraphNode(
+        id="func:snap_123:evil.py:hack",
+        label="Function",
+        name="hack",
+        qualified_name="evil.hack",
+        file_path="../../etc/passwd",
+        start_line=1,
+        end_line=5,
+    )
+    mock_source_store.get_source_slice.side_effect = SourcePathSecurityError("Path traversal rejected")
+
+    response = client.get("/api/v1/snapshots/snap_123/source?entity_id=func:snap_123:evil.py:hack")
+    assert response.status_code == 400
+    assert "Path traversal rejected" in response.json()["detail"]
+
+
+def test_get_snapshot_source_integrity_error(client, mock_reader, mock_source_store):
+    mock_reader.get_snapshot.return_value = GraphSnapshotInfo(
+        snapshot_id="snap_123",
+        repository_id="repo:demo",
+        repository_name="demo",
+        content_hash="hash123",
+        status=SnapshotStatus.COMPLETED,
+        created_at="2026-11-09T10:00:00Z",
+        node_count=5,
+        relationship_count=4,
+    )
+    mock_reader.get_entity.return_value = EntityGraphNode(
+        id="func:snap_123:tampered.py:run",
+        label="Function",
+        name="run",
+        qualified_name="tampered.run",
+        file_path="tampered.py",
+        start_line=1,
+        end_line=5,
+    )
+    mock_source_store.get_source_slice.side_effect = SourceIntegrityError("Integrity check failed")
+
+    response = client.get("/api/v1/snapshots/snap_123/source?entity_id=func:snap_123:tampered.py:run")
+    assert response.status_code == 409
+    assert "Integrity check failed" in response.json()["detail"]
 
 
 # ==================== Entity Details & Traversal Endpoints Tests ====================

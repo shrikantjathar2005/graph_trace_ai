@@ -228,6 +228,38 @@ class PipelineUploadResponse(BaseModel):
     error_message: Optional[str] = None
 
 
+class SourceLineResponse(BaseModel):
+    """Individual source-code line with line number and highlight flag."""
+    model_config = ConfigDict(frozen=True)
+
+    line_number: int = Field(..., ge=1, description="1-based line number.")
+    content: str = Field(..., description="Line text without trailing linebreaks.")
+    is_target: bool = Field(..., description="True if line falls within the target entity's declared line span.")
+
+
+class SourceCodeResponse(BaseModel):
+    """Retrieved source-code slice corresponding to an entity in a snapshot."""
+    model_config = ConfigDict(frozen=True)
+
+    snapshot_id: str = Field(..., description="Snapshot identifier.")
+    entity_id: str = Field(..., description="Target entity identifier.")
+    entity_name: str = Field(..., description="Symbol name.")
+    entity_type: str = Field(..., description="Entity type/label.")
+    file_path: str = Field(..., description="Repository-relative file path.")
+    start_line: int = Field(..., ge=1, description="1-based start line of the returned window.")
+    end_line: int = Field(..., ge=1, description="1-based end line of the returned window.")
+    slice_start_line: int = Field(..., ge=1, description="Alias for start_line.")
+    slice_end_line: int = Field(..., ge=1, description="Alias for end_line.")
+    target_start_line: Optional[int] = Field(None, description="Declared entity start line.")
+    target_end_line: Optional[int] = Field(None, description="Declared entity end line.")
+    total_lines: int = Field(..., ge=0, description="Total lines in the original source file.")
+    content: str = Field(..., description="Complete text content of the returned window.")
+    lines: List[SourceLineResponse] = Field(..., description="Structured line-by-line items for UI rendering.")
+    source_hash: str = Field(..., description="SHA-256 cryptographic digest of the complete file.")
+    sha256_hash: str = Field(..., description="Alias for source_hash.")
+    encoding: str = Field("utf-8", description="Character encoding used.")
+
+
 class ErrorResponse(BaseModel):
     """Standardized error payload."""
     model_config = ConfigDict(frozen=True)

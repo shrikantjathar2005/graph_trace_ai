@@ -56,3 +56,8 @@ npm-debug.log*
 *.tmp
 GraphTraceAI_Source_Handoff.zip
 Documentation/
+
+# Persistent Source Storage (Milestone 2.3)
+data/
+data/snapshots/
+.graphtrace/

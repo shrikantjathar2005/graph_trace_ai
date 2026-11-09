@@ -108,20 +108,22 @@ This guide explains the internal modules of GraphTrace AI, their specific respon
 * **Package**: `public/` (`public/index.html`, `public/styles.css`, `public/api.js`, `public/app.js`)
 * **Key Components**:
   - `GraphTraceAPI` (`public/api.js`): Zero-dependency API client communicating with FastAPI endpoints (`/api/v1/...`).
-  - `GraphTraceApp` (`public/app.js`): Interactive application controller managing views, snapshot switching, live status indicators, modal dialogs, and HTML5 2D Canvas graph rendering (2D force simulation and pseudo-3D mathematical perspective projection).
+  - `GraphTraceApp` (`public/app.js`): Interactive application controller managing views, snapshot switching, live status indicators, modal dialogs, HTML5 2D Canvas graph rendering (2D force simulation and pseudo-3D mathematical perspective projection), and persistent source code viewer with line highlighting.
 * **Responsibilities**:
   1. Render interactive nodes and edges with intuitive coloring by artifact type (Class, Function, Method, SourceFile).
   2. Provide interactive pan/zoom, filtering by label/relationship type, and node search.
   3. Display clickable provenance inspector: selecting an entity shows the source coordinates, incoming callers, outgoing callees, and dependencies.
   4. Provide clean project management (ZIP upload modal with drag-and-drop, repository snapshot switcher, live backend health status bar).
   5. Provide honest UX communication, distinguishing deterministic AST/Neo4j graph intelligence from upcoming Milestone 3 features (GraphRAG and dynamic test execution).
+  6. Provide persistent original source code inspection with line numbers, symbol coordinate highlighting, and contextual lines in the Node Inspector Code tab using safe DOM manipulation.
 
 ### Module 5: Application API & Pipeline Orchestration Layer (`Full Stack Backend`)
-* **Package**: `src/api` (`main.py`, `dependencies.py`, `routes/`, `schemas/`), `src/services/pipeline_service.py`
+* **Package**: `src/api` (`main.py`, `dependencies.py`, `routes/`, `schemas/`), `src/services/pipeline_service.py`, `src/services/source_store.py`
 * **Key Components**:
   - `FastAPI Application` (`src/api/main.py`): App instance with lifespan context manager, CORS middleware, centralized exception handling, and request logging.
-  - `PipelineService` (`src/services/pipeline_service.py`): Top-level coordinator automating ZIP upload -> secure ingestion -> Tree-sitter AST extraction -> symbol resolution -> batch Neo4j UNWIND persistence -> snapshot status transition.
-  - `Dependencies` (`src/api/dependencies.py`): Dependency injection providers for connection pooling and repository access.
+  - `PipelineService` (`src/services/pipeline_service.py`): Top-level coordinator automating ZIP upload -> secure ingestion -> Tree-sitter AST extraction -> symbol resolution -> batch Neo4j UNWIND persistence -> persistent source store commit -> snapshot status transition.
+  - `SourceStore` (`src/services/source_store.py`): Isolated persistent snapshot storage service retaining source files in `data/snapshots/<snapshot_id>/src/` with SHA-256 verification and coordinate-bounded slicing.
+  - `Dependencies` (`src/api/dependencies.py`): Dependency injection providers for connection pooling, repository access, and source storage.
   - `API Routers` (`src/api/routes/`): Modular REST route handlers (`health`, `repositories`, `snapshots`, `entities`, `traversal`).
   - `DTO Schemas` (`src/api/schemas/`): Request parameter models and frozen Pydantic response DTOs.
 * **Responsibilities**:

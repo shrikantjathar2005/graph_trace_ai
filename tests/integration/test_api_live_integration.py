@@ -238,3 +238,32 @@ def test_live_cycle_detection(live_client, uploaded_test_snapshot):
     data = cycles_res.json()
     assert "has_cycles" in data
     assert "cycles" in data
+
+
+def test_live_source_code_retrieval(live_client, uploaded_test_snapshot):
+    snapshot_id = uploaded_test_snapshot["snapshot_id"]
+
+    # Retrieve compute method entity
+    entities_res = live_client.get(f"/api/v1/snapshots/{snapshot_id}/entities?query=compute")
+    items = entities_res.json()["items"]
+    compute_entity = next(i for i in items if i["name"] == "compute")
+
+    # Request source code slice with 5 context lines
+    source_res = live_client.get(
+        f"/api/v1/snapshots/{snapshot_id}/source?entity_id={compute_entity['id']}&context_lines=5"
+    )
+    assert source_res.status_code == 200
+    source_data = source_res.json()
+
+    assert source_data["snapshot_id"] == snapshot_id
+    assert source_data["entity_id"] == compute_entity["id"]
+    assert source_data["file_path"] == "calculator.py"
+    assert "def compute(self, x, y):" in source_data["content"]
+    assert source_data["sha256_hash"] is not None
+    assert len(source_data["lines"]) > 0
+
+    # Verify that target lines are marked is_target=True
+    target_lines = [l for l in source_data["lines"] if l["is_target"]]
+    assert len(target_lines) >= 2
+    assert any("def compute" in l["content"] for l in target_lines)
+
