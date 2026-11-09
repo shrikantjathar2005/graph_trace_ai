@@ -329,6 +329,108 @@ class ImpactAnalysisResponse(BaseModel):
     edges: List[ImpactEvidenceResponse] = Field(default_factory=list)
 
 
+class RequirementResponse(BaseModel):
+    """Structured representation of a software requirement artifact."""
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    requirement_id: str
+    repository_id: str
+    requirement_set_id: str
+    title: str
+    description: str
+    requirement_type: str
+    priority: str
+    document_name: str
+    location: Optional[str] = None
+    content_hash: str
+    created_at: str
+
+
+class RequirementMappingResponse(BaseModel):
+    """Representation of an implementation link between requirement and code entity."""
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    requirement_id: str
+    code_entity_id: str
+    repository_id: str
+    snapshot_id: str
+    status: str
+    mapping_method: str
+    evidence: Optional[str] = None
+    created_at: str
+    verified_at: Optional[str] = None
+    verified_by: Optional[str] = None
+    confidence: float = 1.0
+
+
+class ForwardTraceabilityItemResponse(BaseModel):
+    """Code entity implementing a requirement."""
+    model_config = ConfigDict(frozen=True)
+
+    mapping: RequirementMappingResponse
+    entity_id: str
+    entity_name: str
+    entity_type: str
+    file_path: Optional[str] = None
+    start_line: Optional[int] = None
+    end_line: Optional[int] = None
+
+
+class ForwardTraceabilityResponse(BaseModel):
+    """Forward traceability result from requirement to implementing code entities."""
+    model_config = ConfigDict(frozen=True)
+
+    requirement: RequirementResponse
+    snapshot_id: str
+    total_implementations: int
+    implementations: List[ForwardTraceabilityItemResponse] = Field(default_factory=list)
+
+
+class ReverseTraceabilityItemResponse(BaseModel):
+    """Requirement connected directly or transitively to a code entity."""
+    model_config = ConfigDict(frozen=True)
+
+    requirement: RequirementResponse
+    mapping_status: str
+    mapping_method: str
+    evidence: Optional[str] = None
+    is_direct: bool = True
+    transitive_distance: int = 0
+    path_via: List[str] = Field(default_factory=list)
+
+
+class ReverseTraceabilityResponse(BaseModel):
+    """Reverse traceability result from code entity to requirements."""
+    model_config = ConfigDict(frozen=True)
+
+    entity_id: str
+    snapshot_id: str
+    total_requirements: int
+    direct_requirements_count: int
+    transitive_requirements_count: int
+    requirements: List[ReverseTraceabilityItemResponse] = Field(default_factory=list)
+
+
+class TraceabilityCoverageResponse(BaseModel):
+    """Auditable traceability coverage metrics for a repository snapshot."""
+    model_config = ConfigDict(frozen=True)
+
+    snapshot_id: str
+    repository_id: str
+    total_requirements: int
+    verified_mapped_requirements: int
+    proposed_mapped_requirements: int
+    unmapped_requirements: int
+    total_mappings: int
+    verified_mappings: int
+    proposed_mappings: int
+    rejected_mappings: int
+    verified_coverage_percentage: float
+
+
+
 
 class ErrorResponse(BaseModel):
     """Standardized error payload."""

@@ -229,6 +229,106 @@ const GraphTraceAPI = (() => {
       });
       return request(`/traversal/cycles?${q.toString()}`);
     },
+
+    /**
+     * Import software requirements for a repository (file upload or raw text/json).
+     * @param {string} repoId
+     * @param {File|Object} source - File object or payload { content, format, document_name, requirement_set_id }
+     * @param {Object} options - { format, requirement_set_id, document_name }
+     */
+    importRequirements: (repoId, source, options = {}) => {
+      if (source instanceof File) {
+        const formData = new FormData();
+        formData.append("file", source);
+        if (options.format) formData.append("format", options.format);
+        if (options.requirement_set_id) formData.append("requirement_set_id", options.requirement_set_id);
+        if (options.document_name) formData.append("document_name", options.document_name);
+        return request(`/repositories/${encodeURIComponent(repoId)}/requirements/import`, {
+          method: "POST",
+          body: formData,
+        });
+      }
+      return request(`/repositories/${encodeURIComponent(repoId)}/requirements/import`, {
+        method: "POST",
+        body: JSON.stringify(source || {}),
+      });
+    },
+
+    /**
+     * List all requirements for a repository.
+     */
+    getRepositoryRequirements: (repoId, requirementSetId = null) => {
+      const q = new URLSearchParams();
+      if (requirementSetId) q.append("requirement_set_id", requirementSetId);
+      const qs = q.toString() ? `?${q.toString()}` : "";
+      return request(`/repositories/${encodeURIComponent(repoId)}/requirements${qs}`);
+    },
+
+    /**
+     * Retrieve single requirement details by identifier.
+     */
+    getRequirement: (requirementId) => {
+      return request(`/requirements/${encodeURIComponent(requirementId)}`);
+    },
+
+    /**
+     * Get forward traceability: code entities implementing a requirement.
+     */
+    getRequirementTraceability: (requirementId, snapshotId) => {
+      const q = new URLSearchParams({ snapshot_id: snapshotId });
+      return request(`/requirements/${encodeURIComponent(requirementId)}/traceability?${q.toString()}`);
+    },
+
+    /**
+     * Link a requirement to an implementing code entity.
+     */
+    createMapping: (requirementId, mappingData) => {
+      return request(`/requirements/${encodeURIComponent(requirementId)}/mappings`, {
+        method: "POST",
+        body: JSON.stringify(mappingData),
+      });
+    },
+
+    /**
+     * Update mapping verification status (PROPOSED, VERIFIED, REJECTED).
+     */
+    updateMappingStatus: (mappingId, updateData) => {
+      return request(`/mappings/${encodeURIComponent(mappingId)}`, {
+        method: "PATCH",
+        body: JSON.stringify(updateData),
+      });
+    },
+
+    /**
+     * Delete an implementation mapping relationship.
+     */
+    deleteMapping: (mappingId) => {
+      return request(`/mappings/${encodeURIComponent(mappingId)}`, {
+        method: "DELETE",
+      });
+    },
+
+    /**
+     * Get reverse traceability: requirements implemented or affected by a code entity.
+     */
+    getEntityRequirements: (entityId, snapshotId, includeTransitive = true, maxTransitiveDepth = 3) => {
+      const q = new URLSearchParams({
+        snapshot_id: snapshotId,
+        include_transitive: String(includeTransitive),
+        max_transitive_depth: String(maxTransitiveDepth),
+      });
+      return request(`/entities/${encodeURIComponent(entityId)}/requirements?${q.toString()}`);
+    },
+
+    /**
+     * Retrieve auditable requirement implementation coverage metrics for a snapshot.
+     */
+    getTraceabilityCoverage: (snapshotId, requirementSetId = null) => {
+      const q = new URLSearchParams();
+      if (requirementSetId) q.append("requirement_set_id", requirementSetId);
+      const qs = q.toString() ? `?${q.toString()}` : "";
+      return request(`/snapshots/${encodeURIComponent(snapshotId)}/traceability/coverage${qs}`);
+    },
   };
 })();
 

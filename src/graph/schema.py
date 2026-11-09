@@ -69,6 +69,7 @@ class SchemaInitializer:
             "CREATE CONSTRAINT constraint_class_id IF NOT EXISTS FOR (c:Class) REQUIRE c.id IS UNIQUE",
             "CREATE CONSTRAINT constraint_function_id IF NOT EXISTS FOR (fn:Function) REQUIRE fn.id IS UNIQUE",
             "CREATE CONSTRAINT constraint_method_id IF NOT EXISTS FOR (m:Method) REQUIRE m.id IS UNIQUE",
+            "CREATE CONSTRAINT constraint_requirement_id IF NOT EXISTS FOR (req:Requirement) REQUIRE req.id IS UNIQUE",
 
             # Relationship Property Uniqueness Constraints (Supported in Neo4j Community 5+ / 2025+ / 2026+)
             "CREATE CONSTRAINT constraint_rel_calls_id IF NOT EXISTS FOR ()-[r:CALLS]-() REQUIRE r.id IS UNIQUE",
@@ -77,6 +78,7 @@ class SchemaInitializer:
             "CREATE CONSTRAINT constraint_rel_defines_id IF NOT EXISTS FOR ()-[r:DEFINES]-() REQUIRE r.id IS UNIQUE",
             "CREATE CONSTRAINT constraint_rel_contains_id IF NOT EXISTS FOR ()-[r:CONTAINS]-() REQUIRE r.id IS UNIQUE",
             "CREATE CONSTRAINT constraint_rel_contains_method_id IF NOT EXISTS FOR ()-[r:CONTAINS_METHOD]-() REQUIRE r.id IS UNIQUE",
+            "CREATE CONSTRAINT constraint_rel_implements_id IF NOT EXISTS FOR ()-[r:IMPLEMENTS]-() REQUIRE r.id IS UNIQUE",
 
             # Performance and Lookup Indexes
             "CREATE INDEX index_snapshot_repo IF NOT EXISTS FOR (s:Snapshot) ON (s.repository_id)",
@@ -84,6 +86,8 @@ class SchemaInitializer:
             "CREATE INDEX index_class_symbol_key IF NOT EXISTS FOR (c:Class) ON (c.symbol_key)",
             "CREATE INDEX index_function_symbol_key IF NOT EXISTS FOR (fn:Function) ON (fn.symbol_key)",
             "CREATE INDEX index_method_symbol_key IF NOT EXISTS FOR (m:Method) ON (m.symbol_key)",
+            "CREATE INDEX index_requirement_repo IF NOT EXISTS FOR (req:Requirement) ON (req.repository_id)",
+            "CREATE INDEX index_requirement_set IF NOT EXISTS FOR (req:Requirement) ON (req.requirement_set_id)",
         ]
 
         executed = []

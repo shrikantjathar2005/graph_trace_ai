@@ -376,5 +376,90 @@ for ent in result.all_entities:
     print(f" - [{ent.category.value.upper()}] {ent.name} (depth {ent.depth}) via {ent.traversed_relationship_types}")
 ```
 
+---
+
+## 12. Requirement-to-Code Traceability (Milestone 2.5)
+
+GraphTrace AI provides an auditable, deterministic Requirement-to-Code Traceability Engine (`src/requirements`) that links specification requirements to code implementation entities in Neo4j.
+
+### Semantic Model & Edge Direction
+Implementation links follow the directed semantic pattern:
+`(:Requirement)-[:IMPLEMENTS {id, status, mapping_method, evidence, created_at, verified_at, verified_by, confidence}]->(CodeEntity)`
+
+* Meaning: The software requirement is implemented by this code entity (class, method, function, or module).
+* Formatted ID: `map:<requirement_id>:<clean_entity_id>:<snapshot_id>` ensuring strict uniqueness per requirement, entity, and snapshot.
+
+### Multi-Format Specification Ingestion
+The parser (`RequirementParser`) extracts structured requirements from:
+1. **JSON**: Array of objects or dictionary envelope with `requirements` key.
+2. **CSV**: Headers with `id`/`requirement_id`, `title`, `description`, `type`, `priority`.
+3. **Markdown**: Document sections with headings (e.g., `### REQ-001: User Authentication [security] [high]`) or bold bullet points.
+4. **Plain Text**: Numbered or prefixed requirement paragraphs.
+
+Every requirement calculates a deterministic SHA-256 `content_hash` over its ID, title, and statement, preventing silent tampering. Duplicate keys within the same document raise an explicit `RequirementParseError`.
+
+### Verification Lifecycle
+Every implementation mapping transitions through a strict human-in-the-loop lifecycle:
+* `PROPOSED`: Suggested candidate link (default for newly discovered or heuristic links).
+* `VERIFIED`: Formally confirmed by a human reviewer with reviewer attribution (`verified_by`).
+* `REJECTED`: Invalidated or non-matching link.
+
+> [!IMPORTANT]
+> **Heuristic Promotion Guard**: Heuristic mappings (`mapping_method = 'heuristic'`) are strictly prohibited from entering `VERIFIED` status automatically. Human verification is mandatory before an implementation link is considered verified.
+
+### Auditable Coverage Metrics
+Traceability coverage measures the proportion of requirements that have verified code implementations:
+$$\text{Verified Coverage \%} = \left(\frac{\text{verified\_mapped\_requirements}}{\text{total\_requirements}}\right) \times 100.0$$
+
+* `total_requirements`: Total distinct requirements in the repository's active requirement set.
+* `verified_mapped_requirements`: Requirements with at least 1 `VERIFIED` implementation mapping.
+* `proposed_mapped_requirements`: Requirements with only `PROPOSED` mappings (not counted in verified percentage).
+* `unmapped_requirements`: Requirements with 0 implementation mappings.
+
+### Python SDK Usage Example
+
+```python
+from src.integrations.neo4j.config import get_neo4j_config
+from src.integrations.neo4j.driver import Neo4jDriverFactory
+from src.integrations.neo4j.repository import Neo4jRepository
+from src.requirements import TraceabilityService, MappingStatus, MappingMethod
+
+config = get_neo4j_config()
+factory = Neo4jDriverFactory(config)
+repo = Neo4jRepository(factory)
+service = TraceabilityService(repo)
+
+# 1. Import requirements from Markdown specification
+set_id, artifacts = service.import_requirements(
+    repository_id="repo1",
+    content="### REQ-001: Session Token Validation\nToken must be validated on every request.",
+    filename="spec.md",
+    format_hint="markdown",
+)
+
+# 2. Establish implementation mapping
+mapping = service.create_mapping(
+    requirement_id="REQ-001",
+    entity_id="func:snap1:auth.py:verify_token",
+    snapshot_id="snap1",
+    status=MappingStatus.PROPOSED,
+    mapping_method=MappingMethod.MANUAL,
+    evidence="Implements token check per Section 3",
+)
+
+# 3. Human verification approval
+verified = service.update_mapping(
+    mapping_id=mapping.id,
+    status=MappingStatus.VERIFIED,
+    verified_by="lead_architect",
+    evidence="Audited and approved",
+)
+
+# 4. Calculate coverage
+cov = service.get_coverage("snap1")
+print(f"Verified Coverage: {cov.verified_coverage_percentage}% ({cov.verified_mapped_requirements}/{cov.total_requirements})")
+```
+
+
 
 

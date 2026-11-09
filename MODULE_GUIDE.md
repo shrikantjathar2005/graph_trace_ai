@@ -97,12 +97,14 @@ This guide explains the internal modules of GraphTrace AI, their specific respon
   - `PersistenceResult`: Verified summary of persisted nodes, edges, duration, and completion status in Neo4j.
 
 ### Module 3: Intelligence & Reasoning Engine (`Member 3`)
-* **Package**: `src/impact`, `src/traversal`, `src/services/reasoning`, `src/services/traceability`
+* **Package**: `src/requirements`, `src/impact`, `src/traversal`, `src/services/reasoning`
 * **Key Components**:
+  - `TraceabilityService` (`src/requirements/traceability_service.py`): Coordinates requirement-to-code traceability relationships `(:Requirement)-[:IMPLEMENTS]->(CodeEntity)`, forward traceability, reverse traceability (direct and transitive via dependency callers), human verification lifecycle (`PROPOSED`, `VERIFIED`, `REJECTED`), and auditable coverage metrics. Prevents automatic promotion of heuristic links without human sign-off.
+  - `RequirementParser` (`src/requirements/parser.py`): Ingests specification requirements across JSON arrays/envelopes, CSV rows, Markdown structured headings and bullet lists, and plain text. Enforces duplicate ID detection and computes tamper-evident SHA-256 digests.
   - `ImpactAnalyzer` (`src/impact/impact_analyzer.py`): Computes deterministic change impact analysis by traversing incoming semantic relationships (`CALLS`, `IMPORTS`, `EXTENDS`). Categorizes blast radius into Direct (depth 1), Transitive (depth $\ge 2$), and Heuristic impact with minimum discovered depths, ordered `intermediate_entities`, and stable representative paths (tie-broken by stable entity and relationship IDs). Implements Cypher-side distinct entity grouping, $O(\log N)$ anchor index seeking, and strict snapshot isolation.
   - `TraversalService` (`src/traversal/traversal_service.py`): Coordinates multi-hop dependency analysis, cycle detection, path finding, and class inheritance hierarchies.
 * **Responsibilities**:
-  1. Traceability: construct deterministic and inferred chains (`Requirement` -> `Architecture` -> `Class/Method` -> `TestCase` -> `Doc`).
+  1. Traceability: construct deterministic and inferred chains (`Requirement` -> `Class/Method/Function` -> `TestCase` -> `Doc`).
   2. Change Impact: given a modified symbol, perform reverse graph traversal to discover directly and transitively affected components without guessing numerical risk.
   3. GraphRAG: assemble retrieved subgraphs into grounded prompts for the LLM.
   4. Enforce citation rules: ensure LLM answers cite specific files and lines extracted from graph nodes.
@@ -110,16 +112,17 @@ This guide explains the internal modules of GraphTrace AI, their specific respon
 ### Module 4: Frontend & Visualization (`Member 4`)
 * **Package**: `public/` (`public/index.html`, `public/styles.css`, `public/api.js`, `public/app.js`)
 * **Key Components**:
-  - `GraphTraceAPI` (`public/api.js`): Zero-dependency API client communicating with FastAPI endpoints (`/api/v1/...`).
-  - `GraphTraceApp` (`public/app.js`): Interactive application controller managing views, snapshot switching, live status indicators, modal dialogs, HTML5 2D Canvas graph rendering (2D force simulation and pseudo-3D mathematical perspective projection), persistent source code viewer with line highlighting, and interactive change impact analysis with dependency path highlighting.
+  - `GraphTraceAPI` (`public/api.js`): Zero-dependency API client communicating with FastAPI endpoints (`/api/v1/...`) including requirement importation, mapping creation, status updates, forward/reverse traceability, and coverage metrics.
+  - `GraphTraceApp` (`public/app.js`): Interactive application controller managing views, snapshot switching, live status indicators, modal dialogs, HTML5 2D Canvas graph rendering (2D force simulation and pseudo-3D mathematical perspective projection), persistent source code viewer with line highlighting, interactive change impact analysis with dependency path highlighting, and the Requirement-to-Code Traceability Matrix.
 * **Responsibilities**:
   1. Render interactive nodes and edges with intuitive coloring by artifact type (Class, Function, Method, SourceFile).
   2. Provide interactive pan/zoom, filtering by label/relationship type, and node search.
-  3. Display clickable provenance inspector: selecting an entity shows the source coordinates, incoming callers, outgoing callees, dependencies, and change impact analysis.
+  3. Display clickable provenance inspector: selecting an entity shows the source coordinates, incoming callers, outgoing callees, dependencies, change impact analysis, and linked requirements.
   4. Provide clean project management (ZIP upload modal with drag-and-drop, repository snapshot switcher, live backend health status bar).
   5. Provide honest UX communication, distinguishing deterministic AST/Neo4j graph intelligence from upcoming Milestone 3 features (GraphRAG and dynamic test execution).
   6. Provide persistent original source code inspection with line numbers, symbol coordinate highlighting, and contextual lines in the Node Inspector Code tab using safe DOM manipulation.
   7. Render deterministic change impact analysis with direct and indirect affected lists, representative path highlighting on the graph canvas, and quick transitions to source code inspection.
+  8. Render the Requirement Traceability view (`traceabilityPage`) with auditable coverage bar, metric pills (Total, Verified, Proposed, Unmapped), requirements catalog table, trace drilldown panel, and modal controls for importing specs and creating implementation links.
 
 ### Module 5: Application API & Pipeline Orchestration Layer (`Full Stack Backend`)
 * **Package**: `src/api` (`main.py`, `dependencies.py`, `routes/`, `schemas/`), `src/services/pipeline_service.py`, `src/services/source_store.py`
@@ -127,8 +130,8 @@ This guide explains the internal modules of GraphTrace AI, their specific respon
   - `FastAPI Application` (`src/api/main.py`): App instance with lifespan context manager, CORS middleware, centralized exception handling, and request logging.
   - `PipelineService` (`src/services/pipeline_service.py`): Top-level coordinator automating ZIP upload -> secure ingestion -> Tree-sitter AST extraction -> symbol resolution -> staged Neo4j UNWIND persistence -> persistent source store commit & verification -> Neo4j snapshot status completion transition with compensating rollback on errors.
   - `SourceStore` (`src/services/source_store.py`): Isolated persistent snapshot storage service retaining source files in `data/snapshots/<snapshot_id>/src/` with SHA-256 verification, coordinate-bounded slicing, truncation guards (line limits & byte caps), and startup reconciliation.
-  - `Dependencies` (`src/api/dependencies.py`): Dependency injection providers for connection pooling, repository access, and source storage.
-  - `API Routers` (`src/api/routes/`): Modular REST route handlers (`health`, `repositories`, `snapshots`, `entities`, `traversal`).
+  - `Dependencies` (`src/api/dependencies.py`): Dependency injection providers for connection pooling, repository access, source storage, impact analyzer, and traceability service.
+  - `API Routers` (`src/api/routes/`): Modular REST route handlers (`health`, `repositories`, `snapshots`, `entities`, `traversal`, `requirements`).
   - `DTO Schemas` (`src/api/schemas/`): Request parameter models and frozen Pydantic response DTOs.
 * **Responsibilities**:
   1. Expose all GraphTrace AI capabilities through validated REST endpoints under `/api/v1`.

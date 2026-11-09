@@ -443,9 +443,11 @@ class TestSchemaAndSecurityAllowlists:
         initializer = SchemaInitializer(repo)
 
         statements = initializer.initialize_schema()
-        assert len(statements) == 18
+        assert len(statements) == 22
         assert any("constraint_class_id" in s for s in statements)
         assert any("constraint_function_id" in s for s in statements)
+        assert any("constraint_requirement_id" in s for s in statements)
+        assert any("constraint_rel_implements_id" in s for s in statements)
         assert any("constraint_rel_calls_id" in s for s in statements)
         assert any("constraint_rel_imports_id" in s for s in statements)
         assert any("index_class_symbol_key" in s for s in statements)

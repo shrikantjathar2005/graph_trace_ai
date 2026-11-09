@@ -19,6 +19,18 @@ from src.api.dependencies import (
     get_pipeline_service,
     get_source_store,
     get_impact_analyzer,
+    get_traceability_service,
+)
+from src.requirements.models import (
+    EntityTraceabilityItem,
+    MappingMethod,
+    MappingStatus,
+    RequirementArtifact,
+    RequirementMapping,
+    RequirementPriority,
+    RequirementTraceabilityItem,
+    RequirementType,
+    TraceabilityCoverage,
 )
 from src.graph.models import (
     CallerNode,
@@ -105,7 +117,12 @@ def mock_impact_analyzer():
 
 
 @pytest.fixture
-def client(mock_driver_factory, mock_reader, mock_traversal, mock_pipeline, mock_source_store, mock_impact_analyzer):
+def mock_traceability():
+    return MagicMock()
+
+
+@pytest.fixture
+def client(mock_driver_factory, mock_reader, mock_traversal, mock_pipeline, mock_source_store, mock_impact_analyzer, mock_traceability):
     """
     TestClient with mocked application dependencies.
     """
@@ -115,6 +132,7 @@ def client(mock_driver_factory, mock_reader, mock_traversal, mock_pipeline, mock
     app.dependency_overrides[get_pipeline_service] = lambda: mock_pipeline
     app.dependency_overrides[get_source_store] = lambda: mock_source_store
     app.dependency_overrides[get_impact_analyzer] = lambda: mock_impact_analyzer
+    app.dependency_overrides[get_traceability_service] = lambda: mock_traceability
 
     with TestClient(app) as test_client:
         yield test_client
@@ -1129,3 +1147,303 @@ def test_cors_middleware_headers(client):
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == "http://localhost:3000"
     assert response.headers["access-control-allow-credentials"] == "true"
+
+
+# ==================== Milestone 2.5: Requirement Traceability Tests ====================
+
+
+def test_import_requirements_multipart(client, mock_traceability):
+    mock_artifact = RequirementArtifact(
+        id="req:repo1:REQ-101",
+        requirement_id="REQ-101",
+        repository_id="repo1",
+        requirement_set_id="set1",
+        title="Authentication Token",
+        description="Generate JWT tokens.",
+        requirement_type=RequirementType.SECURITY,
+        priority=RequirementPriority.HIGH,
+        document_name="spec.json",
+        location=None,
+        content_hash="hash123",
+        created_at="2026-11-09T00:00:00Z",
+    )
+    mock_traceability.import_requirements.return_value = ("set1", [mock_artifact])
+
+    file_bytes = b'[{"id": "REQ-101", "title": "Authentication Token", "description": "Generate JWT tokens.", "type": "security", "priority": "high"}]'
+    response = client.post(
+        "/api/v1/repositories/repo1/requirements/import",
+        files={"file": ("spec.json", file_bytes, "application/json")},
+    )
+    assert response.status_code == 201
+    data = response.json()
+    assert len(data) == 1
+    assert data[0]["requirement_id"] == "REQ-101"
+    assert data[0]["requirement_type"] == "security"
+
+
+def test_import_requirements_json_body(client, mock_traceability):
+    mock_artifact = RequirementArtifact(
+        id="req:repo1:REQ-102",
+        requirement_id="REQ-102",
+        repository_id="repo1",
+        requirement_set_id="set2",
+        title="Rate Limiter",
+        description="Limit requests.",
+        requirement_type=RequirementType.PERFORMANCE,
+        priority=RequirementPriority.MEDIUM,
+        document_name="body.json",
+        location=None,
+        content_hash="hash456",
+        created_at="2026-11-09T00:00:00Z",
+    )
+    mock_traceability.import_requirements.return_value = ("set2", [mock_artifact])
+
+    response = client.post(
+        "/api/v1/repositories/repo1/requirements/import",
+        json={"content": '[{"id": "REQ-102", "title": "Rate Limiter", "description": "Limit requests."}]', "format": "json"},
+    )
+    assert response.status_code == 201
+    data = response.json()
+    assert len(data) == 1
+    assert data[0]["requirement_id"] == "REQ-102"
+
+
+def test_list_repository_requirements(client, mock_traceability):
+    mock_artifact = RequirementArtifact(
+        id="req:repo1:REQ-101",
+        requirement_id="REQ-101",
+        repository_id="repo1",
+        requirement_set_id="set1",
+        title="Authentication Token",
+        description="Generate JWT tokens.",
+        requirement_type=RequirementType.SECURITY,
+        priority=RequirementPriority.HIGH,
+        document_name="spec.json",
+        location=None,
+        content_hash="hash123",
+        created_at="2026-11-09T00:00:00Z",
+    )
+    mock_traceability.list_requirements.return_value = [mock_artifact]
+
+    response = client.get("/api/v1/repositories/repo1/requirements")
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data) == 1
+    assert data[0]["requirement_id"] == "REQ-101"
+
+
+def test_get_requirement_by_id(client, mock_traceability):
+    mock_artifact = RequirementArtifact(
+        id="req:repo1:REQ-101",
+        requirement_id="REQ-101",
+        repository_id="repo1",
+        requirement_set_id="set1",
+        title="Authentication Token",
+        description="Generate JWT tokens.",
+        requirement_type=RequirementType.SECURITY,
+        priority=RequirementPriority.HIGH,
+        document_name="spec.json",
+        location=None,
+        content_hash="hash123",
+        created_at="2026-11-09T00:00:00Z",
+    )
+    mock_traceability.get_requirement.return_value = mock_artifact
+
+    response = client.get("/api/v1/requirements/REQ-101")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["requirement_id"] == "REQ-101"
+    assert data["title"] == "Authentication Token"
+
+
+def test_get_requirement_not_found(client, mock_traceability):
+    mock_traceability.get_requirement.return_value = None
+
+    response = client.get("/api/v1/requirements/REQ-UNKNOWN")
+    assert response.status_code == 404
+    assert "not found" in response.json()["detail"]
+
+
+def test_get_forward_traceability(client, mock_traceability):
+    mock_artifact = RequirementArtifact(
+        id="req:repo1:REQ-101",
+        requirement_id="REQ-101",
+        repository_id="repo1",
+        requirement_set_id="set1",
+        title="Authentication Token",
+        description="Generate JWT tokens.",
+        requirement_type=RequirementType.SECURITY,
+        priority=RequirementPriority.HIGH,
+        document_name="spec.json",
+        location=None,
+        content_hash="hash123",
+        created_at="2026-11-09T00:00:00Z",
+    )
+    mock_mapping = RequirementMapping(
+        id="map:REQ-101:func1:snap1",
+        requirement_id="REQ-101",
+        code_entity_id="func1",
+        repository_id="repo1",
+        snapshot_id="snap1",
+        status=MappingStatus.VERIFIED,
+        mapping_method=MappingMethod.MANUAL,
+        evidence="Manual link",
+        created_at="2026-11-09T00:00:00Z",
+        verified_at="2026-11-09T00:00:00Z",
+        verified_by="lead_dev",
+        confidence=1.0,
+    )
+    trace_item = RequirementTraceabilityItem(
+        mapping=mock_mapping,
+        entity_id="func1",
+        entity_name="generate_token",
+        entity_type="Function",
+        file_path="src/auth.py",
+        start_line=10,
+        end_line=25,
+    )
+
+    mock_traceability.get_requirement.return_value = mock_artifact
+    mock_traceability.get_forward_traceability.return_value = [trace_item]
+
+    response = client.get("/api/v1/requirements/REQ-101/traceability?snapshot_id=snap1")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["requirement"]["requirement_id"] == "REQ-101"
+    assert data["total_implementations"] == 1
+    assert data["implementations"][0]["entity_name"] == "generate_token"
+    assert data["implementations"][0]["mapping"]["status"] == "verified"
+
+
+def test_create_mapping_endpoint(client, mock_traceability):
+    mock_mapping = RequirementMapping(
+        id="map:REQ-101:func1:snap1",
+        requirement_id="REQ-101",
+        code_entity_id="func1",
+        repository_id="repo1",
+        snapshot_id="snap1",
+        status=MappingStatus.PROPOSED,
+        mapping_method=MappingMethod.MANUAL,
+        evidence="Link notes",
+        created_at="2026-11-09T00:00:00Z",
+        verified_at=None,
+        verified_by=None,
+        confidence=1.0,
+    )
+    mock_traceability.create_mapping.return_value = mock_mapping
+
+    response = client.post(
+        "/api/v1/requirements/REQ-101/mappings",
+        json={
+            "entity_id": "func1",
+            "snapshot_id": "snap1",
+            "mapping_method": "manual",
+            "status": "proposed",
+            "confidence": 1.0,
+            "evidence": "Link notes",
+        },
+    )
+    assert response.status_code == 201
+    data = response.json()
+    assert data["id"] == "map:REQ-101:func1:snap1"
+    assert data["status"] == "proposed"
+
+
+def test_update_mapping_status_endpoint(client, mock_traceability):
+    mock_mapping = RequirementMapping(
+        id="map:REQ-101:func1:snap1",
+        requirement_id="REQ-101",
+        code_entity_id="func1",
+        repository_id="repo1",
+        snapshot_id="snap1",
+        status=MappingStatus.VERIFIED,
+        mapping_method=MappingMethod.MANUAL,
+        evidence="Approved by auditor",
+        created_at="2026-11-09T00:00:00Z",
+        verified_at="2026-11-09T01:00:00Z",
+        verified_by="lead_auditor",
+        confidence=1.0,
+    )
+    mock_traceability.update_mapping.return_value = mock_mapping
+
+    response = client.patch(
+        "/api/v1/mappings/map:REQ-101:func1:snap1",
+        json={
+            "status": "verified",
+            "verified_by": "lead_auditor",
+            "evidence": "Approved by auditor",
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "verified"
+    assert data["verified_by"] == "lead_auditor"
+
+
+def test_delete_mapping_endpoint(client, mock_traceability):
+    mock_traceability.delete_mapping.return_value = True
+
+    response = client.delete("/api/v1/mappings/map:REQ-101:func1:snap1")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["deleted"] is True
+    assert data["mapping_id"] == "map:REQ-101:func1:snap1"
+
+
+def test_get_entity_requirements_endpoint(client, mock_traceability):
+    mock_artifact = RequirementArtifact(
+        id="req:repo1:REQ-101",
+        requirement_id="REQ-101",
+        repository_id="repo1",
+        requirement_set_id="set1",
+        title="Authentication Token",
+        description="Generate JWT tokens.",
+        requirement_type=RequirementType.SECURITY,
+        priority=RequirementPriority.HIGH,
+        document_name="spec.json",
+        location=None,
+        content_hash="hash123",
+        created_at="2026-11-09T00:00:00Z",
+    )
+    item = EntityTraceabilityItem(
+        requirement=mock_artifact,
+        mapping_status=MappingStatus.VERIFIED,
+        mapping_method=MappingMethod.MANUAL,
+        evidence="direct link",
+        is_direct=True,
+        transitive_distance=0,
+        path_via=(),
+    )
+    mock_traceability.get_reverse_traceability.return_value = [item]
+
+    response = client.get("/api/v1/entities/func:snap1:auth.py:generate/requirements?snapshot_id=snap1")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total_requirements"] == 1
+    assert data["direct_requirements_count"] == 1
+    assert data["requirements"][0]["requirement"]["requirement_id"] == "REQ-101"
+
+
+def test_get_traceability_coverage_endpoint(client, mock_traceability):
+    cov = TraceabilityCoverage(
+        snapshot_id="snap1",
+        repository_id="repo1",
+        total_requirements=10,
+        verified_mapped_requirements=8,
+        proposed_mapped_requirements=1,
+        unmapped_requirements=1,
+        total_mappings=9,
+        verified_mappings=8,
+        proposed_mappings=1,
+        rejected_mappings=0,
+        verified_coverage_percentage=80.0,
+    )
+    mock_traceability.get_coverage.return_value = cov
+
+    response = client.get("/api/v1/snapshots/snap1/traceability/coverage")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total_requirements"] == 10
+    assert data["verified_mapped_requirements"] == 8
+    assert data["verified_coverage_percentage"] == 80.0
+

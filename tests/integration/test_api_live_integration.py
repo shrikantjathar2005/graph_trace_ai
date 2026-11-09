@@ -6,6 +6,7 @@ ZIP upload -> ingestion -> AST parsing -> resolution -> persistence -> traversal
 """
 
 from io import BytesIO
+import json
 import zipfile
 import pytest
 from fastapi.testclient import TestClient
@@ -538,6 +539,150 @@ def test_live_impact_representative_path_determinism_and_equal_length_tie_breaki
     finally:
         repo.execute_write("MATCH (n {snapshot_id: $snap}) DETACH DELETE n", {"snap": snap_id})
         repo.execute_write("MATCH (s:Snapshot {id: $snap}) DETACH DELETE s", {"snap": snap_id})
+
+
+def test_live_requirement_traceability_lifecycle(live_client, uploaded_test_snapshot):
+    """
+    Live Neo4j integration test for Requirement Traceability Engine (Milestone 2.5).
+
+    Verifies end-to-end lifecycle:
+        1. Import structured requirements into live repository.
+        2. Query initial unmapped coverage (0.0%).
+        3. Create PROPOSED implementation mapping (coverage remains 0.0%).
+        4. Human verification transition to VERIFIED (coverage increases to 50.0%).
+        5. Forward traceability: discover implementing code entities.
+        6. Reverse traceability: discover directly implemented requirements on symbol.
+        7. Clean deletion of mapping and auditable state update.
+    """
+    snap_id = uploaded_test_snapshot["snapshot_id"]
+    repo_id = uploaded_test_snapshot["repository_id"]
+
+    driver_factory = Neo4jDriverFactory()
+    repo = Neo4jRepository(driver_factory)
+
+    try:
+        # 1. Import requirements via JSON payload
+        req_doc = [
+            {
+                "id": "REQ-LIVE-01",
+                "title": "Addition Routine",
+                "description": "Provide a deterministic mathematical addition function.",
+                "type": "functional",
+                "priority": "high",
+            },
+            {
+                "id": "REQ-LIVE-02",
+                "title": "Calculator Base Hierarchy",
+                "description": "Provide a base calculator class abstraction.",
+                "type": "interface",
+                "priority": "medium",
+            },
+        ]
+        import_res = live_client.post(
+            f"/api/v1/repositories/{repo_id}/requirements/import",
+            json={"content": json.dumps(req_doc), "format": "json", "requirement_set_id": f"set_{snap_id[:8]}"},
+        )
+        assert import_res.status_code == 201
+        imported = import_res.json()
+        assert len(imported) == 2
+
+        # 2. List requirements
+        list_res = live_client.get(f"/api/v1/repositories/{repo_id}/requirements")
+        assert list_res.status_code == 200
+        req_keys = [r["requirement_id"] for r in list_res.json()]
+        assert "REQ-LIVE-01" in req_keys
+        assert "REQ-LIVE-02" in req_keys
+
+        # 3. Initial coverage: 0 verified mappings
+        cov_res = live_client.get(f"/api/v1/snapshots/{snap_id}/traceability/coverage")
+        assert cov_res.status_code == 200
+        cov = cov_res.json()
+        assert cov["total_requirements"] >= 2
+        assert cov["verified_mapped_requirements"] == 0
+        assert cov["verified_coverage_percentage"] == 0.0
+
+        # Locate target entity: function 'add'
+        graph_res = live_client.get(f"/api/v1/snapshots/{snap_id}/graph")
+        assert graph_res.status_code == 200
+        nodes = graph_res.json()["nodes"]
+        add_node = next(n for n in nodes if n["name"] == "add")
+
+        # 4. Create PROPOSED mapping
+        map_res = live_client.post(
+            "/api/v1/requirements/REQ-LIVE-01/mappings",
+            json={
+                "entity_id": add_node["id"],
+                "snapshot_id": snap_id,
+                "mapping_method": "manual",
+                "status": "proposed",
+                "evidence": "Implements math addition logic",
+            },
+        )
+        assert map_res.status_code == 201
+        mapping = map_res.json()
+        mapping_id = mapping["id"]
+        assert mapping["status"] == "proposed"
+
+        # Check coverage: proposed mapping does NOT increase verified coverage
+        cov_prop_res = live_client.get(f"/api/v1/snapshots/{snap_id}/traceability/coverage")
+        cov_prop = cov_prop_res.json()
+        assert cov_prop["proposed_mapped_requirements"] >= 1
+        assert cov_prop["verified_mapped_requirements"] == 0
+        assert cov_prop["verified_coverage_percentage"] == 0.0
+
+        # 5. Human Verification: Promote PROPOSED to VERIFIED
+        patch_res = live_client.patch(
+            f"/api/v1/mappings/{mapping_id}",
+            json={
+                "status": "verified",
+                "verified_by": "qa_lead_auditor",
+                "evidence": "Verified implementation in math_ops.py",
+            },
+        )
+        assert patch_res.status_code == 200
+        verified_mapping = patch_res.json()
+        assert verified_mapping["status"] == "verified"
+        assert verified_mapping["verified_by"] == "qa_lead_auditor"
+
+        # Check coverage: now verified count increases
+        cov_ver_res = live_client.get(f"/api/v1/snapshots/{snap_id}/traceability/coverage")
+        cov_ver = cov_ver_res.json()
+        assert cov_ver["verified_mapped_requirements"] >= 1
+        assert cov_ver["verified_coverage_percentage"] > 0.0
+
+        # 6. Forward Traceability: Requirement -> Code
+        fwd_res = live_client.get(f"/api/v1/requirements/REQ-LIVE-01/traceability?snapshot_id={snap_id}")
+        assert fwd_res.status_code == 200
+        fwd_data = fwd_res.json()
+        assert fwd_data["total_implementations"] == 1
+        assert fwd_data["implementations"][0]["entity_name"] == "add"
+        assert fwd_data["implementations"][0]["mapping"]["status"] == "verified"
+
+        # 7. Reverse Traceability: Code -> Requirement
+        rev_res = live_client.get(f"/api/v1/entities/{add_node['id']}/requirements?snapshot_id={snap_id}")
+        assert rev_res.status_code == 200
+        rev_data = rev_res.json()
+        assert rev_data["total_requirements"] >= 1
+        assert rev_data["direct_requirements_count"] >= 1
+        direct_req = next(r for r in rev_data["requirements"] if r["is_direct"])
+        assert direct_req["requirement"]["requirement_id"] == "REQ-LIVE-01"
+        assert direct_req["mapping_status"] == "verified"
+
+        # 8. Delete mapping
+        del_res = live_client.delete(f"/api/v1/mappings/{mapping_id}")
+        assert del_res.status_code == 200
+        assert del_res.json()["deleted"] is True
+
+        # Verify mapping is gone
+        cov_del_res = live_client.get(f"/api/v1/snapshots/{snap_id}/traceability/coverage")
+        assert cov_del_res.json()["verified_mapped_requirements"] == 0
+    finally:
+        # Cleanup requirements created for this test
+        repo.execute_write(
+            "MATCH (r:Requirement {repository_id: $repo}) DETACH DELETE r",
+            {"repo": repo_id},
+        )
+
 
 
 

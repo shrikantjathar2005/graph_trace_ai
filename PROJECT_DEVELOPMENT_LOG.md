@@ -2,14 +2,64 @@
 
 ## Project Status
 
-Current Milestone: M2.4 — Deterministic Change Impact Analysis Engine  
-Status: Completed, Audited & Performance Profiled (218 tests passing, 0 warnings)  
+Current Milestone: M2.5 — Requirement-to-Code Traceability Engine  
+Status: Completed (246 tests passing, 0 failures, 0 warnings)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 09 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 020 — Milestone 2.5 Requirement-to-Code Traceability Engine
+Date: 09 November 2026  
+Status: Completed  
+Objective:
+Build a deterministic, auditable requirement-to-code traceability module connecting software specification requirements to implementation code entities (classes, methods, functions, and modules) stored in the Neo4j knowledge graph. Implement forward traceability, reverse traceability with transitive caller propagation, multi-format ingestion (JSON, CSV, Markdown, text), human verification lifecycle (PROPOSED, VERIFIED, REJECTED), auditable coverage metrics, REST APIs under `/api/v1`, and full frontend integration.
+
+Work Completed:
+1. Neo4j Schema & Constraints Expansion:
+   - Added `NodeLabel.REQUIREMENT = "Requirement"` to graph domain models.
+   - Declared `RelationshipType.IMPLEMENTS = "IMPLEMENTS"` connecting `(:Requirement)-[:IMPLEMENTS]->(CodeEntity)`.
+   - Added schema uniqueness constraints: `constraint_requirement_id` on `(r:Requirement).id` and `constraint_rel_implements_id` on `()-[r:IMPLEMENTS]-().id`.
+   - Added lookup indexes: `index_requirement_repo` on `(r:Requirement).repository_id` and `index_requirement_set` on `(r:Requirement).requirement_set_id`. Schema statements increased from 18 to 22.
+2. Domain Models (`src/requirements/models.py`):
+   - Created immutable Pydantic models: `RequirementType`, `RequirementPriority`, `MappingStatus` (`PROPOSED`, `VERIFIED`, `REJECTED`), `MappingMethod` (`MANUAL`, `HEURISTIC`), `RequirementArtifact` (with SHA-256 `content_hash`), `RequirementMapping`, `RequirementTraceabilityItem`, `EntityTraceabilityItem`, and `TraceabilityCoverage`.
+3. Multi-Format Parser (`src/requirements/parser.py`):
+   - Implemented `RequirementParser.parse_document` with support for JSON arrays/envelopes, CSV rows, Markdown headings (`### REQ-001: Title [type] [priority]`) and bullet lists, and plain text.
+   - Enforced tamper-evident SHA-256 digest calculation over requirement ID, title, and statement text.
+   - Enforced duplicate requirement key detection across document artifacts with explicit `RequirementParseError`.
+4. Traceability Engine & Cypher Queries (`src/requirements/queries.py` & `src/requirements/traceability_service.py`):
+   - Implemented `import_requirements`: upserts `Requirement` nodes linked to `Repository` via `CONTAINS`.
+   - Implemented `create_mapping`: enforces completed snapshot validation, target entity existence, duplicate mapping prevention, and **Heuristic Promotion Guard** (rejects creating heuristic links with `VERIFIED` status without human review).
+   - Implemented `update_mapping`: promotes `PROPOSED` $\to$ `VERIFIED` or transitions to `REJECTED` with reviewer attribution (`verified_by`).
+   - Implemented `delete_mapping`: permanently purges implementation links.
+   - Implemented `get_forward_traceability`: discovers all implementing code entities in a snapshot with file coordinates and mapping provenance.
+   - Implemented `get_reverse_traceability`: discovers directly implemented requirements and transitively affected requirements propagating through caller dependencies.
+   - Implemented `get_coverage`: computes auditable coverage percentage:
+     $$\text{Verified Coverage \%} = \left(\frac{\text{verified\_mapped\_requirements}}{\text{total\_requirements}}\right) \times 100.0$$
+5. REST API Layer (`src/api/routes/requirements.py`):
+   - `POST /api/v1/repositories/{repo_id}/requirements/import`: multipart file upload and JSON body support.
+   - `GET /api/v1/repositories/{repo_id}/requirements`: requirement catalog with optional set filter.
+   - `GET /api/v1/requirements/{req_id}`: single requirement lookup.
+   - `GET /api/v1/requirements/{req_id}/traceability`: forward traceability discovery.
+   - `POST /api/v1/requirements/{req_id}/mappings`: implementation mapping creation.
+   - `PATCH /api/v1/mappings/{map_id}`: human verification status transition.
+   - `DELETE /api/v1/mappings/{map_id}`: mapping removal.
+   - `GET /api/v1/entities/{entity_id}/requirements`: reverse traceability lookup.
+   - `GET /api/v1/snapshots/{snapshot_id}/traceability/coverage`: auditable coverage metrics.
+6. Frontend Integration (`public/api.js`, `public/app.js`, `public/styles.css`, `public/index.html`):
+   - Extended `window.GraphTraceAPI` with 9 requirement client methods.
+   - Added Requirement Traceability view (`traceabilityPage`) with coverage progress bar, metric cards (Total, Verified, Proposed, Unmapped), requirements catalog table, and trace drilldown panel.
+   - Added Node Inspector "Requirements" tab with direct implementation mappings, status transition buttons (Verify, Reject, Delete), and transitive dependency breadcrumbs.
+   - Integrated HTML5 dialogs: `req-import-dialog` (drag-and-drop file upload / text paste) and `req-map-dialog` (interactive implementation linking).
+7. Testing & Verification:
+   - Added `tests/unit/test_requirements.py` (16 unit tests for domain models, parsers, and service).
+   - Added 11 endpoint unit tests to `tests/unit/test_api_routes.py`.
+   - Added `test_live_requirement_traceability_lifecycle` to `tests/integration/test_api_live_integration.py` against local Neo4j Community DBMS.
+   - Total test suite expanded to **246 tests passing** (0 failures, 0 warnings).
+
+---
 
 ### Entry 019 — Milestone 2.4 Final Query Validation & Empirical Performance Profiling
 Date: 09 November 2026  

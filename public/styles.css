@@ -313,3 +313,178 @@ table td strong{color:var(--ink)}
 .impact-evidence-details{font-size:9px;color:var(--muted);border-top:1px dashed var(--line);padding-top:4px;margin-top:4px}
 
 
+
+/* =============================================================
+   Requirement-to-Code Traceability (Milestone 2.5)
+   ============================================================= */
+.trace-coverage-card {
+  padding: 16px;
+  background: var(--panel-bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-bottom: 20px;
+}
+.trace-coverage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.trace-coverage-pct {
+  font-size: 28px;
+  font-weight: 800;
+  font-family: var(--mono-font);
+  color: var(--ink);
+}
+.trace-coverage-bar {
+  height: 8px;
+  background: var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+  margin-bottom: 16px;
+}
+.trace-coverage-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #10b981, #059669);
+  border-radius: 4px;
+  transition: width 0.4s ease;
+}
+.trace-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+.trace-metric-pill {
+  padding: 10px 12px;
+  background: var(--panel-soft);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  text-align: center;
+}
+.trace-metric-val {
+  font-size: 18px;
+  font-weight: 700;
+  font-family: var(--mono-font);
+  color: var(--ink);
+}
+.trace-metric-lbl {
+  font-size: 10px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-top: 2px;
+}
+.trace-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  font-size: 9px;
+  font-weight: 700;
+  font-family: var(--mono-font);
+  border-radius: 4px;
+  text-transform: uppercase;
+}
+.trace-status-verified {
+  background: rgba(16, 185, 129, 0.15);
+  color: #059669;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+.trace-status-proposed {
+  background: rgba(245, 158, 11, 0.15);
+  color: #d97706;
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+.trace-status-rejected {
+  background: rgba(239, 68, 68, 0.15);
+  color: #dc2626;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+.trace-method-badge {
+  display: inline-block;
+  padding: 1px 5px;
+  font-size: 8px;
+  font-family: var(--mono-font);
+  border-radius: 3px;
+  background: var(--panel-soft);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+.trace-table-container {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-bg);
+}
+.trace-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.trace-table th {
+  padding: 10px 14px;
+  text-align: left;
+  background: var(--panel-soft);
+  font-weight: 600;
+  color: var(--ink);
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+}
+.trace-table td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-soft);
+  vertical-align: top;
+}
+.trace-table tr:hover td {
+  background: rgba(89, 167, 237, 0.04);
+}
+.trace-table tr.active-row td {
+  background: rgba(89, 167, 237, 0.08);
+}
+.trace-req-key {
+  font-family: var(--mono-font);
+  font-weight: 700;
+  color: var(--ink);
+}
+.trace-badge-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.trace-entity-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  font-family: var(--mono-font);
+  font-size: 10px;
+  background: var(--panel-soft);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--ink);
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+.trace-entity-tag:hover {
+  border-color: var(--accent);
+}
+.trace-inspector-card {
+  padding: 10px 12px;
+  background: var(--panel-soft);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-bottom: 8px;
+}
+.trace-inspector-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.trace-action-btn {
+  padding: 2px 7px;
+  font-size: 9px;
+  border-radius: 4px;
+  cursor: pointer;
+}

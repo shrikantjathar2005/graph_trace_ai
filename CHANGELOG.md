@@ -9,6 +9,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-11-09
+
+### Added
+- **Milestone 2.5: Requirement-to-Code Traceability Engine**:
+  - `src/requirements/models.py`:
+    - Domain models for requirement traceability: `RequirementArtifact`, `RequirementMapping`, `RequirementType`, `RequirementPriority`, `MappingStatus` (`PROPOSED`, `VERIFIED`, `REJECTED`), `MappingMethod` (`MANUAL`, `HEURISTIC`), `RequirementTraceabilityItem`, `EntityTraceabilityItem`, and `TraceabilityCoverage`. All models strictly immutable (`frozen=True`).
+  - `src/requirements/parser.py`:
+    - Multi-format requirement parser (`RequirementParser.parse_document`) supporting JSON arrays/envelopes, CSV documents, Markdown headings (`### REQ-001: Title [type] [priority]`) and bullet lists, and plain text.
+    - Tamper-evident SHA-256 digest calculation (`content_hash`) over requirement key, title, and statement text.
+    - Duplicate requirement ID detection across document artifacts with explicit `RequirementParseError`.
+  - `src/requirements/queries.py`:
+    - Optimized Cypher queries for requirement upsert, repository listing, forward traceability, reverse traceability (direct and transitive caller propagation), and auditable coverage metrics.
+  - `src/requirements/traceability_service.py`:
+    - Traceability service orchestrating requirement import, mapping creation, status transition, mapping deletion, forward/reverse traceability, and coverage metric computation.
+    - Enforced **Heuristic Promotion Guard**: heuristic links (`mapping_method = 'heuristic'`) are strictly prohibited from entering `VERIFIED` status without explicit human verification.
+    - Verified coverage formula: $\text{Verified Coverage \%} = (\text{verified\_mapped\_requirements} / \text{total\_requirements}) \times 100.0$.
+  - `src/graph/models.py` & `src/graph/schema.py`:
+    - Added `NodeLabel.REQUIREMENT = "Requirement"` and `RelationshipType.IMPLEMENTS = "IMPLEMENTS"`.
+    - Added uniqueness constraints `constraint_requirement_id` on `(r:Requirement).id` and `constraint_rel_implements_id` on `()-[r:IMPLEMENTS]-().id`.
+    - Added lookup indexes `index_requirement_repo` on `(r:Requirement).repository_id` and `index_requirement_set` on `(r:Requirement).requirement_set_id`. Schema statements increased to 22.
+  - `src/api/routes/requirements.py`:
+    - 9 REST API endpoints under `/api/v1`:
+      - `POST /repositories/{repo_id}/requirements/import`: Multipart file upload and JSON body support.
+      - `GET /repositories/{repo_id}/requirements`: List requirements with optional set filter.
+      - `GET /requirements/{req_id}`: Single requirement detail lookup.
+      - `GET /requirements/{req_id}/traceability`: Forward traceability discovery.
+      - `POST /requirements/{req_id}/mappings`: Create implementation mapping.
+      - `PATCH /mappings/{map_id}`: Human verification status update.
+      - `DELETE /mappings/{map_id}`: Delete implementation mapping.
+      - `GET /entities/{entity_id}/requirements`: Reverse traceability lookup (direct and transitive).
+      - `GET /snapshots/{snapshot_id}/traceability/coverage`: Auditable coverage metrics.
+  - `public/api.js` & `public/app.js` & `public/index.html` & `public/styles.css`:
+    - Added Requirement Traceability Matrix view (`traceabilityPage`) with coverage progress bar, metric cards, requirement catalog table, trace drilldown panel, and refresh action.
+    - Added Node Inspector "Requirements" tab with direct implementation links, status transition buttons (Verify, Reject, Delete), and transitive dependency breadcrumbs.
+    - Added HTML5 dialogs: `req-import-dialog` and `req-map-dialog`.
+  - `tests/unit/test_requirements.py`:
+    - 16 comprehensive unit tests covering domain models, multi-format parsers (JSON, CSV, Markdown, Text), duplicate detection, and service operations.
+  - `tests/unit/test_api_routes.py`:
+    - 11 endpoint unit tests for all requirement traceability routes.
+  - `tests/integration/test_api_live_integration.py`:
+    - Added `test_live_requirement_traceability_lifecycle` verifying end-to-end import, proposed mapping, human verification, forward traceability, reverse traceability, coverage changes, and deletion on live Neo4j Community DBMS.
+  - Full test suite expanded from 218 to **246 passing tests** across 16 test files (0 failures, 0 warnings).
+
 ## [0.9.2] - 2026-11-09
 
 ### Fixed

@@ -128,5 +128,100 @@
 
 <!-- Ask AI Dialog -->
 <dialog id="assistant-dialog" class="assistant-dialog"><form method="dialog"><button class="dialog-close" aria-label="Close">×</button></form><div class="eyebrow">GRAPH TRACE AI · MILESTONE 3 PREVIEW</div><h2>Ask about this code</h2><p class="muted">AI Reasoning & GraphRAG assistant is planned for Milestone 3. Generative explanations are currently disabled.</p><label for="assistant-prompt">What would you like to understand?</label><textarea id="assistant-prompt" rows="3" placeholder="e.g. Where is authentication logic defined?" disabled></textarea><button class="button button-dark" id="assistant-submit" disabled style="opacity: 0.6; cursor: not-allowed;">AI Reasoning (Planned for M3) →</button><div id="assistant-answer" class="assistant-answer" hidden></div></dialog>
+
+<!-- Requirements Import Dialog (M2.5) -->
+<dialog id="req-import-dialog" class="assistant-dialog upload-dialog">
+  <form method="dialog"><button class="dialog-close" aria-label="Close">×</button></form>
+  <div class="eyebrow">REQUIREMENT TRACEABILITY · MILESTONE 2.5</div>
+  <h2>Import Requirements</h2>
+  <p class="muted">Parse and hash requirements from JSON, CSV, Markdown, or plain text artifacts (100% offline, zero-cost).</p>
+
+  <div style="margin-top: 12px;">
+    <label for="req-import-file-input">File Upload (.json, .csv, .md, .txt)</label>
+    <div class="upload-dropzone" id="req-import-dropzone" style="cursor: pointer; padding: 18px 12px; margin-bottom: 8px;">
+      <span class="upload-icon" style="font-size: 24px;">📄</span>
+      <p id="req-import-file-label" style="margin: 4px 0 0; font-size: 11px;">Drop requirement artifact here or click to browse</p>
+      <input type="file" id="req-import-file-input" accept=".json,.csv,.md,.markdown,.txt" style="display: none;">
+    </div>
+  </div>
+
+  <div style="display: flex; gap: 8px; margin-bottom: 8px;">
+    <div style="flex: 1;">
+      <label for="req-import-format">Format Override</label>
+      <select id="req-import-format" style="width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-soft); color: var(--ink); font-size: 11px;">
+        <option value="">Auto-detect from extension</option>
+        <option value="json">JSON</option>
+        <option value="csv">CSV</option>
+        <option value="markdown">Markdown</option>
+        <option value="text">Plain Text</option>
+      </select>
+    </div>
+    <div style="flex: 1;">
+      <label for="req-import-set-id">Requirement Set ID (optional)</label>
+      <input type="text" id="req-import-set-id" placeholder="e.g. reqset_v1" style="width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-soft); color: var(--ink); font-size: 11px;">
+    </div>
+  </div>
+
+  <div style="margin-bottom: 12px;">
+    <label for="req-import-raw-content">Or Paste Document Content Directly</label>
+    <textarea id="req-import-raw-content" rows="4" placeholder="Paste JSON, CSV rows, Markdown headings, or numbered text here..." style="width: 100%; padding: 8px; font-family: var(--mono-font); font-size: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-soft); color: var(--ink); resize: vertical;"></textarea>
+  </div>
+
+  <div class="upload-status" id="req-import-status" hidden></div>
+
+  <div style="display: flex; gap: 8px; margin-top: 14px;">
+    <button type="button" class="button button-outline" id="req-import-cancel-btn" style="flex: 1;">Cancel</button>
+    <button type="button" class="button button-dark" id="req-import-submit-btn" style="flex: 1;">Import & Save →</button>
+  </div>
+</dialog>
+
+<!-- Requirement Implementation Mapping Dialog (M2.5) -->
+<dialog id="req-map-dialog" class="assistant-dialog">
+  <form method="dialog"><button class="dialog-close" aria-label="Close">×</button></form>
+  <div class="eyebrow">LINK REQUIREMENT TO CODE ENTITY</div>
+  <h2>Create Implementation Link</h2>
+  <p class="muted">Explicitly declare that a code entity implements a specified requirement with human verification.</p>
+
+  <div style="margin-top: 12px; margin-bottom: 8px;">
+    <label for="req-map-req-select">Requirement</label>
+    <select id="req-map-req-select" style="width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-soft); color: var(--ink); font-size: 11px;">
+      <option value="">Select requirement...</option>
+    </select>
+  </div>
+
+  <div style="margin-bottom: 8px;">
+    <label for="req-map-entity-id">Code Entity ID</label>
+    <input type="text" id="req-map-entity-id" readonly style="width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-bg); color: var(--ink); font-family: var(--mono-font); font-size: 10px;">
+  </div>
+
+  <div style="display: flex; gap: 8px; margin-bottom: 8px;">
+    <div style="flex: 1;">
+      <label for="req-map-status">Status</label>
+      <select id="req-map-status" style="width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-soft); color: var(--ink); font-size: 11px;">
+        <option value="proposed">Proposed (Pending Review)</option>
+        <option value="verified">Verified (Approved)</option>
+      </select>
+    </div>
+    <div style="flex: 1;">
+      <label for="req-map-method">Method</label>
+      <select id="req-map-method" style="width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-soft); color: var(--ink); font-size: 11px;">
+        <option value="manual">Manual (Human Link)</option>
+        <option value="heuristic">Heuristic (AST/Doc String)</option>
+      </select>
+    </div>
+  </div>
+
+  <div style="margin-bottom: 12px;">
+    <label for="req-map-evidence">Evidence / Review Rationale</label>
+    <textarea id="req-map-evidence" rows="2" placeholder="e.g. Implements token generation and hashing per section 3.2" style="width: 100%; padding: 8px; font-size: 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-soft); color: var(--ink); resize: vertical;"></textarea>
+  </div>
+
+  <div class="upload-status" id="req-map-status-msg" hidden></div>
+
+  <div style="display: flex; gap: 8px; margin-top: 14px;">
+    <button type="button" class="button button-outline" id="req-map-cancel-btn" style="flex: 1;">Cancel</button>
+    <button type="button" class="button button-dark" id="req-map-submit-btn" style="flex: 1;">Create Mapping →</button>
+  </div>
+</dialog>
 </body>
 </html>

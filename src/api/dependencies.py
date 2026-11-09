@@ -14,6 +14,7 @@ from src.integrations.neo4j.repository import Neo4jRepository
 from src.graph.graph_reader import GraphReader
 from src.traversal.traversal_service import TraversalService
 from src.impact.impact_analyzer import ImpactAnalyzer
+from src.requirements.traceability_service import TraceabilityService
 from src.services.pipeline_service import PipelineService
 from src.services.source_store import SourceStore
 
@@ -111,3 +112,14 @@ def get_impact_analyzer(
     Dependency provider for Deterministic Change Impact Analysis Engine.
     """
     return ImpactAnalyzer(repository)
+
+
+def get_traceability_service(
+    repository: Neo4jRepository = Depends(get_neo4j_repository),
+    impact_analyzer: ImpactAnalyzer = Depends(get_impact_analyzer),
+) -> TraceabilityService:
+    """
+    Dependency provider for Requirement Traceability Engine.
+    """
+    return TraceabilityService(repository=repository, impact_analyzer=impact_analyzer)
+

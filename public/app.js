@@ -52,6 +52,18 @@ let pageImpactError = null;
 let activeImpactHighlight = null;
 let currentSourceEntityId = null;
 
+// Milestone 2.5: Requirement-to-Code Traceability State
+let liveRequirements = [];
+let liveCoverage = null;
+let liveCoverageLoading = false;
+let selectedEntityRequirements = null;
+let selectedEntityRequirementsLoading = false;
+let selectedReqTraceability = null;
+let selectedReqTraceabilityLoading = false;
+let activeTraceabilityReqId = null;
+let reqImportDropzoneWired = false;
+let reqDialogsWired = false;
+
 // Fallback Sample Nodes & Edges (preserved from UI mock when in offline/sample mode)
 const SAMPLE_NODES = [
   { id: "endpoint", name: "POST /api/login", type: "API endpoint", kind: "code", symbol: "↗", path: "src/api/auth.py", line: "Lines 10-25", x: 75, y: 175, desc: "HTTP entry point for a client sign-in request.", why: "Start here to trace external requests into application logic.", in: [], out: [["ROUTES TO", "controller"]], sample: "POST /api/login" },
@@ -219,6 +231,10 @@ async function switchSnapshot(snapshotId, repoName = "") {
       selected = liveNodes[0].id;
       await fetchEntityInspectorData(selected);
     }
+    liveRequirements = [];
+    liveCoverage = null;
+    selectedReqTraceability = null;
+    loadTraceabilityData();
     notify(`Loaded snapshot: ${snapshotId.slice(0, 8)}... (${liveNodes.length} nodes)`);
   } catch (err) {
     console.error("Failed loading snapshot graph:", err);
@@ -271,6 +287,8 @@ async function fetchEntityInspectorData(entityId) {
   selectedEntityImpact = null;
   selectedEntityImpactLoading = false;
   selectedEntityImpactError = null;
+  selectedEntityRequirements = null;
+  selectedEntityRequirementsLoading = isLiveMode() && Boolean(activeSnapshotId);
   activeImpactHighlight = null;
 
   if (!isLiveMode()) return;
@@ -285,8 +303,13 @@ async function fetchEntityInspectorData(entityId) {
           return { error: (err && (err.payload?.detail || err.message)) || "Source code unavailable" };
         })
       );
+      promises.push(
+        window.GraphTraceAPI.getEntityRequirements(entityId, activeSnapshotId).catch(err => {
+          return { error: (err && (err.payload?.detail || err.message)) || "Requirements unavailable" };
+        })
+      );
     }
-    const [details, deps, source] = await Promise.all(promises);
+    const [details, deps, source, reqs] = await Promise.all(promises);
     if (currentSourceEntityId === entityId) {
       selectedEntityDetails = details;
       selectedDependencies = deps;
@@ -298,8 +321,20 @@ async function fetchEntityInspectorData(entityId) {
         selectedEntitySourceError = null;
       }
       selectedEntitySourceLoading = false;
+
+      selectedEntityRequirements = (reqs && !reqs.error) ? reqs : null;
+      selectedEntityRequirementsLoading = false;
+
       if (tab === "code") {
         renderInspectorSource();
+      }
+      if (tab === "requirements") {
+        const insp = $(".inspector");
+        if (insp) {
+          const n = getNode(selected);
+          insp.outerHTML = inspector(n);
+          attach();
+        }
       }
     }
   } catch (err) {
@@ -307,6 +342,7 @@ async function fetchEntityInspectorData(entityId) {
     if (currentSourceEntityId === entityId) {
       selectedEntitySourceLoading = false;
       selectedEntitySourceError = err.message || "Failed to load source";
+      selectedEntityRequirementsLoading = false;
       if (tab === "code") {
         renderInspectorSource();
       }
@@ -844,6 +880,9 @@ function inspectorContent(n) {
   if (tab === "impact") {
     return `<div id="inspector-impact-mount"></div>`;
   }
+  if (tab === "requirements") {
+    return renderInspectorRequirements(n);
+  }
   if (tab === "tests") {
     return `
       <h4>Verification Links</h4>
@@ -865,6 +904,94 @@ function inspectorContent(n) {
   `;
 }
 
+function renderInspectorRequirements(n) {
+  const isReal = isLiveMode();
+  if (!isReal) {
+    return `
+      <h4>Requirement Traceability</h4>
+      <p class="tiny-muted">Requirements are available in Live Neo4j mode. Connect an indexed repository snapshot to inspect and map requirements.</p>
+    `;
+  }
+
+  const reqsData = selectedEntityRequirements;
+  const isLoading = selectedEntityRequirementsLoading;
+
+  if (isLoading) {
+    return `<div class="source-loading"><span class="spinner"></span> Loading mapped requirements...</div>`;
+  }
+
+  let directHtml = "";
+  let transitiveHtml = "";
+
+  if (reqsData && reqsData.requirements && reqsData.requirements.length > 0) {
+    const directReqs = reqsData.requirements.filter(r => r.is_direct);
+    const transReqs = reqsData.requirements.filter(r => !r.is_direct);
+
+    if (directReqs.length > 0) {
+      directHtml = `
+        <h4 style="margin-top:8px;">Directly Implemented (${directReqs.length})</h4>
+        ${directReqs.map(r => `
+          <div class="trace-inspector-card">
+            <div class="trace-inspector-card-head">
+              <span class="trace-req-key">${esc(r.requirement.requirement_id)}</span>
+              <span class="trace-status-badge trace-status-${esc(r.mapping_status)}">${esc(r.mapping_status)}</span>
+            </div>
+            <strong style="font-size:11px;">${esc(r.requirement.title)}</strong>
+            <p class="tiny-muted" style="margin:4px 0;">${esc(r.evidence || r.requirement.description || "")}</p>
+            <div style="display:flex;gap:4px;margin-top:6px;align-items:center;">
+              <span class="trace-method-badge">${esc(r.mapping_method)}</span>
+              ${r.mapping_status === "proposed" ? `
+                <button type="button" class="button button-dark button-small trace-action-btn" data-action="verify-mapping" data-map-id="map:${esc(r.requirement.requirement_id)}:${esc(n.id)}:${esc(activeSnapshotId)}">✓ Verify</button>
+                <button type="button" class="button button-outline button-small trace-action-btn" data-action="reject-mapping" data-map-id="map:${esc(r.requirement.requirement_id)}:${esc(n.id)}:${esc(activeSnapshotId)}">✗ Reject</button>
+              ` : r.mapping_status === "verified" ? `
+                <button type="button" class="button button-outline button-small trace-action-btn" data-action="reject-mapping" data-map-id="map:${esc(r.requirement.requirement_id)}:${esc(n.id)}:${esc(activeSnapshotId)}">Revoke</button>
+              ` : `
+                <button type="button" class="button button-outline button-small trace-action-btn" data-action="verify-mapping" data-map-id="map:${esc(r.requirement.requirement_id)}:${esc(n.id)}:${esc(activeSnapshotId)}">Approve</button>
+              `}
+              <button type="button" class="button button-outline button-small trace-action-btn" style="color:#dc2626;" data-action="delete-mapping" data-map-id="map:${esc(r.requirement.requirement_id)}:${esc(n.id)}:${esc(activeSnapshotId)}">🗑</button>
+            </div>
+          </div>
+        `).join("")}
+      `;
+    }
+
+    if (transReqs.length > 0) {
+      transitiveHtml = `
+        <h4 style="margin-top:10px;">Transitively Affected (${transReqs.length})</h4>
+        <p class="tiny-muted" style="margin-bottom:6px;">This component is called/used by components implementing these requirements:</p>
+        ${transReqs.map(r => `
+          <div class="trace-inspector-card" style="border-left:3px solid #f59e0b;">
+            <div class="trace-inspector-card-head">
+              <span class="trace-req-key">${esc(r.requirement.requirement_id)}</span>
+              <span class="pill" style="font-size:8px;">${r.transitive_distance} hop${r.transitive_distance > 1 ? "s" : ""}</span>
+            </div>
+            <strong style="font-size:11px;">${esc(r.requirement.title)}</strong>
+            ${r.path_via && r.path_via.length > 0 ? `
+              <div class="impact-path-chain" style="font-size:8px;margin-top:4px;">
+                Via: ${r.path_via.map(p => esc(p.split(":").pop())).join(" → ")}
+              </div>
+            ` : ""}
+          </div>
+        `).join("")}
+      `;
+    }
+  }
+
+  const emptyMsg = (!directHtml && !transitiveHtml) ? `
+    <p class="tiny-muted" style="margin:10px 0;">No requirements linked to this code entity yet. Click below to establish an implementation mapping.</p>
+  ` : "";
+
+  return `
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+      <h4 style="margin:0;">Requirement Traceability</h4>
+      <button type="button" class="button button-dark button-small" style="font-size:9px;padding:3px 8px;" data-action="open-map-dialog" data-entity-id="${esc(n.id)}">+ Link Requirement</button>
+    </div>
+    ${emptyMsg}
+    ${directHtml}
+    ${transitiveHtml}
+  `;
+}
+
 function inspector(n) {
   const isReal = isLiveMode();
   return `
@@ -878,7 +1005,7 @@ function inspector(n) {
         <div class="inspector-path">${esc(n.path || "Source artifact")}</div>
       </div>
       <div class="inspector-tabs">
-        ${[["overview", "Overview"], ["code", "Code"], ["dependencies", "Links"], ["impact", "Impact"], ["tests", "Tests"]].map(t =>
+        ${[["overview", "Overview"], ["code", "Code"], ["dependencies", "Links"], ["impact", "Impact"], ["requirements", "Requirements"], ["tests", "Tests"]].map(t =>
           `<button type="button" data-tab="${t[0]}" class="${tab === t[0] ? "active" : ""}">${t[1]}</button>`
         ).join("")}
       </div>
@@ -1167,6 +1294,524 @@ function impactPage() {
       `}
     </div>
   </div>`;
+}
+
+function traceabilityPage() {
+  const isReal = isLiveMode();
+  return hdr("AUDITABLE TRACEABILITY", "Requirement-to-Code Traceability Matrix", "Explore explicit deterministic links connecting software requirements to implementation classes, methods, and functions.",
+    `<div style="display:flex;gap:8px;">
+      <button class="button button-outline button-small" data-action="refresh-traceability">↻ Refresh</button>
+      <button class="button button-dark button-small" data-action="open-req-import">↑ Import Requirements</button>
+    </div>`
+  ) +
+  `<div class="traceability-page-layout">
+    ${renderTraceabilityCoverage()}
+    <div style="display:grid;grid-template-columns:3fr 2fr;gap:16px;">
+      <div class="panel">
+        <div class="panel-head flex-between">
+          <div>
+            <h2>Requirements Catalog</h2>
+            <p>${liveRequirements ? liveRequirements.length : 0} specification requirements stored for active repository.</p>
+          </div>
+        </div>
+        <div class="panel-body" style="padding:0;">
+          ${renderTraceabilityTable()}
+        </div>
+      </div>
+      <div class="panel" id="traceability-detail-panel">
+        ${renderTraceabilityDetail()}
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderTraceabilityCoverage() {
+  if (liveCoverageLoading) {
+    return `<div class="trace-coverage-card"><div class="source-loading"><span class="spinner"></span> Loading traceability coverage metrics...</div></div>`;
+  }
+  if (!liveCoverage) {
+    return `
+      <div class="trace-coverage-card">
+        <div class="trace-coverage-head">
+          <div>
+            <span class="tiny-muted">AUDITABLE VERIFICATION METRIC</span>
+            <h3 style="margin:2px 0 0;">Verified Implementation Coverage</h3>
+          </div>
+          <div class="trace-coverage-pct">0.0%</div>
+        </div>
+        <div class="trace-coverage-bar"><div class="trace-coverage-fill" style="width:0%"></div></div>
+        <p class="tiny-muted">No coverage calculated yet. Select an active snapshot and import requirements to see metrics.</p>
+      </div>
+    `;
+  }
+  const pct = Number(liveCoverage.verified_coverage_percentage || 0).toFixed(1);
+  return `
+    <div class="trace-coverage-card">
+      <div class="trace-coverage-head">
+        <div>
+          <span class="tiny-muted">AUDITABLE VERIFICATION METRIC</span>
+          <h3 style="margin:2px 0 0;">Verified Implementation Coverage</h3>
+        </div>
+        <div class="trace-coverage-pct">${pct}%</div>
+      </div>
+      <div class="trace-coverage-bar">
+        <div class="trace-coverage-fill" style="width:${Math.min(100, Math.max(0, pct))}%"></div>
+      </div>
+      <div class="trace-metrics-grid">
+        <div class="trace-metric-pill">
+          <div class="trace-metric-val">${liveCoverage.total_requirements}</div>
+          <div class="trace-metric-lbl">Total Requirements</div>
+        </div>
+        <div class="trace-metric-pill">
+          <div class="trace-metric-val" style="color:#059669;">${liveCoverage.verified_mapped_requirements}</div>
+          <div class="trace-metric-lbl">Verified Mapped</div>
+        </div>
+        <div class="trace-metric-pill">
+          <div class="trace-metric-val" style="color:#d97706;">${liveCoverage.proposed_mapped_requirements}</div>
+          <div class="trace-metric-lbl">Proposed (Pending)</div>
+        </div>
+        <div class="trace-metric-pill">
+          <div class="trace-metric-val" style="color:#dc2626;">${liveCoverage.unmapped_requirements}</div>
+          <div class="trace-metric-lbl">Unmapped Requirements</div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderTraceabilityTable() {
+  if (!isLiveMode()) {
+    return `<div class="source-unavailable" style="padding:20px;">Traceability requires an active repository snapshot in Neo4j. Select or upload a repository to begin.</div>`;
+  }
+  if (!liveRequirements || liveRequirements.length === 0) {
+    return `<div class="source-unavailable" style="padding:24px;">No requirements imported yet. Click <strong>Import Requirements</strong> to upload JSON, CSV, Markdown, or plain text specs.</div>`;
+  }
+  return `
+    <div class="trace-table-container">
+      <table class="trace-table">
+        <thead>
+          <tr>
+            <th>Key</th>
+            <th>Type</th>
+            <th>Priority</th>
+            <th>Title</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${liveRequirements.map(r => `
+            <tr class="${activeTraceabilityReqId === r.requirement_id ? "active-row" : ""}">
+              <td><span class="trace-req-key">${esc(r.requirement_id)}</span></td>
+              <td><span class="tag">${esc(r.requirement_type)}</span></td>
+              <td><span class="pill" style="font-size:9px;padding:1px 5px;">${esc(r.priority)}</span></td>
+              <td><strong>${esc(r.title)}</strong><div class="tiny-muted" style="max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(r.description)}</div></td>
+              <td>
+                <button type="button" class="button button-outline button-small" style="padding:2px 7px;font-size:9px;" data-action="view-req-trace" data-req-id="${esc(r.requirement_id)}">View Trace →</button>
+              </td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function renderTraceabilityDetail() {
+  if (selectedReqTraceabilityLoading) {
+    return `<div class="panel-body"><div class="source-loading"><span class="spinner"></span> Loading forward implementations...</div></div>`;
+  }
+  if (!selectedReqTraceability) {
+    return `
+      <div class="panel-body">
+        <div style="text-align:center;padding:32px 16px;">
+          <h3 style="margin-bottom:8px;">Select a Requirement</h3>
+          <p class="tiny-muted">Click <strong>View Trace</strong> on any requirement from the catalog to inspect implementing code components and audit verification provenance.</p>
+        </div>
+      </div>
+    `;
+  }
+
+  const trace = selectedReqTraceability;
+  const req = trace.requirement;
+  const imps = trace.implementations || [];
+
+  return `
+    <div class="panel-head flex-between">
+      <div>
+        <div class="flex-between" style="gap:8px;">
+          <span class="trace-req-key" style="font-size:14px;">${esc(req.requirement_id)}</span>
+          <span class="tag">${esc(req.requirement_type)}</span>
+          <span class="pill" style="font-size:9px;">${esc(req.priority)}</span>
+        </div>
+        <h3 style="margin:4px 0 2px;">${esc(req.title)}</h3>
+        <span class="tiny-muted">${esc(req.document_name)} · SHA: ${esc(req.content_hash.slice(0, 10))}…</span>
+      </div>
+    </div>
+    <div class="panel-body">
+      <div style="margin-bottom:14px;padding:10px;background:var(--panel-soft);border-radius:8px;font-size:11px;line-height:1.5;">
+        ${esc(req.description)}
+      </div>
+
+      <div class="flex-between" style="margin-bottom:8px;">
+        <h4 style="margin:0;">Implementing Code Entities (${imps.length})</h4>
+      </div>
+
+      ${imps.length === 0 ? `
+        <div class="source-unavailable" style="padding:16px;">
+          No code entities currently implement this requirement in snapshot ${esc(trace.snapshot_id.slice(0, 8))}…
+        </div>
+      ` : `
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${imps.map(imp => `
+            <div class="trace-inspector-card">
+              <div class="trace-inspector-card-head">
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <span class="pill">${esc(imp.entity_type)}</span>
+                  <strong>${esc(imp.entity_name)}</strong>
+                </div>
+                <span class="trace-status-badge trace-status-${esc(imp.mapping.status)}">${esc(imp.mapping.status)}</span>
+              </div>
+              <div class="tiny-muted" style="font-family:var(--mono-font);font-size:9px;margin:3px 0 6px;">
+                ${esc(imp.file_path || "unknown")}:${imp.start_line}-${imp.end_line}
+              </div>
+              ${imp.mapping.evidence ? `<p class="tiny-muted" style="margin:0 0 6px;font-style:italic;">"${esc(imp.mapping.evidence)}"</p>` : ""}
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <span class="trace-method-badge">${esc(imp.mapping.mapping_method)}</span>
+                ${imp.mapping.status === "proposed" ? `
+                  <button type="button" class="button button-dark button-small trace-action-btn" data-action="verify-mapping" data-map-id="${esc(imp.mapping.id)}">✓ Verify</button>
+                  <button type="button" class="button button-outline button-small trace-action-btn" data-action="reject-mapping" data-map-id="${esc(imp.mapping.id)}">✗ Reject</button>
+                ` : imp.mapping.status === "verified" ? `
+                  <button type="button" class="button button-outline button-small trace-action-btn" data-action="reject-mapping" data-map-id="${esc(imp.mapping.id)}">Revoke Verification</button>
+                ` : `
+                  <button type="button" class="button button-outline button-small trace-action-btn" data-action="verify-mapping" data-map-id="${esc(imp.mapping.id)}">Approve Link</button>
+                `}
+                <button type="button" class="button button-outline button-small trace-action-btn" style="color:#dc2626;" data-action="delete-mapping" data-map-id="${esc(imp.mapping.id)}">🗑 Delete</button>
+                <button type="button" class="button button-outline button-small trace-action-btn" data-select-node="${esc(imp.entity_id)}">Open in Graph ↗</button>
+              </div>
+            </div>
+          `).join("")}
+        </div>
+      `}
+    </div>
+  `;
+}
+
+async function loadTraceabilityData(force = false) {
+  if (!isLiveMode()) return;
+  const repoId = activeRepoId || (activeSnapshotId ? activeSnapshotId.split(":")[1] : null);
+  if (!repoId) return;
+
+  try {
+    if (force || !liveRequirements || liveRequirements.length === 0) {
+      liveRequirements = await window.GraphTraceAPI.getRepositoryRequirements(repoId);
+    }
+    if (activeSnapshotId) {
+      liveCoverageLoading = true;
+      liveCoverage = await window.GraphTraceAPI.getTraceabilityCoverage(activeSnapshotId).catch(() => null);
+      liveCoverageLoading = false;
+    }
+    if (view === "traceability") {
+      render(view);
+    }
+  } catch (err) {
+    console.warn("Failed loading traceability data:", err);
+    liveCoverageLoading = false;
+  }
+}
+
+async function loadRequirementTraceability(reqId) {
+  if (!activeSnapshotId || !reqId) return;
+  activeTraceabilityReqId = reqId;
+  selectedReqTraceabilityLoading = true;
+  if (view === "traceability") {
+    const detailPanel = $("#traceability-detail-panel");
+    if (detailPanel) detailPanel.innerHTML = renderTraceabilityDetail();
+  }
+  try {
+    selectedReqTraceability = await window.GraphTraceAPI.getRequirementTraceability(reqId, activeSnapshotId);
+  } catch (err) {
+    console.warn("Failed loading requirement traceability:", err);
+    notify(`Failed loading traceability: ${err.message}`);
+    selectedReqTraceability = null;
+  } finally {
+    selectedReqTraceabilityLoading = false;
+    if (view === "traceability") {
+      const detailPanel = $("#traceability-detail-panel");
+      if (detailPanel) detailPanel.innerHTML = renderTraceabilityDetail();
+      attach();
+    }
+  }
+}
+
+function wireTraceability() {
+  wireReqDialogs();
+  if (isLiveMode() && (!liveRequirements || liveRequirements.length === 0 || !liveCoverage)) {
+    loadTraceabilityData();
+  }
+}
+
+function openReqImportDialog() {
+  const dialog = $("#req-import-dialog");
+  if (!dialog) return;
+  wireReqDialogs();
+  const statusEl = $("#req-import-status");
+  if (statusEl) {
+    statusEl.hidden = true;
+    statusEl.textContent = "";
+  }
+  dialog.showModal();
+}
+
+function openReqMapDialog(targetEntityId) {
+  const dialog = $("#req-map-dialog");
+  if (!dialog) return;
+  wireReqDialogs();
+
+  const entityInput = $("#req-map-entity-id");
+  if (entityInput) entityInput.value = targetEntityId || selected || "";
+
+  const selectEl = $("#req-map-req-select");
+  if (selectEl) {
+    selectEl.innerHTML = '<option value="">Select requirement...</option>' +
+      (liveRequirements || []).map(r => `<option value="${esc(r.requirement_id)}">${esc(r.requirement_id)} — ${esc(r.title)}</option>`).join("");
+  }
+
+  const statusEl = $("#req-map-status-msg");
+  if (statusEl) {
+    statusEl.hidden = true;
+    statusEl.textContent = "";
+  }
+
+  dialog.showModal();
+}
+
+function wireReqDialogs() {
+  if (reqDialogsWired) return;
+  reqDialogsWired = true;
+
+  const importCancel = $("#req-import-cancel-btn");
+  if (importCancel) {
+    importCancel.addEventListener("click", () => {
+      const d = $("#req-import-dialog");
+      if (d) d.close();
+    });
+  }
+  const mapCancel = $("#req-map-cancel-btn");
+  if (mapCancel) {
+    mapCancel.addEventListener("click", () => {
+      const d = $("#req-map-dialog");
+      if (d) d.close();
+    });
+  }
+
+  const dropzone = $("#req-import-dropzone");
+  const fileInput = $("#req-import-file-input");
+  const fileLabel = $("#req-import-file-label");
+  if (dropzone && fileInput) {
+    dropzone.addEventListener("click", () => fileInput.click());
+    dropzone.addEventListener("dragover", e => {
+      e.preventDefault();
+      dropzone.classList.add("dragover");
+    });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", e => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        fileInput.files = e.dataTransfer.files;
+        if (fileLabel) fileLabel.textContent = fileInput.files[0].name;
+      }
+    });
+    fileInput.addEventListener("change", () => {
+      if (fileInput.files && fileInput.files.length > 0 && fileLabel) {
+        fileLabel.textContent = fileInput.files[0].name;
+      }
+    });
+  }
+
+  const importSubmit = $("#req-import-submit-btn");
+  if (importSubmit) {
+    importSubmit.addEventListener("click", async () => {
+      const repoId = activeRepoId || (activeSnapshotId ? activeSnapshotId.split(":")[1] : null);
+      if (!repoId) {
+        notify("Select an active repository first.");
+        return;
+      }
+      const file = fileInput && fileInput.files && fileInput.files[0];
+      const formatSelect = $("#req-import-format");
+      const setInput = $("#req-import-set-id");
+      const rawText = $("#req-import-raw-content");
+      const statusEl = $("#req-import-status");
+
+      const format = formatSelect ? formatSelect.value : "";
+      const setId = setInput ? setInput.value.trim() : "";
+      const content = rawText ? rawText.value.trim() : "";
+
+      if (!file && !content) {
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "upload-status error";
+          statusEl.textContent = "Please select a file or paste content directly.";
+        }
+        return;
+      }
+
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.className = "upload-status";
+        statusEl.innerHTML = '<span class="spinner"></span> Importing and parsing requirements...';
+      }
+
+      try {
+        let res;
+        if (file) {
+          res = await window.GraphTraceAPI.importRequirements(repoId, file, {
+            format: format || undefined,
+            requirement_set_id: setId || undefined,
+          });
+        } else {
+          res = await window.GraphTraceAPI.importRequirements(repoId, {
+            content: content,
+            format: format || "json",
+            requirement_set_id: setId || undefined,
+            document_name: "pasted_requirements",
+          });
+        }
+
+        if (statusEl) {
+          statusEl.className = "upload-status success";
+          statusEl.textContent = `Successfully imported ${res.length} requirements!`;
+        }
+        notify(`Imported ${res.length} requirements!`);
+        setTimeout(() => {
+          const d = $("#req-import-dialog");
+          if (d) d.close();
+          loadTraceabilityData(true);
+        }, 600);
+      } catch (err) {
+        if (statusEl) {
+          statusEl.className = "upload-status error";
+          statusEl.textContent = `Import failed: ${err.message}`;
+        }
+      }
+    });
+  }
+
+  const mapSubmit = $("#req-map-submit-btn");
+  if (mapSubmit) {
+    mapSubmit.addEventListener("click", async () => {
+      const selectEl = $("#req-map-req-select");
+      const entityInput = $("#req-map-entity-id");
+      const statusSelect = $("#req-map-status");
+      const methodSelect = $("#req-map-method");
+      const evidenceInput = $("#req-map-evidence");
+      const statusEl = $("#req-map-status-msg");
+
+      const reqId = selectEl ? selectEl.value : "";
+      const entityId = entityInput ? entityInput.value : "";
+      const mapStatus = statusSelect ? statusSelect.value : "proposed";
+      const mapMethod = methodSelect ? methodSelect.value : "manual";
+      const evidence = evidenceInput ? evidenceInput.value.trim() : "";
+
+      if (!reqId || !entityId) {
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "upload-status error";
+          statusEl.textContent = "Please select a requirement and entity.";
+        }
+        return;
+      }
+
+      if (!activeSnapshotId) {
+        notify("No active snapshot selected.");
+        return;
+      }
+
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.className = "upload-status";
+        statusEl.innerHTML = '<span class="spinner"></span> Creating implementation link...';
+      }
+
+      try {
+        await window.GraphTraceAPI.createMapping(reqId, {
+          entity_id: entityId,
+          snapshot_id: activeSnapshotId,
+          status: mapStatus,
+          mapping_method: mapMethod,
+          confidence: 1.0,
+          evidence: evidence || undefined,
+        });
+
+        if (statusEl) {
+          statusEl.className = "upload-status success";
+          statusEl.textContent = "Implementation link created successfully!";
+        }
+        notify("Implementation mapping created!");
+
+        setTimeout(async () => {
+          const d = $("#req-map-dialog");
+          if (d) d.close();
+          if (selected) {
+            await fetchEntityInspectorData(selected);
+          }
+          if (activeTraceabilityReqId) {
+            await loadRequirementTraceability(activeTraceabilityReqId);
+          }
+          await loadTraceabilityData(true);
+          render(view);
+        }, 600);
+      } catch (err) {
+        if (statusEl) {
+          statusEl.className = "upload-status error";
+          statusEl.textContent = `Mapping failed: ${err.message}`;
+        }
+      }
+    });
+  }
+}
+
+async function handleUpdateMappingStatus(mapId, newStatus) {
+  try {
+    await window.GraphTraceAPI.updateMappingStatus(mapId, {
+      status: newStatus,
+      verified_by: "lead_engineer",
+      evidence: `Updated via UI to ${newStatus}`
+    });
+    notify(`Mapping status updated to ${newStatus.toUpperCase()}`);
+    if (activeSnapshotId) {
+      liveCoverage = await window.GraphTraceAPI.getTraceabilityCoverage(activeSnapshotId).catch(() => null);
+    }
+    if (activeTraceabilityReqId) {
+      await loadRequirementTraceability(activeTraceabilityReqId);
+    }
+    if (selected) {
+      await fetchEntityInspectorData(selected);
+    }
+    render(view);
+  } catch (err) {
+    notify(`Failed to update mapping: ${err.message}`);
+  }
+}
+
+async function handleDeleteMapping(mapId) {
+  if (!confirm("Are you sure you want to delete this implementation mapping?")) return;
+  try {
+    await window.GraphTraceAPI.deleteMapping(mapId);
+    notify("Implementation mapping removed.");
+    if (activeSnapshotId) {
+      liveCoverage = await window.GraphTraceAPI.getTraceabilityCoverage(activeSnapshotId).catch(() => null);
+    }
+    if (activeTraceabilityReqId) {
+      await loadRequirementTraceability(activeTraceabilityReqId);
+    }
+    if (selected) {
+      await fetchEntityInspectorData(selected);
+    }
+    render(view);
+  } catch (err) {
+    notify(`Failed to delete mapping: ${err.message}`);
+  }
 }
 
 function testsPage() {
@@ -2017,6 +2662,13 @@ function action(a, b) {
   else if (a === "edit-code") go("code");
   else if (a === "open-upload-modal" || a === "open-upload") openUploadDialog();
   else if (a === "open-repo-modal" || a === "open-repo-selector") openRepoDialog();
+  else if (a === "open-req-import") openReqImportDialog();
+  else if (a === "refresh-traceability") loadTraceabilityData(true);
+  else if (a === "view-req-trace") loadRequirementTraceability(b.dataset.reqId);
+  else if (a === "open-map-dialog") openReqMapDialog(b.dataset.entityId || selected);
+  else if (a === "verify-mapping") handleUpdateMappingStatus(b.dataset.mapId, "verified");
+  else if (a === "reject-mapping") handleUpdateMappingStatus(b.dataset.mapId, "rejected");
+  else if (a === "delete-mapping") handleDeleteMapping(b.dataset.mapId);
   else if (a === "run-cycle-detection") runCycleDetection();
   else if (a === "prompt-path-modal") promptPathTraversal();
   else if (a === "run-entity-impact") {
@@ -2089,6 +2741,7 @@ function render(v) {
     overview: overviewPage,
     graph: graphPage,
     architecture: architecturePage,
+    traceability: traceabilityPage,
     impact: impactPage,
     tests: testsPage,
     assistant: assistantPage,
@@ -2101,6 +2754,7 @@ function render(v) {
 
   if (v === "graph") wireGraph();
   if (v === "overview") requestAnimationFrame(drawMiniGraph);
+  if (v === "traceability") wireTraceability();
   if (v === "code") {
     const ed = $("#code-editor");
     if (ed) {

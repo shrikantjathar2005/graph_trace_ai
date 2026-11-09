@@ -156,24 +156,45 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
   - **Complete Snapshot Isolation**: Enforces matching snapshot ID across target, impacted entities, intermediate nodes, and traversed relationships.
   - **Potential Blast Radius**: Communicates statically discovered *potential* dependents rather than predicting guaranteed runtime failure.
 
-### 2.9 Integration Layer (`src/integrations`)
+### 2.9 Requirement-to-Code Traceability Engine (`src/requirements`)
+- Connects software specification requirements to implementation code entities (classes, methods, functions, modules) in the knowledge graph.
+- **Semantic Edge Direction**: `(:Requirement)-[:IMPLEMENTS {id, status, mapping_method, evidence, created_at, verified_at, verified_by, confidence}]->(CodeEntity)`.
+- **Multi-Format Ingestion**:
+  - Modular parser supporting JSON arrays/envelopes, CSV documents, Markdown structured headings/bullet lists, and plain text paragraphs.
+  - Tamper-evident content verification via SHA-256 digest calculation over requirement key, title, and statement text.
+  - Duplicate requirement key detection across document artifacts.
+- **Human Verification Lifecycle**:
+  - `PROPOSED`: Candidate implementation mapping pending review or generated via heuristic matching.
+  - `VERIFIED`: Formally approved mapping validated by a human reviewer with reviewer attribution (`verified_by`).
+  - `REJECTED`: Declared non-matching or obsolete mapping.
+  - **Heuristic Promotion Guard**: Heuristic links (`mapping_method = 'heuristic'`) are strictly prohibited from entering `VERIFIED` state automatically; explicit human verification is mandatory.
+- **Traceability Directions**:
+  - **Forward Traceability**: Requirement $\to$ implementing code entities within a snapshot.
+  - **Reverse Traceability**: Code entity $\to$ directly implemented requirements and transitively affected requirements propagating through caller dependencies.
+- **Auditable Coverage Metric**:
+  $$\text{Verified Coverage \%} = \left(\frac{\text{verified\_mapped\_requirements}}{\text{total\_requirements}}\right) \times 100.0$$
+  Requirements with only proposed mappings do not count toward verified coverage.
+
+### 2.10 Integration Layer (`src/integrations`)
 - Encapsulates third-party infrastructure:
   - Neo4j database connection pools and session management.
   - LLM providers using an abstract provider interface (easy swapping between Gemini, Anthropic, Ollama, etc.).
   - Vector store / embedding models for hybrid GraphRAG search.
 
-### 2.10 Infrastructure Layer (`src/infrastructure`)
+### 2.11 Infrastructure Layer (`src/infrastructure`)
 - Configuration management (`pydantic-settings`).
 - Centralized structured logging.
 - File system helpers, temporary snapshot storage, and security sanitization (detecting secrets/keys).
 
-### 2.11 Presentation & Frontend Integration Layer (`public/`)
+### 2.12 Presentation & Frontend Integration Layer (`public/`)
 - Pure zero-cost vanilla HTML5, CSS3, and modern JavaScript (`public/index.html`, `public/styles.css`, `public/api.js`, `public/app.js`).
 - Served directly by FastAPI via Starlette's `StaticFiles(directory=..., html=True)` mounted at `/` as a fallback following all `/api/v1` routes.
 - **REST Client Module (`public/api.js`)**:
-  - Implements `window.GraphTraceAPI` encapsulating all 14 backend REST API endpoints with robust network error handling.
+  - Implements `window.GraphTraceAPI` encapsulating 23 backend REST API endpoints with normalized error handling and credential protection.
 - **Application Controller & Canvas Visualizer (`public/app.js`)**:
   - Implements `window.GraphTraceApp` orchestrating repository upload modal, repository/snapshot selector, active snapshot synchronization, and entity inspection.
+  - Requirement Traceability Matrix view (`traceabilityPage`) displaying coverage progress bar, metric counters, requirement catalog table, trace drilldown panel, and modal controls.
+  - Node Inspector "Requirements" tab displaying direct implementation mappings, status transition buttons (Verify, Reject, Delete), and transitive requirement propagation.
   - Interactive HTML5 2D Canvas rendering dual-mode 2D force-directed layout and pseudo-3D mathematical perspective projection without external 3D libraries (Three.js/WebGL).
   - Honest UX labeling: clearly distinguishes deterministic AST/Neo4j graph intelligence from upcoming Milestone 3 features (GraphRAG LLM synthesis and dynamic test runner execution).
 

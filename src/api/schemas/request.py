@@ -59,3 +59,41 @@ class CycleDetectionParams(BaseModel):
     max_depth: int = Field(5, ge=1, le=10, description="Maximum cycle length")
     limit: int = Field(100, ge=1, le=1000, description="Maximum cycles to return")
     include_heuristic: bool = Field(False, description="Whether to include heuristic relationships")
+
+
+class CreateMappingRequest(BaseModel):
+    """
+    Payload for creating an implementation mapping between a requirement and a code entity.
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    entity_id: str = Field(..., description="Target code entity ID to link")
+    snapshot_id: str = Field(..., description="Target repository snapshot ID")
+    mapping_method: str = Field("manual", description="Link origin: manual or heuristic")
+    status: str = Field("proposed", description="Initial status: proposed or verified")
+    confidence: float = Field(1.0, ge=0.0, le=1.0, description="Link certainty score")
+    evidence: Optional[str] = Field(None, description="Human rationale or doc reference")
+
+
+class UpdateMappingRequest(BaseModel):
+    """
+    Payload for updating a requirement implementation mapping status and review evidence.
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    status: str = Field(..., description="Updated status: proposed, verified, or rejected")
+    verified_by: Optional[str] = Field(None, description="Reviewer identifier")
+    evidence: Optional[str] = Field(None, description="Updated review notes or justification")
+
+
+class ImportRequirementsRequest(BaseModel):
+    """
+    Payload for importing requirements from raw text or structured string payloads.
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    content: Optional[str] = Field(None, description="Raw document content")
+    format: Optional[str] = Field("json", description="Document format: json, csv, markdown, or text")
+    document_name: Optional[str] = Field("imported_doc", description="Artifact document name")
+    requirement_set_id: Optional[str] = Field(None, description="Optional custom requirement set identifier")
+

@@ -70,13 +70,19 @@ Represents a callable function or class method.
 ### 2.2 Specification & Testing Artifacts
 
 #### `:Requirement`
-Represents a functional or non-functional requirement extracted from an SRS, specification document, or issue tracker.
-* `id` *(string, unique)*: `req:<snapshot_id>:<req_id>` (e.g. `req:snapshot1:REQ-AUTH-01`)
+Represents a functional or non-functional requirement extracted from an SRS, specification document (JSON, CSV, Markdown, Text), or issue tracker.
+* `id` *(string, unique)*: `req:<repository_id>:<requirement_id>` (e.g. `req:repo1:REQ-AUTH-01`)
+* `requirement_id` *(string)*: Stable business/technical key (e.g. `REQ-001`, `AUTH-02`)
+* `repository_id` *(string)*: Associated repository ID
+* `requirement_set_id` *(string)*: Grouping or revision identifier (e.g. `reqset_20261109_v1`)
 * `title` *(string)*: Requirement title
-* `description` *(string)*: Full text description
-* `category` *(string)*: `functional` | `non-functional` | `security` | `performance`
-* `source_doc` *(string)*: Name of the originating document
-* `section` *(string)*: Document heading/section
+* `description` *(string)*: Full requirement statement and acceptance criteria
+* `type` *(string)*: `functional` | `non_functional` | `security` | `performance` | `interface` | `reliability` | `other`
+* `priority` *(string)*: `low` | `medium` | `high` | `critical`
+* `document_name` *(string)*: Name of the originating document
+* `location` *(string, optional)*: Document heading, section, or line coordinates
+* `content_hash` *(string)*: SHA-256 digest of requirement content for tamper detection
+* `created_at` *(string)*: ISO 8601 UTC timestamp
 
 #### `:TestCase`
 Represents a unit, integration, or end-to-end test.
@@ -107,7 +113,8 @@ Represents a parsed section from a README, architecture guide, or API documentat
 | `IMPLEMENTS_INTERFACE` | `:Class` | `:Interface` | Class implements interface | Deterministic |
 | `TESTED_BY` | `:Class`, `:Function` | `:TestCase` | Symbol is covered by test | Deterministic / Inferred |
 | `DOCUMENTED_BY` | `:Class`, `:Function` | `:DocumentationSection` | Symbol described in docs | Deterministic / Inferred |
-| `IMPLEMENTS_REQUIREMENT` | `:Class`, `:Function` | `:Requirement` | Code fulfills requirement | Inferred / Verified |
+| `IMPLEMENTS` | `:Requirement` | `:Class`, `:Function`, `:Method`, `:Module` | Requirement is implemented by software entity | Manual / Heuristic |
+| `IMPLEMENTS_REQUIREMENT` | `:Class`, `:Function` | `:Requirement` | Code fulfills requirement (legacy alias) | Inferred / Verified |
 | `DEPENDS_ON` | `:Class`, `:Function` | `:Class`, `:Function` | General dependency | Deterministic |
 
 ---
@@ -119,10 +126,14 @@ Represents a parsed section from a README, architecture guide, or API documentat
 ```mermaid
 graph TD
     Repo[":Repository"] -->|CONTAINS| Snap[":Snapshot"]
+    Repo -->|CONTAINS| Req[":Requirement"]
+    Req -->|IMPLEMENTS| Cls[":Class"]
+    Req -->|IMPLEMENTS| Fn[":Function"]
+    Req -->|IMPLEMENTS| Meth[":Method"]
     Snap -->|CONTAINS| File[":SourceFile"]
-    File -->|DEFINES| Cls[":Class"]
-    File -->|DEFINES| Fn[":Function"]
-    Cls -->|CONTAINS_METHOD| Meth[":Method"]
+    File -->|DEFINES| Cls
+    File -->|DEFINES| Fn
+    Cls -->|CONTAINS_METHOD| Meth
     File -->|IMPORTS| File
     Cls -->|EXTENDS| Cls
     Fn -->|CALLS| Fn
@@ -143,6 +154,7 @@ CREATE CONSTRAINT constraint_module_id IF NOT EXISTS FOR (m:Module) REQUIRE m.id
 CREATE CONSTRAINT constraint_class_id IF NOT EXISTS FOR (c:Class) REQUIRE c.id IS UNIQUE;
 CREATE CONSTRAINT constraint_function_id IF NOT EXISTS FOR (fn:Function) REQUIRE fn.id IS UNIQUE;
 CREATE CONSTRAINT constraint_method_id IF NOT EXISTS FOR (m:Method) REQUIRE m.id IS UNIQUE;
+CREATE CONSTRAINT constraint_requirement_id IF NOT EXISTS FOR (r:Requirement) REQUIRE r.id IS UNIQUE;
 
 // Relationship Property Uniqueness Constraints (Supported in Community Edition 5+ / 2025+ / 2026+)
 CREATE CONSTRAINT constraint_rel_calls_id IF NOT EXISTS FOR ()-[r:CALLS]-() REQUIRE r.id IS UNIQUE;
@@ -151,6 +163,7 @@ CREATE CONSTRAINT constraint_rel_extends_id IF NOT EXISTS FOR ()-[r:EXTENDS]-() 
 CREATE CONSTRAINT constraint_rel_defines_id IF NOT EXISTS FOR ()-[r:DEFINES]-() REQUIRE r.id IS UNIQUE;
 CREATE CONSTRAINT constraint_rel_contains_id IF NOT EXISTS FOR ()-[r:CONTAINS]-() REQUIRE r.id IS UNIQUE;
 CREATE CONSTRAINT constraint_rel_contains_method_id IF NOT EXISTS FOR ()-[r:CONTAINS_METHOD]-() REQUIRE r.id IS UNIQUE;
+CREATE CONSTRAINT constraint_rel_implements_id IF NOT EXISTS FOR ()-[r:IMPLEMENTS]-() REQUIRE r.id IS UNIQUE;
 
 // Performance and Lookup Indexes
 CREATE INDEX index_snapshot_repo IF NOT EXISTS FOR (s:Snapshot) ON (s.repository_id);
@@ -158,6 +171,8 @@ CREATE INDEX index_sourcefile_path IF NOT EXISTS FOR (f:SourceFile) ON (f.path);
 CREATE INDEX index_class_symbol_key IF NOT EXISTS FOR (c:Class) ON (c.symbol_key);
 CREATE INDEX index_function_symbol_key IF NOT EXISTS FOR (fn:Function) ON (fn.symbol_key);
 CREATE INDEX index_method_symbol_key IF NOT EXISTS FOR (m:Method) ON (m.symbol_key);
+CREATE INDEX index_requirement_repo IF NOT EXISTS FOR (r:Requirement) ON (r.repository_id);
+CREATE INDEX index_requirement_set IF NOT EXISTS FOR (r:Requirement) ON (r.requirement_set_id);
 ```
 
 ### 4.3 Relationship Uniqueness & Concurrency Guarantees

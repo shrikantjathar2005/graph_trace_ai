@@ -784,7 +784,184 @@ Detects cyclic dependency loops (recursion, circular imports, circular inheritan
 
 ---
 
-## 5. Centralized Error Responses
+## 5. Requirement-to-Code Traceability (Milestone 2.5)
+
+### 5.1 Import Requirements Artifact
+* **Endpoint**: `POST /api/v1/repositories/{repository_id}/requirements/import`
+* **Status**: `201 Created`
+* **Content-Type**: `multipart/form-data` or `application/json`
+* **Description**: Ingests, parses, hashes (SHA-256), and stores requirements in Neo4j from JSON, CSV, Markdown, or plain text formats.
+* **Payload (JSON)**:
+```json
+{
+  "content": "[{\"id\": \"REQ-001\", \"title\": \"Token Auth\", \"description\": \"Authenticate with JWT.\", \"type\": \"security\", \"priority\": \"high\"}]",
+  "format": "json",
+  "requirement_set_id": "v1.0_release"
+}
+```
+* **Response `201`**:
+```json
+[
+  {
+    "id": "req:repo1:REQ-001",
+    "requirement_id": "REQ-001",
+    "repository_id": "repo1",
+    "requirement_set_id": "v1.0_release",
+    "title": "Token Auth",
+    "description": "Authenticate with JWT.",
+    "requirement_type": "security",
+    "priority": "high",
+    "document_name": "payload.json",
+    "location": "item_1",
+    "content_hash": "a4f892c...",
+    "created_at": "2026-11-09T18:00:00Z"
+  }
+]
+```
+
+### 5.2 List Repository Requirements
+* **Endpoint**: `GET /api/v1/repositories/{repository_id}/requirements`
+* **Query Parameters**:
+  * `requirement_set_id` *(optional string)*: Filter by specific specification revision.
+* **Response `200`**: Array of `RequirementResponse` objects.
+
+### 5.3 Get Requirement by Identifier
+* **Endpoint**: `GET /api/v1/requirements/{requirement_id}`
+* **Response `200`**: Detailed requirement artifact with SHA-256 content digest.
+
+### 5.4 Forward Traceability (Requirement to Code)
+* **Endpoint**: `GET /api/v1/requirements/{requirement_id}/traceability`
+* **Query Parameters**:
+  * `snapshot_id` *(string, required)*: Target repository snapshot ID.
+* **Response `200`**:
+```json
+{
+  "requirement": { "id": "req:repo1:REQ-001", "requirement_id": "REQ-001", "..." : "..." },
+  "snapshot_id": "snap_123",
+  "total_implementations": 1,
+  "implementations": [
+    {
+      "mapping": {
+        "id": "map:REQ-001:func_123:snap_123",
+        "status": "verified",
+        "mapping_method": "manual",
+        "evidence": "Verified by engineering lead",
+        "created_at": "2026-11-09T18:00:00Z",
+        "verified_at": "2026-11-09T18:30:00Z",
+        "verified_by": "lead_dev"
+      },
+      "entity_id": "func:snap_123:auth.py:verify_token",
+      "entity_name": "verify_token",
+      "entity_type": "Function",
+      "file_path": "src/auth.py",
+      "start_line": 45,
+      "end_line": 78
+    }
+  ]
+}
+```
+
+### 5.5 Create Implementation Mapping
+* **Endpoint**: `POST /api/v1/requirements/{requirement_id}/mappings`
+* **Status**: `201 Created`
+* **Payload**:
+```json
+{
+  "entity_id": "func:snap_123:auth.py:verify_token",
+  "snapshot_id": "snap_123",
+  "mapping_method": "manual",
+  "status": "proposed",
+  "confidence": 1.0,
+  "evidence": "Implements token validation routine"
+}
+```
+* **Response `201`**: `RequirementMappingResponse`.
+
+### 5.6 Update Mapping Verification Status
+* **Endpoint**: `PATCH /api/v1/mappings/{mapping_id}`
+* **Status**: `200 OK`
+* **Payload**:
+```json
+{
+  "status": "verified",
+  "verified_by": "lead_engineer",
+  "evidence": "Reviewed against security acceptance criteria"
+}
+```
+* **Response `200`**: `RequirementMappingResponse`.
+
+### 5.7 Delete Implementation Mapping
+* **Endpoint**: `DELETE /api/v1/mappings/{mapping_id}`
+* **Status**: `200 OK`
+* **Response `200`**:
+```json
+{
+  "deleted": true,
+  "mapping_id": "map:REQ-001:func_123:snap_123"
+}
+```
+
+### 5.8 Reverse Traceability (Code to Requirements)
+* **Endpoint**: `GET /api/v1/entities/{entity_id}/requirements`
+* **Query Parameters**:
+  * `snapshot_id` *(string, required)*: Target repository snapshot ID.
+  * `include_transitive` *(boolean, default true)*: Traverse dependency callers to discover transitively affected requirements.
+  * `max_transitive_depth` *(integer, default 3)*: Traversal depth limit for dependency callers.
+* **Response `200`**:
+```json
+{
+  "entity_id": "func:snap_123:auth.py:verify_token",
+  "snapshot_id": "snap_123",
+  "total_requirements": 2,
+  "direct_requirements_count": 1,
+  "transitive_requirements_count": 1,
+  "requirements": [
+    {
+      "requirement": { "requirement_id": "REQ-001", "title": "Token Auth", "..." : "..." },
+      "mapping_status": "verified",
+      "mapping_method": "manual",
+      "is_direct": true,
+      "transitive_distance": 0,
+      "path_via": []
+    },
+    {
+      "requirement": { "requirement_id": "REQ-005", "title": "Audit Logging", "..." : "..." },
+      "mapping_status": "verified",
+      "mapping_method": "manual",
+      "is_direct": false,
+      "transitive_distance": 2,
+      "path_via": ["func:snap_123:api.py:login_endpoint"]
+    }
+  ]
+}
+```
+
+### 5.9 Traceability Coverage Metrics
+* **Endpoint**: `GET /api/v1/snapshots/{snapshot_id}/traceability/coverage`
+* **Query Parameters**:
+  * `requirement_set_id` *(optional string)*: Scope metrics to a specific requirement set.
+* **Formula**:
+  $$\text{verified\_coverage\_percentage} = \left(\frac{\text{verified\_mapped\_requirements}}{\text{total\_requirements}}\right) \times 100.0$$
+* **Response `200`**:
+```json
+{
+  "snapshot_id": "snap_123",
+  "repository_id": "repo1",
+  "total_requirements": 10,
+  "verified_mapped_requirements": 8,
+  "proposed_mapped_requirements": 1,
+  "unmapped_requirements": 1,
+  "total_mappings": 9,
+  "verified_mappings": 8,
+  "proposed_mappings": 1,
+  "rejected_mappings": 0,
+  "verified_coverage_percentage": 80.0
+}
+```
+
+---
+
+## 6. Centralized Error Responses
 
 All error responses return a uniform schema with no credential leakage:
 
@@ -811,7 +988,7 @@ All error responses return a uniform schema with no credential leakage:
 
 ---
 
-## 6. Frontend Static Asset Serving
+## 7. Frontend Static Asset Serving
 
 The FastAPI application mounts the `public/` directory at `/` with `html=True` as a fallback static mount, mounted strictly after the `/api/v1` routes and Swagger docs endpoints.
 
