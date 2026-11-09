@@ -29,6 +29,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Expanded automated test coverage from 19 to 31 unit tests with 100% pass rate.
 
 ### Added
+- **M1 Task 3: Snapshot-wide Entity Resolution & Relationship Builder**:
+  - `src/resolution/models.py`: Domain models `RelationshipType`, `ResolutionStatus`, `RelationshipNature`, `ExtractedRelationship`, and `ResolvedSnapshotGraph`.
+  - `src/resolution/symbol_index.py`: In-memory multi-index (`SymbolIndex`) across files, classes, functions, methods, imports, and dotted module paths.
+  - `src/resolution/module_resolver.py`: Canonical dotted module path resolution, relative import traversal (`.` and `..`), and local vs. external package discrimination.
+  - `src/resolution/import_resolver.py`: Deterministic resolution of standard and aliased imports (`IMPORTS` relationships).
+  - `src/resolution/inheritance_resolver.py`: Class hierarchy resolution for local, imported, and external base classes (`EXTENDS` relationships).
+  - `src/resolution/call_resolver.py`: Conservative syntactic-to-semantic call graph builder resolving `self.method()`, inherited methods, direct functions, constructors, and module attribute calls, strictly guarding against shadowed parameters and marking unresolved calls as `UNRESOLVED_DYNAMIC` or `UNRESOLVED_EXTERNAL`.
+  - `src/resolution/relationship_builder.py`: Top-level graph builder linking AST entities with structural edges (`CONTAINS`, `DEFINES`, `CONTAINS_METHOD`) and semantic edges (`IMPORTS`, `EXTENDS`, `CALLS`).
+  - `tests/unit/test_relationship_builder.py`: 9 integration tests covering all resolution pathways and circular imports, bringing total test suite to 58 tests (100% passing).
 - **M1 Task 2: Tree-sitter Python AST Intelligence Parser**:
   - `src/parsers/models.py`: Immutable domain models for `ExtractedClass`, `ExtractedFunction`, `ExtractedMethod`, `ExtractedImport`, `ExtractedCallSite`, `ParsedFileResult`, and `RepositoryExtractionResult`.
   - `src/parsers/base.py`: `LanguageParser` interface and `ParsingOrchestrator` consuming `SnapshotManifest` as input boundary.

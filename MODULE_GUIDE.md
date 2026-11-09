@@ -66,14 +66,24 @@ This guide explains the internal modules of GraphTrace AI, their specific respon
 * **Outputs**:
   - `RepositoryExtractionResult` / `ParsedFileResult`: Structured collections of `ExtractedClass`, `ExtractedFunction`, `ExtractedMethod`, `ExtractedImport`, and `ExtractedCallSite` with exact 1-indexed coordinates and deterministic IDs.
 
-### Module 2: Knowledge Graph Engine (`Member 2`)
-* **Package**: `src/graph`, `src/integrations/neo4j`
+### Module 2: Knowledge Graph & Entity Resolution Engine (`Member 2`)
+* **Package**: `src/resolution`, `src/graph`, `src/integrations/neo4j`
+* **Key Components**:
+  - `SymbolIndex`: Multi-index over extracted AST entities (classes, functions, methods, modules) for snapshot-wide $O(1)$ lookup.
+  - `ModuleResolver`: Computes canonical dotted paths and resolves relative imports (`.` and `..`).
+  - `ImportResolver`: Resolves imported symbols and aliases to target modules and entities (`IMPORTS` relationships).
+  - `InheritanceResolver`: Resolves class inheritance hierarchies across files (`EXTENDS` relationships).
+  - `CallResolver`: Evaluates syntactic call sites, handles `self.method()`, inherited methods, constructors, direct calls, and parameter shadowing (`CALLS` relationships).
+  - `RelationshipBuilder`: Top-level orchestrator generating structural and semantic graph relationships into `ResolvedSnapshotGraph`.
 * **Responsibilities**:
-  1. Maintain Neo4j database connection pool and execute parameterized Cypher.
-  2. Implement graph schema, uniqueness constraints, and spatial/text indexes.
-  3. Batch insert nodes and relationships while validating that every edge has provenance attributes.
-  4. Entity resolution: resolve imported symbols to their defining source file and class.
-  5. Provide fast traversal APIs for 1-hop, k-hop, shortest paths, and cycles.
+  1. Resolve imported symbols and cross-file call sites to their defining source entity and canonical symbol key.
+  2. Synthesize structural containment edges (`CONTAINS`, `DEFINES`, `CONTAINS_METHOD`).
+  3. Maintain Neo4j database connection pool and execute parameterized Cypher.
+  4. Implement graph schema, uniqueness constraints, and spatial/text indexes.
+  5. Batch insert nodes and relationships while validating that every edge has provenance attributes.
+  6. Provide fast traversal APIs for 1-hop, k-hop, shortest paths, and cycles.
+* **Outputs**:
+  - `ResolvedSnapshotGraph`: Complete set of extracted nodes and evidence-backed relationships with resolution status, confidence, and line coordinates.
 
 ### Module 3: Intelligence & Reasoning Engine (`Member 3`)
 * **Package**: `src/services/reasoning`, `src/services/traceability`, `src/services/impact`

@@ -97,19 +97,29 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
 - Converts Tree-sitter 0-based row coordinates into 1-based source line numbers for academic verification.
 - Maps all extracted items into normalized domain models with exact line spans.
 
-### 2.5 Graph Layer (`src/graph`)
+### 2.5 Entity Resolution & Relationship Layer (`src/resolution`)
+- Bridges the Parser Layer and the Graph Layer without coupling them.
+- Consumes `RepositoryExtractionResult` from parsers and builds an in-memory `SymbolIndex` covering modules, classes, functions, methods, and imports across the entire repository snapshot.
+- Performs deterministic cross-file symbol and import resolution:
+  - `ModuleResolver`: Handles canonical module dotted paths and relative directory traversals (`.` and `..`).
+  - `ImportResolver`: Resolves import statements and aliases to target modules and entities.
+  - `InheritanceResolver`: Resolves class inheritance hierarchies across files and third-party packages (`EXTENDS`).
+  - `CallResolver`: Evaluates syntactic call sites, resolves `self.method()`, inherited methods, direct function calls, and constructors; guards strictly against parameter shadowing and marks unresolved calls as `UNRESOLVED_DYNAMIC` or `UNRESOLVED_EXTERNAL`.
+  - `RelationshipBuilder`: Synthesizes structural relationships (`CONTAINS`, `DEFINES`, `CONTAINS_METHOD`) and semantic code relationships (`IMPORTS`, `EXTENDS`, `CALLS`) into a unified `ResolvedSnapshotGraph`.
+
+### 2.6 Graph Layer (`src/graph`)
 - Translates normalized domain models into graph structures.
 - Generates parameterized Cypher queries for Neo4j.
 - Executes graph algorithms (reachability, pathfinding, dependency depth).
 - Never leaks raw Cypher into higher layers.
 
-### 2.6 Integration Layer (`src/integrations`)
+### 2.7 Integration Layer (`src/integrations`)
 - Encapsulates third-party infrastructure:
   - Neo4j database connection pools and session management.
   - LLM providers using an abstract provider interface (easy swapping between Gemini, Anthropic, Ollama, etc.).
   - Vector store / embedding models for hybrid GraphRAG search.
 
-### 2.7 Infrastructure Layer (`src/infrastructure`)
+### 2.8 Infrastructure Layer (`src/infrastructure`)
 - Configuration management (`pydantic-settings`).
 - Centralized structured logging.
 - File system helpers, temporary snapshot storage, and security sanitization (detecting secrets/keys).

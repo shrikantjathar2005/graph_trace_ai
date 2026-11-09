@@ -3,13 +3,58 @@
 ## Project Status
 
 Current Milestone: M1 — Repository Intelligence  
-Status: In Progress (Task 1 & Task 2 Complete)  
+Status: In Progress (Tasks 1, 2, & 3 Complete)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 09 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 007 — Milestone 1 (Task 3): Snapshot-wide Entity Resolution & Relationship Builder
+Date: 09 November 2026  
+Status: Completed  
+Objective:
+Build a repository-wide entity resolution engine that converts extracted software entities and syntactic call sites from Task 2 into structured, evidence-backed software relationships across the complete repository snapshot without re-parsing files.
+
+Work Completed:
+- Created domain models in `src/resolution/models.py`:
+  - `RelationshipType` enum: `CONTAINS`, `DEFINES`, `CONTAINS_METHOD`, `IMPORTS`, `EXTENDS`, `CALLS`.
+  - `ResolutionStatus` enum: `DETERMINISTIC`, `AMBIGUOUS_MULTI_TARGET`, `UNRESOLVED_DYNAMIC`, `UNRESOLVED_EXTERNAL`.
+  - `RelationshipNature` enum: `DETERMINISTIC`, `HEURISTIC`.
+  - `ExtractedRelationship` and `ResolvedSnapshotGraph` Pydantic models with full provenance tracking (source/target entity IDs, symbol keys, source file, 1-indexed lines, extraction method, confidence, metadata).
+- Implemented `SymbolIndex` in `src/resolution/symbol_index.py`:
+  - Rapid $O(1)$ lookups for modules, classes, functions, and methods.
+  - Per-file symbol tables indexing local definitions and imported symbols.
+  - Global symbol maps (`class_by_qualname`, `func_by_qualname`, `file_by_module_path`).
+- Implemented `ModuleResolver` in `src/resolution/module_resolver.py`:
+  - Python module dotted path calculation from repository relative paths (supporting single-file modules and package directories with `__init__.py`).
+  - Strict relative import resolution (`.` and `..` levels) preserving package boundary semantics.
+  - Local vs. external module discrimination.
+- Implemented `ImportResolver` in `src/resolution/import_resolver.py`:
+  - Resolved `import module`, `import module as alias`, `from module import symbol`, and `from module import symbol as alias`.
+  - Emitted evidence-backed `IMPORTS` relationships between source files and target modules/symbols.
+- Implemented `InheritanceResolver` in `src/resolution/inheritance_resolver.py`:
+  - Resolved base class references across local file declarations, imported symbols, and external libraries.
+  - Emitted `EXTENDS` relationships capturing full class hierarchy trees.
+- Implemented `CallResolver` in `src/resolution/call_resolver.py`:
+  - Conservative call resolution algorithm:
+    1. Caller parameter shadowing guard (avoids false-positive resolution when parameters shadow function names).
+    2. `self.method()` and `cls.method()` resolution across local methods and inherited class hierarchies.
+    3. Direct local and imported function calls.
+    4. Constructor instantiation calls (`ClassName()`).
+    5. Aliased imports and module attribute calls (`module.func()`).
+  - Unresolved or dynamically dispatched calls categorized explicitly as `UNRESOLVED_DYNAMIC` or `UNRESOLVED_EXTERNAL`.
+- Implemented `RelationshipBuilder` in `src/resolution/relationship_builder.py`:
+  - Orchestrated structural relationships (`CONTAINS`, `DEFINES`, `CONTAINS_METHOD`) and semantic code relationships (`IMPORTS`, `EXTENDS`, `CALLS`).
+  - Produced `ResolvedSnapshotGraph` with summary metrics.
+- Authored 9 integration tests in `tests/unit/test_relationship_builder.py` validating cross-file calls, aliasing, relative imports, class inheritance, self/cls dispatch, circular imports, external calls, and structural integrity.
+
+Testing & Results:
+- Full test suite: 58/58 tests passing in 0.23s with 0 warnings.
+- Zero-cost budget verified (₹0 cost, 0 paid APIs, 0 cloud expenses).
+
+---
 
 ### Entry 006 — Quality Audit & Hardening: Tree-sitter Python Parser
 Date: 09 November 2026  
