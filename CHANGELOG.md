@@ -10,6 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security & Reliability Hardening
+- **Neo4j Persistence Quality Gate Hardening**:
+  - Eliminated hardcoded database credentials in `src/integrations/neo4j/config.py`; password strictly required via environment variable (`NEO4J_PASSWORD`) or `.env`.
+  - Added `sanitize_uri()` utility stripping credentials from URIs across all logs and exception messages.
+  - Ignored `.env` variants in `.gitignore` and added `.env.example` with placeholders only.
+  - Extended parser, resolution, and persistence models with `start_column` and `end_column` source coordinates.
+  - Incorporated `start_column` into call-site `relationship_id` (`rel:<snap>:calls:<file>:<caller>:<line>:<col>:<expr>`), guaranteeing collision-free relationship identity for multiple calls on the same line, nested calls, and multiline invocations.
+  - Guarded `GraphReader` Cypher queries to strictly match `s.status = 'completed'`, preventing partial, staging, or failed snapshot entities from leaking to consumers.
+  - Cleared `error_message` on snapshot retry (`s.error_message = null`) in `MERGE_SNAPSHOT`.
+  - Documented Neo4j Community Edition node vs. relationship constraint boundaries, concurrency guarantees, and Index-Free Adjacency complexity in `DATABASE_SCHEMA.md`.
+  - Established GPL-3.0 network process boundary isolation via Bolt protocol and Apache-2.0 driver in `decisions/0003-neo4j-community-license-and-process-boundary.md`.
+  - Adopted modern Cypher scoped subqueries (`CALL (s) { ... }`) eliminating DBMS deprecation warnings.
+  - Added 10 unit and live integration tests expanding test suite from 80 to 90 passing tests (100% pass rate, 0 warnings).
 - **Python AST Parser Quality Hardening**:
   - Accurate classification of nested functions inside class methods (`ExtractedFunction` with `is_nested=True` and `<locals>` qualified name).
   - Accurate scope qualification for nested classes inside functions (`<func>.<locals>.<Class>`).

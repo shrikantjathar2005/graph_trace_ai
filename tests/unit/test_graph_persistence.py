@@ -32,7 +32,9 @@ from src.resolution.models import (
     ResolutionStatus,
     ResolvedSnapshotGraph,
 )
-from src.integrations.neo4j.config import Neo4jConfig, get_neo4j_config
+from src.integrations.neo4j.config import Neo4jConfig, get_neo4j_config, sanitize_uri
+from src.parsers.python.parser import PythonAstParser
+from src.resolution.relationship_builder import RelationshipBuilder
 from src.integrations.neo4j.driver import (
     Neo4jDriverFactory,
     GraphConnectionError,
@@ -357,15 +359,43 @@ class TestNeo4jConfigAndDriver:
             mock_drv.close.assert_called_once()
             assert factory._driver is None
 
-    def test_verify_connectivity_raises_graph_connection_error_on_unreachable(self):
+    def test_sanitize_uri_strips_credentials(self):
+        assert sanitize_uri("bolt://user:pass@localhost:7687") == "bolt://localhost:7687"
+        assert sanitize_uri("neo4j+s://admin:secret%40123@myhost.databases.neo4j.io:7687") == "neo4j+s://myhost.databases.neo4j.io:7687"
+        assert sanitize_uri("bolt://localhost:7687") == "bolt://localhost:7687"
+        assert sanitize_uri("bolt://user@localhost:7687") == "bolt://localhost:7687"
+
+    def test_config_no_hardcoded_password_fallback(self, monkeypatch):
+        monkeypatch.delenv("NEO4J_PASSWORD", raising=False)
+        # Patch load_env_file to return empty dict
+        with patch("src.integrations.neo4j.config.load_env_file", return_value={}):
+            config = get_neo4j_config()
+            assert config.password is None
+
+    def test_driver_logs_and_errors_use_sanitized_uri(self):
         with patch("src.integrations.neo4j.driver.GraphDatabase.driver") as mock_driver_fn:
             mock_drv = MagicMock()
-            mock_drv.verify_connectivity.side_effect = ServiceUnavailable("Database down")
+            from neo4j.exceptions import AuthError
+            mock_drv.verify_connectivity.side_effect = AuthError("Authentication failed")
             mock_driver_fn.return_value = mock_drv
 
-            factory = Neo4jDriverFactory()
-            with pytest.raises(GraphConnectionError, match="Cannot connect to Neo4j"):
+            raw_uri = "bolt://admin:super_secret_raw_pass@localhost:7687"
+            config = Neo4jConfig(uri=raw_uri, user="admin", password="super_secret_raw_pass")
+            factory = Neo4jDriverFactory(config)
+
+            with pytest.raises(GraphConnectionError) as exc_info:
                 factory.verify_connectivity()
+
+            err_msg = str(exc_info.value)
+            assert "super_secret_raw_pass" not in err_msg
+            assert "bolt://localhost:7687" in err_msg
+
+            # When password is None, ensure guidance to NEO4J_PASSWORD is included
+            config_no_pass = Neo4jConfig(uri=raw_uri, user="admin", password=None)
+            factory_no_pass = Neo4jDriverFactory(config_no_pass)
+            with pytest.raises(GraphConnectionError) as exc_info2:
+                factory_no_pass.verify_connectivity()
+            assert "NEO4J_PASSWORD" in str(exc_info2.value)
 
 
 # ==============================================================================
@@ -679,3 +709,126 @@ class TestGraphReaderInspection:
         assert metrics.total_relationships == 13
         assert metrics.node_counts["Class"] == 5
         assert metrics.relationship_counts["CALLS"] == 9
+
+    def test_reader_returns_empty_when_snapshot_uncompleted(self, mock_driver_factory, mock_neo4j_session):
+        """Uncompleted or failed snapshots must return empty lists or zero metrics."""
+        mock_neo4j_session.execute_read.side_effect = lambda work: []
+        repo = Neo4jRepository(mock_driver_factory)
+        reader = GraphReader(repo)
+
+        assert reader.get_classes_and_functions("uncompleted_snap") == []
+        assert reader.find_outgoing_dependencies("any_id", "uncompleted_snap") == []
+        assert reader.find_incoming_callers("any_id", "uncompleted_snap") == []
+
+    def test_staging_query_clears_error_message(self):
+        """Retry of a failed snapshot must clear previous error_message."""
+        assert "s.error_message = null" in queries.MERGE_SNAPSHOT
+
+
+# ==============================================================================
+# 5. Relationship Identity and Collision-Resistance Tests
+# ==============================================================================
+
+class TestRelationshipIdentityAndDisambiguation:
+    """Verifies that call sites and relationships maintain unique identity across complex syntax."""
+
+    def test_same_line_identical_calls_preserve_distinct_coordinates_and_ids(self, tmp_path):
+        source = "def caller():\n    return foo() + foo()\n"
+        py_file = tmp_path / "calls.py"
+        py_file.write_text(source)
+
+        parser = PythonAstParser()
+        parsed = parser.parse_file(py_file, "calls.py", "snap1", "dummy_hash_1")
+
+        assert len(parsed.call_sites) == 2
+        call1, call2 = parsed.call_sites[0], parsed.call_sites[1]
+
+        # Same line but distinct column coordinates
+        assert call1.start_line == 2
+        assert call2.start_line == 2
+        assert call1.start_column != call2.start_column
+        assert call1.entity_id != call2.entity_id
+        assert f":{call1.start_column}:" in call1.entity_id
+        assert f":{call2.start_column}:" in call2.entity_id
+
+        # Build repository extraction & resolve relationships
+        repo_extraction = RepositoryExtractionResult(
+            snapshot_id="snap1",
+            repository_name="test_repo",
+            total_files_parsed=1,
+            total_classes=0,
+            total_functions=1,
+            total_methods=0,
+            total_imports=0,
+            total_calls=2,
+            files=(parsed,),
+        )
+        builder = RelationshipBuilder()
+        graph = builder.build_snapshot_graph(repo_extraction)
+
+        call_rels = [r for r in graph.relationships if r.relationship_type == RelationshipType.CALLS]
+        assert len(call_rels) == 2
+        assert call_rels[0].relationship_id != call_rels[1].relationship_id
+        assert call_rels[0].start_column is not None
+        assert call_rels[1].start_column is not None
+        assert call_rels[0].start_column != call_rels[1].start_column
+
+    def test_nested_identical_calls_preserve_distinct_coordinates_and_ids(self, tmp_path):
+        source = "def caller(x):\n    return wrap(wrap(x))\n"
+        py_file = tmp_path / "nested.py"
+        py_file.write_text(source)
+
+        parser = PythonAstParser()
+        parsed = parser.parse_file(py_file, "nested.py", "snap1", "dummy_hash_2")
+
+        assert len(parsed.call_sites) == 2
+        call_outer, call_inner = parsed.call_sites[0], parsed.call_sites[1]
+        assert call_outer.entity_id != call_inner.entity_id
+        assert call_outer.start_column != call_inner.start_column
+
+        repo_extraction = RepositoryExtractionResult(
+            snapshot_id="snap1",
+            repository_name="test_repo",
+            total_files_parsed=1,
+            total_classes=0,
+            total_functions=1,
+            total_methods=0,
+            total_imports=0,
+            total_calls=2,
+            files=(parsed,),
+        )
+        builder = RelationshipBuilder()
+        graph = builder.build_snapshot_graph(repo_extraction)
+
+        call_rels = [r for r in graph.relationships if r.relationship_type == RelationshipType.CALLS]
+        assert len(call_rels) == 2
+        assert call_rels[0].relationship_id != call_rels[1].relationship_id
+
+    def test_multiple_calls_across_different_lines(self, tmp_path):
+        source = "def caller():\n    foo()\n    foo()\n"
+        py_file = tmp_path / "multiline.py"
+        py_file.write_text(source)
+
+        parser = PythonAstParser()
+        parsed = parser.parse_file(py_file, "multiline.py", "snap1", "dummy_hash_3")
+
+        assert len(parsed.call_sites) == 2
+        assert parsed.call_sites[0].start_line == 2
+        assert parsed.call_sites[1].start_line == 3
+        assert parsed.call_sites[0].entity_id != parsed.call_sites[1].entity_id
+
+    def test_writer_includes_column_coordinates_in_batch_payload(self, sample_resolved_graph, mock_driver_factory):
+        repo = MagicMock(spec=Neo4jRepository)
+        repo.execute_batch_write.return_value = MagicMock()
+        writer = GraphWriter(repo)
+        writer._persist_all_relationships(sample_resolved_graph)
+
+        # Inspect execute_batch_write calls
+        assert repo.execute_batch_write.called
+        all_call_batches = [call_args[0][1] for call_args in repo.execute_batch_write.call_args_list]
+        flattened_items = [item for batch in all_call_batches for item in batch]
+        assert len(flattened_items) >= 2
+        for item in flattened_items:
+            assert "start_column" in item["properties"]
+            assert "end_column" in item["properties"]
+

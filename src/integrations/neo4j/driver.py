@@ -15,7 +15,7 @@ from neo4j.exceptions import (
     Neo4jError,
 )
 
-from src.integrations.neo4j.config import Neo4jConfig, get_neo4j_config
+from src.integrations.neo4j.config import Neo4jConfig, get_neo4j_config, sanitize_uri
 
 logger = logging.getLogger(__name__)
 
@@ -71,9 +71,14 @@ class Neo4jDriverFactory:
                     max_connection_pool_size=self.config.max_connection_pool_size,
                     connection_timeout=self.config.connection_timeout_sec,
                 )
-                logger.info("Initialized Neo4j driver for URI: %s (DB: %s)", self.config.uri, self.config.database)
+                logger.info(
+                    "Initialized Neo4j driver for URI: %s (DB: %s)",
+                    self.config.sanitized_uri,
+                    self.config.database,
+                )
             except Exception as e:
-                raise GraphConnectionError(f"Failed to initialize Neo4j driver: {e}") from e
+                sanitized_err = sanitize_uri(str(e))
+                raise GraphConnectionError(f"Failed to initialize Neo4j driver: {sanitized_err}") from e
         return self._driver
 
     def verify_connectivity(self) -> bool:
@@ -89,10 +94,20 @@ class Neo4jDriverFactory:
         try:
             self.driver.verify_connectivity()
             return True
-        except (ServiceUnavailable, AuthError) as e:
-            raise GraphConnectionError(f"Cannot connect to Neo4j instance at {self.config.uri}: {e}") from e
+        except AuthError as e:
+            hint = " Verify that NEO4J_PASSWORD is set in environment." if not self.config.password else ""
+            raise GraphConnectionError(
+                f"Authentication failed for user '{self.config.user}' at {self.config.sanitized_uri}.{hint}"
+            ) from e
+        except ServiceUnavailable as e:
+            raise GraphConnectionError(
+                f"Cannot connect to Neo4j instance at {self.config.sanitized_uri}: Service unavailable."
+            ) from e
         except Exception as e:
-            raise GraphConnectionError(f"Unexpected error verifying Neo4j connection: {e}") from e
+            sanitized_err = sanitize_uri(str(e))
+            raise GraphConnectionError(
+                f"Error connecting to Neo4j at {self.config.sanitized_uri}: {sanitized_err}"
+            ) from e
 
     def get_session(self, database: Optional[str] = None) -> Session:
         """

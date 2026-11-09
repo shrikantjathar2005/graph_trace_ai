@@ -76,6 +76,8 @@ class ExtractedRelationship(BaseModel):
     source_file: str = Field(..., description="Relative POSIX path where relationship originates.")
     start_line: int = Field(..., ge=1, description="1-based starting line.")
     end_line: int = Field(..., ge=1, description="1-based ending line.")
+    start_column: Optional[int] = Field(default=None, description="0-based starting column.")
+    end_column: Optional[int] = Field(default=None, description="0-based ending column.")
     extraction_method: str = Field(default="static_symbol_resolution", description="Method used to establish link.")
     resolution_status: ResolutionStatus = Field(..., description="Certainty status of the relationship.")
     relationship_nature: RelationshipNature = Field(default=RelationshipNature.DETERMINISTIC, description="Deterministic vs Inferred.")

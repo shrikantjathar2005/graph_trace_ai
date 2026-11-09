@@ -406,11 +406,13 @@ class PythonAstVisitor:
         called_expr = function_node.text.decode("utf-8", errors="replace").strip()
         call_type = PythonAttributeExtractor.classify_call_type(function_node)
         start_line, end_line = self._calculate_line_span(node)
+        start_col = node.start_point.column
+        end_col = node.end_point.column
 
         caller_qualname = self._current_scope_qualname() if self._scope_stack else None
         caller_str = caller_qualname or "<module>"
 
-        entity_id = f"call:{self.snapshot_id}:{self.relative_path}:{caller_str}:{start_line}:{called_expr}"
+        entity_id = f"call:{self.snapshot_id}:{self.relative_path}:{caller_str}:{start_line}:{start_col}:{called_expr}"
 
         call_site = ExtractedCallSite(
             entity_id=entity_id,
@@ -420,6 +422,8 @@ class PythonAstVisitor:
             source_file=self.relative_path,
             start_line=start_line,
             end_line=end_line,
+            start_column=start_col,
+            end_column=end_col,
             resolution_status="unresolved",
             resolved_target=None
         )

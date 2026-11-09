@@ -138,6 +138,7 @@ class GraphReader:
                 caller_file=rec["caller_file"],
                 caller_start_line=rec["caller_start_line"],
                 call_site_line=rec["call_site_line"],
+                call_site_column=rec.get("call_site_column"),
                 relationship_id=rec["relationship_id"],
                 confidence=float(rec.get("confidence", 1.0)),
             )
@@ -163,6 +164,8 @@ class GraphReader:
             source_file=rec["source_file"],
             start_line=rec["start_line"],
             end_line=rec["end_line"],
+            start_column=rec.get("start_column"),
+            end_column=rec.get("end_column"),
             extraction_method=rec["extraction_method"],
             resolution_status=rec["resolution_status"],
             relationship_nature=rec["relationship_nature"],

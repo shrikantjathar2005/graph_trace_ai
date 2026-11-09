@@ -168,3 +168,29 @@ CREATE INDEX index_method_symbol_key IF NOT EXISTS FOR (m:Method) ON (m.symbol_k
 ### 4.4 Unresolved References Representation
 
 Unresolved call sites or external third-party imports (e.g. `jwt.decode` from an external library) do NOT produce fake phantom target nodes in the graph. Instead, they are captured in the snapshot manifest and persisted as an inspectable JSON audit trail on the `Snapshot` node (`s.unresolved_references_json`), ensuring 100% evidentiary fidelity without polluting the code graph with ungrounded symbols.
+
+---
+
+## 5. Academic Foundations & Technical Notes
+
+### 5.1 Index-Free Adjacency (Theoretical vs Practical Traversal)
+- **RDBMS Index Joins**: In a relational database, traversing a relationship from table $A$ to table $B$ involves looking up foreign keys in an index (typically a $B^+$-Tree), requiring $O(\log N)$ operations where $N$ is the total row count of the target table. Multiple hops multiply this logarithmic cost.
+- **Index-Free Adjacency**: In Neo4j, each node record stores direct memory/disk pointer offsets to its first relationship record, which in turn form a doubly linked list of connections. Traversing to adjacent neighbors requires dereferencing these pointers in $O(d)$ operations, where $d$ is the local degree of the node, **independent of the total database size $N$**.
+- **Practical Caveat**: Index-free adjacency provides near-instant traversal when graph structures reside in RAM or page cache. If the working set exceeds physical memory, pointer following incurs page cache evictions and disk I/O latency.
+
+### 5.2 MERGE Semantics & Concurrency Boundaries
+- `MERGE` executes a read-before-write pattern (`MATCH` or `CREATE`).
+- In Neo4j Community Edition, **node** uniqueness is enforced by the database engine via unique property constraints (`REQUIRE n.id IS UNIQUE`).
+- **Relationship** uniqueness constraints are an Enterprise Edition feature and are not available in Community Edition.
+- Under high concurrency, two parallel transactions executing `MERGE` without a relationship constraint could both observe non-existence and create duplicate edges.
+- **GraphTrace AI Guarantee**: Relationship uniqueness is enforced at the **application layer** by serializing snapshot writes and utilizing deterministic, coordinate-based relationship identifiers (`rel:<snap>:<file>:<caller>:<line>:<col>:<target>`).
+
+### 5.3 Cypher Language & ISO GQL Standardization
+- Cypher was developed by Neo4j in 2011 and opened via the openCypher project in 2015.
+- It served as the primary architectural input to the formal international standard **ISO/IEC 39075:2024 Information technology — Database languages — GQL (Graph Query Language)** published in April 2024.
+- Neo4j Cypher 5 incorporates parts of the GQL standard, but Cypher and ISO GQL remain distinct specifications.
+
+### 5.4 Batch Write Complexity
+- Iterative single-record Cypher queries over the network incur $M$ network round-trips over the Bolt protocol, each with transaction framing overhead.
+- Batch persistence with `UNWIND $batch AS item` reduces network round-trips to $\lceil M / \text{batch\_size} \rceil$ (e.g., batch size 1,000), allowing the database engine to execute writes inside a single managed transaction.
+- **Measured Performance**: In our automated test suite, end-to-end multi-file extraction, symbol resolution, and batch Neo4j persistence executes in under 1 second (0.88s–0.97s) on local developer hardware.

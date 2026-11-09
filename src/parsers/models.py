@@ -109,6 +109,8 @@ class ExtractedImport(BaseModel):
     is_from_import: bool = Field(default=False, description="True if 'from x import y' statement.")
     start_line: int = Field(..., ge=1, description="1-based starting line.")
     end_line: int = Field(..., ge=1, description="1-based ending line.")
+    start_column: int = Field(default=0, ge=0, description="0-based starting column index.")
+    end_column: int = Field(default=0, ge=0, description="0-based ending column index.")
 
 
 class ExtractedCallSite(BaseModel):
@@ -129,6 +131,8 @@ class ExtractedCallSite(BaseModel):
     source_file: str = Field(..., description="Relative file path where the call occurs.")
     start_line: int = Field(..., ge=1, description="1-based starting line.")
     end_line: int = Field(..., ge=1, description="1-based ending line.")
+    start_column: int = Field(default=0, ge=0, description="0-based starting column index.")
+    end_column: int = Field(default=0, ge=0, description="0-based ending column index.")
     resolution_status: str = Field(default="unresolved", description="Resolution confidence: 'unresolved' or 'resolved_local'.")
     resolved_target: Optional[str] = Field(None, description="Resolved entity ID if confidently matching a local symbol in scope.")
 

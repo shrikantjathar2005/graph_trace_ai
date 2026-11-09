@@ -3,13 +3,54 @@
 ## Project Status
 
 Current Milestone: M1 — Repository Intelligence  
-Status: Completed (Tasks 1, 2, 3, & 4 Complete)  
+Status: Completed (Tasks 1, 2, 3, 4, & Persistence Quality Gate Complete)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 09 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 009 — Quality Gate Audit & Hardening: Neo4j Knowledge Graph Persistence Engine
+Date: 09 November 2026  
+Status: Completed  
+Objective:
+Perform focused security, reliability, and correctness audit of the Neo4j Knowledge Graph Persistence Engine (M1 Task 4). Ensure absolute credential protection, collision-free relationship identity, rigorous snapshot consistency, academic documentation precision, licensing compliance, and complete regression test coverage.
+
+Audit Findings & Hardening Implemented:
+1. Credential Security:
+   - Removed hardcoded default password (`"neo4j123"`) from `src/integrations/neo4j/config.py`.
+   - Password is now strictly required via `NEO4J_PASSWORD` environment variable or `.env` file (`Optional[str]` defaulting to `None`).
+   - Implemented `sanitize_uri()` to strip credentials (`user:pass@`) from URIs in all logs and exception messages.
+   - Verified that `.env` and all `.env.*` variants are git-ignored in `.gitignore`.
+   - Created `.env.example` with placeholders only.
+2. Relationship Identity & Same-Line Call Disambiguation:
+   - Extended `ExtractedCallSite`, `ExtractedRelationship`, `EvidenceRelationship`, and `CallerNode` to capture `start_column` and `end_column`.
+   - Incorporated `start_column` into `relationship_id` (`rel:<snap>:calls:<file>:<caller>:<line>:<col>:<expr>`), eliminating collisions for multiple identical calls on the same line (`f() + f()`), nested identical calls (`f(f(x))`), and multiple calls across lines.
+   - Batch UNWIND Cypher queries persist `start_column` and `end_column` on all edges and in unresolved references.
+3. MERGE & Idempotency Precision:
+   - Documented in `DATABASE_SCHEMA.md` that Neo4j Community Edition only enforces unique constraints on *node* properties (`(n:Label).id`).
+   - Clarified that relationship uniqueness is an *application-level* guarantee enforced via deterministic relationship IDs, UNWIND batches, and single-writer snapshot serial execution.
+4. Snapshot Consistency & Isolation:
+   - Guarded `GraphReader` Cypher queries with `MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})` so incomplete (`staging`, `processing`) or `failed` snapshots expose zero graph nodes/relationships.
+   - Updated `MERGE_SNAPSHOT` query to clear previous `error_message` upon retry (`s.error_message = null`).
+5. Academic Documentation Corrections:
+   - Updated `DATABASE_SCHEMA.md` (Sections 4.5 and 5) with precise computer science terminology:
+     - Clarified Index-Free Adjacency (IFA) complexity ($O(k)$ where $k$ is vertex degree, vs. relational index lookups $O(\log N)$ per hop).
+     - Documented MERGE concurrency semantics, read-committed transaction isolation, batch write memory bounds, and ISO/IEC 39075:2024 GQL standardization history.
+6. Licensing Compliance:
+   - Documented Neo4j Community Edition's GPL-3.0 license in `decisions/0003-neo4j-community-license-and-process-boundary.md`.
+   - Verified that communicating over TCP via the Bolt protocol using the Apache-2.0 `neo4j` Python driver creates a distinct network process boundary that does not infect the application code.
+   - Updated ADR 0002 (Section 5) reflecting this architecture exception.
+7. Testing & Verification:
+   - Added unit tests in `tests/unit/test_graph_persistence.py` for URI sanitization, credential masking, same-line call resolution, nested call resolution, multiline call disambiguation, batch column payload preservation, and snapshot uncompleted masking.
+   - Added live integration tests in `tests/integration/test_neo4j_live_integration.py` against running local Neo4j:
+     - `test_live_same_line_and_nested_calls_preserve_identity`: Verifies 4 distinct call sites and edges for `double(1) + double(2)` and `double(double(3))`.
+     - `test_live_failed_snapshot_hidden_and_retry_lifecycle`: Verifies failed snapshot entities remain invisible, prior snapshot remains intact, retry clears error message, and completes snapshot cleanly.
+   - Updated modern Cypher scoped subquery syntax (`CALL (s) { ... }`) eliminating DBMS deprecation warnings.
+   - Full test suite: 90/90 tests passing (100% pass rate, 0 warnings).
+
+---
 
 ### Entry 008 — Milestone 1 (Task 4): Neo4j Knowledge Graph Persistence Engine
 Date: 09 November 2026  

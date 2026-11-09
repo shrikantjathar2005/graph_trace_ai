@@ -38,6 +38,8 @@ htmlcov/
 # Environment Variables
 .env
 .env.local
+.env.*
+!.env.example
 *.env
 
 # IDE
@@ -52,3 +54,5 @@ npm-debug.log*
 
 # Large temporary archives (keep original if needed, but avoid committing generated zips)
 *.tmp
+GraphTraceAI_Source_Handoff.zip
+Documentation/

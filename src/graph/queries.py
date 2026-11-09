@@ -1,8 +1,9 @@
 """
 Parameterized Cypher query templates and builders for GraphTrace AI.
 
-Separates all query construction from business logic, ensuring safe parameterization
-and strict allowlist validation of node labels and relationship types.
+Separates all query construction from business logic, ensuring safe parameterization,
+strict allowlist validation of node labels and relationship types, and enforcing that
+only completed snapshots expose graph structures to downstream queries.
 """
 
 from src.graph.schema import validate_node_label, validate_relationship_type
@@ -24,9 +25,11 @@ ON CREATE SET s.repository_id = $repository_id,
               s.status = $status,
               s.created_at = $created_at,
               s.node_count = 0,
-              s.relationship_count = 0
+              s.relationship_count = 0,
+              s.error_message = null
 ON MATCH SET s.status = $status,
-             s.updated_at = $updated_at
+             s.updated_at = $updated_at,
+             s.error_message = null
 RETURN s.id AS id
 """
 
@@ -92,6 +95,8 @@ def build_unwind_relationships_query(rel_type: str) -> str:
 
 
 # --- Graph Retrieval and Verification Queries ---
+# Crucial Invariant: Detailed graph structure queries MUST guard on s.status = 'completed'
+# so that failed or in-progress staging snapshots never expose partial data.
 
 LIST_SNAPSHOTS_BY_REPO = """
 MATCH (s:Snapshot {repository_id: $repository_id})
@@ -121,8 +126,9 @@ RETURN s.id AS snapshot_id,
 """
 
 GET_CLASSES_AND_FUNCTIONS_BY_SNAPSHOT = """
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
 MATCH (n)
-WHERE (n:Class OR n:Function OR n:Method) AND n.snapshot_id = $snapshot_id
+WHERE (n:Class OR n:Function OR n:Method) AND n.snapshot_id = s.id
 RETURN n.id AS id,
        labels(n)[0] AS label,
        n.name AS name,
@@ -136,8 +142,9 @@ ORDER BY n.file_path ASC, n.start_line ASC
 """
 
 FIND_OUTGOING_DEPENDENCIES = """
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
 MATCH (src {id: $entity_id})-[r]->(tgt)
-WHERE r.snapshot_id = $snapshot_id
+WHERE r.snapshot_id = s.id
 RETURN tgt.id AS target_id,
        tgt.name AS target_name,
        labels(tgt)[0] AS target_type,
@@ -145,21 +152,23 @@ RETURN tgt.id AS target_id,
        tgt.file_path AS target_file,
        tgt.start_line AS target_start_line,
        r.id AS relationship_id
-ORDER BY r.start_line ASC
+ORDER BY r.start_line ASC, coalesce(r.start_column, 0) ASC
 """
 
 FIND_INCOMING_CALLERS = """
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
 MATCH (caller)-[r:CALLS]->(callee {id: $entity_id})
-WHERE r.snapshot_id = $snapshot_id
+WHERE r.snapshot_id = s.id
 RETURN caller.id AS caller_id,
        caller.name AS caller_name,
        labels(caller)[0] AS caller_type,
        r.source_file AS caller_file,
        caller.start_line AS caller_start_line,
        r.start_line AS call_site_line,
+       r.start_column AS call_site_column,
        r.id AS relationship_id,
        r.confidence AS confidence
-ORDER BY r.source_file ASC, r.start_line ASC
+ORDER BY r.source_file ASC, r.start_line ASC, coalesce(r.start_column, 0) ASC
 """
 
 GET_RELATIONSHIP_EVIDENCE = """
@@ -171,6 +180,8 @@ RETURN r.id AS relationship_id,
        r.source_file AS source_file,
        r.start_line AS start_line,
        r.end_line AS end_line,
+       r.start_column AS start_column,
+       r.end_column AS end_column,
        r.extraction_method AS extraction_method,
        r.resolution_status AS resolution_status,
        r.relationship_nature AS relationship_nature,
@@ -179,18 +190,20 @@ RETURN r.id AS relationship_id,
 """
 
 COUNT_NODES_AND_RELATIONSHIPS_BY_SNAPSHOT = """
-CALL {
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+CALL (s) {
     MATCH (n)
-    WHERE n.snapshot_id = $snapshot_id
+    WHERE n.snapshot_id = s.id
     RETURN labels(n)[0] AS node_type, count(n) AS node_count
 }
 RETURN collect({type: node_type, count: node_count}) AS nodes
 """
 
 COUNT_RELATIONSHIPS_BY_SNAPSHOT = """
-CALL {
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+CALL (s) {
     MATCH ()-[r]->()
-    WHERE r.snapshot_id = $snapshot_id
+    WHERE r.snapshot_id = s.id
     RETURN type(r) AS rel_type, count(r) AS rel_count
 }
 RETURN collect({type: rel_type, count: rel_count}) AS relationships

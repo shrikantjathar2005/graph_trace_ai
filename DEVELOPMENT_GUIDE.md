@@ -27,8 +27,10 @@ pip install -r requirements.txt
 ```bash
 brew install neo4j
 neo4j start
+# Set password on first run:
+neo4j-admin dbms set-initial-password <your_password>
 # Verify connection
-cypher-shell -a bolt://localhost:7687 -u neo4j -p neo4j123 "RETURN 1 AS online;"
+cypher-shell -a bolt://localhost:7687 -u neo4j -p <your_password> "RETURN 1 AS online;"
 ```
 
 **Via Docker (alternative containerized):**
@@ -36,13 +38,21 @@ cypher-shell -a bolt://localhost:7687 -u neo4j -p neo4j123 "RETURN 1 AS online;"
 docker run -d \
   --name graphtrace-neo4j \
   -p 7474:7474 -p 7687:7687 \
-  -e NEO4J_AUTH=neo4j/neo4j123 \
+  -e NEO4J_AUTH=neo4j/<your_password> \
   neo4j:5-community
 ```
 
 ### Environment Configuration
-The application reads standard environment variables with sensible local defaults:
+The application reads standard environment variables (or a local `.env` file copied from `.env.example`):
 * `NEO4J_URI`: Bolt address (default: `bolt://localhost:7687`)
+* `NEO4J_USER`: Database username (default: `neo4j`)
+* `NEO4J_PASSWORD`: Database password (required from environment or `.env`; never hardcoded)
+* `NEO4J_DATABASE`: Target database (default: `neo4j`)
+
+```bash
+cp .env.example .env
+# Edit .env and set NEO4J_PASSWORD=<your_password>
+```
 * `NEO4J_USER`: Database username (default: `neo4j`)
 * `NEO4J_PASSWORD`: Database password (default: `neo4j123`)
 * `NEO4J_DATABASE`: Target database (default: `neo4j`)

@@ -278,3 +278,176 @@ def run_calculation():
             "MATCH (r:Repository {id: $repo_id}) DETACH DELETE r",
             {"repo_id": f"repo:{repo_name}"},
         )
+
+    @skip_if_no_neo4j
+    def test_live_same_line_and_nested_calls_preserve_identity(
+        self,
+        tmp_path: Path,
+        live_repository,
+        live_schema,
+    ):
+        """
+        Verifies that multiple call sites on the same line and nested call sites
+        are persisted as distinct CALLS edges with exact coordinates and unique identities
+        without colliding or silently dropping edges.
+        """
+        run_uuid = uuid.uuid4().hex[:8]
+        repo_name = f"calls_repo_{run_uuid}"
+        repo_dir = tmp_path / repo_name
+        repo_dir.mkdir()
+
+        code_file = repo_dir / "math_ops.py"
+        code_file.write_text(
+            "def double(x):\n"
+            "    return x * 2\n"
+            "\n"
+            "def compute():\n"
+            "    val = double(1) + double(2)\n"
+            "    nested = double(double(3))\n"
+            "    return val + nested\n"
+        )
+
+        ingestion = IngestionService()
+        manifest = ingestion.ingest_directory(repo_dir, repo_name)
+        orchestrator = ParsingOrchestrator([PythonAstParser()])
+        extraction = orchestrator.parse_snapshot(manifest, repo_dir)
+        builder = RelationshipBuilder()
+        graph = builder.build_snapshot_graph(extraction)
+
+        writer = GraphWriter(live_repository)
+        res = writer.persist_snapshot(graph, manifest)
+        assert res.status == SnapshotStatus.COMPLETED
+
+        reader = GraphReader(live_repository)
+
+        # Retrieve callers to 'double'
+        double_id = f"func:{manifest.snapshot_id}:math_ops.py:double"
+        callers = reader.find_incoming_callers(double_id, manifest.snapshot_id)
+
+        # There should be exactly 4 call sites from compute -> double
+        assert len(callers) == 4
+        call_ids = {c.relationship_id for c in callers}
+        assert len(call_ids) == 4  # All 4 IDs are strictly distinct
+
+        # Group by line
+        line_5_calls = [c for c in callers if c.call_site_line == 5]
+        assert len(line_5_calls) == 2
+        # Verify same-line calls have distinct start_column
+        assert line_5_calls[0].call_site_column != line_5_calls[1].call_site_column
+
+        # Verify evidence retrieves proper column info
+        for c in callers:
+            ev = reader.get_relationship_evidence(c.relationship_id)
+            assert ev is not None
+            assert ev.start_line in (5, 6)
+            assert ev.start_column is not None
+
+        # Scoped Cleanup
+        live_repository.execute_write(
+            "MATCH (n) WHERE n.snapshot_id = $snapshot_id DETACH DELETE n",
+            {"snapshot_id": manifest.snapshot_id},
+        )
+        live_repository.execute_write(
+            "MATCH (r:Repository {id: $repo_id}) DETACH DELETE r",
+            {"repo_id": f"repo:{repo_name}"},
+        )
+
+    @skip_if_no_neo4j
+    def test_live_failed_snapshot_hidden_and_retry_lifecycle(
+        self,
+        tmp_path: Path,
+        live_repository,
+        live_schema,
+    ):
+        """
+        Verifies snapshot consistency:
+        1. Completed snapshot v1 is fully readable.
+        2. Snapshot v2 marked FAILED/STAGING exposes 0 nodes/relationships to GraphReader.
+        3. Snapshot v1 remains intact and unmodified.
+        4. Retrying snapshot v2 sets COMPLETED and clears error_message.
+        5. Snapshot v2 becomes fully readable.
+        """
+        run_uuid = uuid.uuid4().hex[:8]
+        repo_name = f"lifecycle_repo_{run_uuid}"
+        repo_dir = tmp_path / repo_name
+        repo_dir.mkdir()
+
+        # Step 1: Ingest and persist Snapshot 1 (successful)
+        file1 = repo_dir / "mod.py"
+        file1.write_text("def base_fn():\n    return 1\n")
+
+        ingestion = IngestionService()
+        manifest_1 = ingestion.ingest_directory(repo_dir, repo_name)
+        orchestrator = ParsingOrchestrator([PythonAstParser()])
+        extraction_1 = orchestrator.parse_snapshot(manifest_1, repo_dir)
+        builder = RelationshipBuilder()
+        graph_1 = builder.build_snapshot_graph(extraction_1)
+
+        writer = GraphWriter(live_repository)
+        res_1 = writer.persist_snapshot(graph_1, manifest_1)
+        assert res_1.status == SnapshotStatus.COMPLETED
+
+        reader = GraphReader(live_repository)
+        v1_nodes = reader.get_classes_and_functions(manifest_1.snapshot_id)
+        assert len(v1_nodes) == 1
+
+        # Step 2: Create Snapshot 2 and simulate failure
+        file1.write_text("def base_fn():\n    return 1\n\ndef new_fn():\n    return 2\n")
+        manifest_2 = ingestion.ingest_directory(repo_dir, repo_name)
+        extraction_2 = orchestrator.parse_snapshot(manifest_2, repo_dir)
+        graph_2 = builder.build_snapshot_graph(extraction_2)
+
+        # Stage it and mark as failed
+        writer._stage_snapshot(
+            repository_id=f"repo:{repo_name}",
+            repository_name=repo_name,
+            snapshot_id=manifest_2.snapshot_id,
+            content_hash=manifest_2.content_hash,
+            created_at=manifest_2.created_at.isoformat(),
+        )
+        writer._fail_snapshot(
+            snapshot_id=manifest_2.snapshot_id,
+            error_message="Simulated parsing pipeline timeout error",
+            updated_at="2026-11-09T12:00:00Z",
+        )
+
+        # Step 3: Verify that GraphReader returns ZERO entities for failed snapshot
+        v2_nodes = reader.get_classes_and_functions(manifest_2.snapshot_id)
+        assert len(v2_nodes) == 0
+        v2_metrics = reader.count_nodes_and_relationships(manifest_2.snapshot_id)
+        assert v2_metrics.total_nodes == 0
+        assert v2_metrics.total_relationships == 0
+
+        # Verify snapshot metadata still records failure
+        snap_rec = reader.get_snapshot(manifest_2.snapshot_id)
+        assert snap_rec is not None
+        assert snap_rec.status == SnapshotStatus.FAILED
+        assert snap_rec.error_message == "Simulated parsing pipeline timeout error"
+
+        # Step 4: Verify snapshot 1 is still intact and completely unaffected
+        v1_nodes_still = reader.get_classes_and_functions(manifest_1.snapshot_id)
+        assert len(v1_nodes_still) == 1
+
+        # Step 5: Retry snapshot 2 successfully
+        res_2_retry = writer.persist_snapshot(graph_2, manifest_2)
+        assert res_2_retry.status == SnapshotStatus.COMPLETED
+
+        # Verify error_message is cleared and status is completed
+        snap_rec_retried = reader.get_snapshot(manifest_2.snapshot_id)
+        assert snap_rec_retried.status == SnapshotStatus.COMPLETED
+        assert snap_rec_retried.error_message is None
+
+        # Verify entities for snapshot 2 are now accessible
+        v2_nodes_retried = reader.get_classes_and_functions(manifest_2.snapshot_id)
+        assert len(v2_nodes_retried) == 2
+
+        # Scoped Cleanup
+        for s_id in (manifest_1.snapshot_id, manifest_2.snapshot_id):
+            live_repository.execute_write(
+                "MATCH (n) WHERE n.snapshot_id = $snapshot_id DETACH DELETE n",
+                {"snapshot_id": s_id},
+            )
+        live_repository.execute_write(
+            "MATCH (r:Repository {id: $repo_id}) DETACH DELETE r",
+            {"repo_id": f"repo:{repo_name}"},
+        )

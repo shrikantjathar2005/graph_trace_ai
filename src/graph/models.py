@@ -90,6 +90,8 @@ class EvidenceRelationship(BaseModel):
     source_file: str
     start_line: int
     end_line: int
+    start_column: Optional[int] = None
+    end_column: Optional[int] = None
     extraction_method: str
     resolution_status: str
     relationship_nature: str
@@ -110,6 +112,7 @@ class CallerNode(BaseModel):
     caller_file: str
     caller_start_line: int
     call_site_line: int
+    call_site_column: Optional[int] = None
     relationship_id: str
     confidence: float
 

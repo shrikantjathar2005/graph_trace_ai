@@ -65,7 +65,8 @@ class CallResolver:
         """Applies conservative resolution logic to an individual call site."""
         expr = call.called_expression
         caller = call.caller_qualified_name
-        rel_id = f"rel:{self.index.snapshot_id}:calls:{rel_path}:{caller or 'module'}:{call.start_line}:{expr}"
+        col_suffix = f":{call.start_column}" if call.start_column is not None else ""
+        rel_id = f"rel:{self.index.snapshot_id}:calls:{rel_path}:{caller or 'module'}:{call.start_line}{col_suffix}:{expr}"
 
         # Determine origin source entity ID and symbol key
         source_id, source_key = self._resolve_caller_entity(rel_path, caller)
@@ -313,6 +314,8 @@ class CallResolver:
             source_file=call.source_file,
             start_line=call.start_line,
             end_line=call.end_line,
+            start_column=call.start_column,
+            end_column=call.end_column,
             extraction_method="static_symbol_resolution",
             resolution_status=status,
             relationship_nature=RelationshipNature.DETERMINISTIC,

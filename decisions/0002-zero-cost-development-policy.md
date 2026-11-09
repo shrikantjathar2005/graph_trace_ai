@@ -39,6 +39,7 @@ We enforce a mandatory **Zero-Cost Development Policy** across all modules and f
 
 5. **Dependency & Licensing Audit**:
    - Every library added must be free and open source (preferring MIT, Apache 2.0, BSD).
+   - Database server infrastructure operating under copyleft licenses (e.g. Neo4j Community Edition under GPL-3.0) is permitted only across strict network/protocol boundaries as documented in [ADR 0003](0003-neo4j-community-license-and-process-boundary.md).
    - No dependency that acts as a paid gateway or introduces silent trial periods may be included.
 
 ## Consequences
