@@ -11,6 +11,28 @@ Last Updated: 09 November 2026
 
 ## Development History
 
+### Entry 006 — Quality Audit & Hardening: Tree-sitter Python Parser
+Date: 09 November 2026  
+Status: Completed  
+Objective:
+Perform focused quality audit and hardening of the Tree-sitter Python parser: fix method-nested function misclassification, enforce accurate inclusive line spans, add stable logical symbol keys alongside snapshot entity IDs, support PEP 263 source encodings, prevent local call resolution on shadowed parameters, and resolve pytest warnings.
+
+Audit Findings & Refactorings:
+1. Method-Nested Functions Misclassification (High): Inner functions defined inside class methods were incorrectly classified as class methods. Refactored `PythonAstVisitor` to track immediate parent scope; functions inside methods are now correctly extracted as `ExtractedFunction` with `is_nested=True` and qualified name `<Class>.<method>.<locals>.<fn>`.
+2. Nested Classes Inside Functions: Functions declaring local classes now produce qualified names like `<func>.<locals>.<Class>`.
+3. Inclusive Line Coordinate Accuracy: Calculated line spans so that nodes ending at column 0 of a newline correctly map to the previous row's inclusive 1-based line number.
+4. Stable Logical Symbol Keys vs Snapshot IDs: Added `symbol_key` (`class:<file>:<qualname>`, `func:<file>:<qualname>`) to enable cross-snapshot node matching while preserving snapshot-specific `entity_id`.
+5. PEP 263 Source Encodings: Added `tokenize.detect_encoding` normalization in `PythonAstParser` to support non-UTF-8 encodings (e.g. ISO-8859-1 / Latin-1) without character corruption.
+6. Local Call Resolution on Shadowed Parameters: Prevented call site target resolution when a parameter in the caller's scope shadows the target function name.
+7. CST vs AST Terminology: Clarified across docstrings that Tree-sitter outputs a Concrete Syntax Tree (CST) while our visitor extracts an Abstract Syntax Tree (AST) domain representation.
+8. Pytest Warning Resolution: Caught expected `zipfile.ZipFile` duplicate name warning via `pytest.warns(UserWarning)` in test fixture.
+
+Testing & Results:
+- Expanded test suite from 44 to 49 unit and integration tests (+5 new regression tests).
+- 49/49 tests passing in 0.23s with 0 warnings.
+
+---
+
 ### Entry 005 — Milestone 1 (Task 2): Tree-sitter Python AST Intelligence Parser
 Date: 09 November 2026  
 Status: Completed  

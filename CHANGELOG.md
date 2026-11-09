@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security & Reliability Hardening
+- **Python AST Parser Quality Hardening**:
+  - Accurate classification of nested functions inside class methods (`ExtractedFunction` with `is_nested=True` and `<locals>` qualified name).
+  - Accurate scope qualification for nested classes inside functions (`<func>.<locals>.<Class>`).
+  - Strict inclusive line range calculation mapping end points at column 0 to the preceding row.
+  - Added `symbol_key` to `ExtractedClass`, `ExtractedFunction`, and `ExtractedMethod` for stable cross-snapshot identity.
+  - Support for PEP 263 source encodings via `tokenize.detect_encoding` normalization.
+  - Guarded local call site resolution against shadowed parameter names.
+  - Resolved `zipfile` duplicate name pytest warning via `pytest.warns(UserWarning)`.
+  - Expanded test suite from 44 to 49 unit and integration tests (100% pass rate, 0 warnings).
 - **Repository Ingestion Hardening**:
   - Rejection of absolute paths, Windows drive letters, and UNC shares in `PathSanitizer`.
   - Rejection of symbolic links in ZIP archives (`stat.S_ISLNK`) and unsafe directory/file symlinks during folder walks.

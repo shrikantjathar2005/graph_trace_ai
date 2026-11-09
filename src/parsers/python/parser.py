@@ -1,11 +1,15 @@
 """
-Tree-sitter Python AST Parser implementation.
+Tree-sitter Python CST-to-AST Parser implementation.
 
-Parses Python source files into structured AST entities adhering to LanguageParser contract.
+Parses Python source files into a Tree-sitter Concrete Syntax Tree (CST),
+handles PEP 263 character encoding declarations, and traverses the CST
+to produce structured domain AST entities.
 """
 
+import io
 from pathlib import Path
 from typing import Optional
+import tokenize
 import tree_sitter
 import tree_sitter_python
 
@@ -16,11 +20,13 @@ from src.parsers.python.visitors import PythonAstVisitor
 
 class PythonAstParser(LanguageParser):
     """
-    Concrete Tree-sitter AST parser for Python source code.
+    Concrete Tree-sitter parser for Python source code.
 
     Why:
-        Fulfills Milestone 1 Task 2 by extracting structural code entities
-        (classes, functions, methods, imports, call sites) with exact 1-indexed coordinates.
+        Fulfills Milestone 1 Task 2 by converting raw source files into Tree-sitter
+        Concrete Syntax Trees (CSTs) and extracting structured Abstract Syntax Tree (AST)
+        domain entities (classes, functions, methods, imports, call sites) with exact
+        inclusive line ranges and deterministic entity IDs.
     """
 
     def __init__(self):
@@ -80,7 +86,7 @@ class PythonAstParser(LanguageParser):
             )
 
         try:
-            content_bytes = file_path.read_bytes()
+            raw_bytes = file_path.read_bytes()
         except OSError as exc:
             return ParsedFileResult(
                 relative_path=relative_path,
@@ -96,7 +102,7 @@ class PythonAstParser(LanguageParser):
                 )
             )
 
-        size_bytes = len(content_bytes)
+        size_bytes = len(raw_bytes)
 
         # Empty file handling
         if size_bytes == 0:
@@ -107,8 +113,11 @@ class PythonAstParser(LanguageParser):
                 sha256_hash=sha256_hash
             )
 
+        # Handle Python PEP 263 source code encoding declaration
+        content_bytes = self._normalize_encoding(raw_bytes)
+
         try:
-            # Parse source bytes into Tree-sitter concrete syntax tree
+            # Parse source bytes into Tree-sitter Concrete Syntax Tree (CST)
             tree = self._parser.parse(content_bytes)
         except Exception as exc:
             return ParsedFileResult(
@@ -125,7 +134,7 @@ class PythonAstParser(LanguageParser):
                 )
             )
 
-        # Walk the syntax tree
+        # Walk the syntax tree to extract AST domain entities
         visitor = PythonAstVisitor(snapshot_id=snapshot_id, relative_path=relative_path)
         visitor.visit(tree.root_node)
 
@@ -141,3 +150,26 @@ class PythonAstParser(LanguageParser):
             call_sites=tuple(visitor.call_sites),
             errors=tuple(visitor.errors)
         )
+
+    @staticmethod
+    def _normalize_encoding(raw_bytes: bytes) -> bytes:
+        """
+        Detects PEP 263 encoding comments and normalizes source bytes to valid UTF-8.
+
+        Why:
+            Tree-sitter expects UTF-8 input. If source code uses a declared non-UTF-8
+            encoding (e.g. latin-1), converting it prevents garbled syntax tokens.
+        """
+        try:
+            detected_encoding, _ = tokenize.detect_encoding(io.BytesIO(raw_bytes).readline)
+        except (SyntaxError, UnicodeDecodeError):
+            detected_encoding = "utf-8"
+
+        if detected_encoding.lower() not in ("utf-8", "utf8", "ascii"):
+            try:
+                decoded_str = raw_bytes.decode(detected_encoding, errors="replace")
+                return decoded_str.encode("utf-8")
+            except Exception:
+                return raw_bytes
+
+        return raw_bytes

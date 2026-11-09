@@ -298,3 +298,115 @@ def broken_func(
         assert len(result.call_sites) == 0
         assert len(result.errors) == 0
         assert result.size_bytes == 0
+
+    def test_nested_function_inside_class_method_correctly_classified(self, parser: PythonAstParser, tmp_path: Path):
+        code = '''class Worker:
+    def process(self, data: list):
+        def inner_worker(item):
+            return item * 2
+        return [inner_worker(d) for d in data]
+'''
+        file_path = tmp_path / "worker.py"
+        file_path.write_text(code, encoding="utf-8")
+
+        result = parser.parse_file(file_path, "worker.py", "snap1", "hash1")
+
+        assert len(result.classes) == 1
+        assert len(result.methods) == 1
+        assert result.methods[0].name == "process"
+        assert result.methods[0].qualified_name == "Worker.process"
+
+        # The inner function must NOT be in result.methods! It must be in result.functions as nested!
+        assert len(result.functions) == 1
+        inner = result.functions[0]
+        assert inner.name == "inner_worker"
+        assert inner.is_nested is True
+        assert inner.qualified_name == "Worker.process.<locals>.inner_worker"
+        assert inner.symbol_key == "func:worker.py:Worker.process.<locals>.inner_worker"
+
+    def test_nested_classes_and_function_local_classes(self, parser: PythonAstParser, tmp_path: Path):
+        code = '''class Outer:
+    class Inner:
+        def inner_method(self):
+            pass
+
+def factory():
+    class LocalClass:
+        pass
+    return LocalClass()
+'''
+        file_path = tmp_path / "nested_classes.py"
+        file_path.write_text(code, encoding="utf-8")
+
+        result = parser.parse_file(file_path, "nested_classes.py", "snap1", "hash1")
+
+        class_map = {c.name: c for c in result.classes}
+        assert "Outer" in class_map
+        assert class_map["Outer"].qualified_name == "Outer"
+
+        assert "Inner" in class_map
+        assert class_map["Inner"].qualified_name == "Outer.Inner"
+
+        assert "LocalClass" in class_map
+        assert class_map["LocalClass"].qualified_name == "factory.<locals>.LocalClass"
+
+        # Verify inner method
+        assert len(result.methods) == 1
+        assert result.methods[0].qualified_name == "Outer.Inner.inner_method"
+
+    def test_local_call_resolution_avoids_shadowed_parameters(self, parser: PythonAstParser, tmp_path: Path):
+        code = '''def log_msg():
+    pass
+
+def execute(log_msg):
+    # log_msg is a parameter shadowing the outer function!
+    log_msg("calling the param")
+'''
+        file_path = tmp_path / "shadowing.py"
+        file_path.write_text(code, encoding="utf-8")
+
+        result = parser.parse_file(file_path, "shadowing.py", "snap1", "hash1")
+
+        call = next(c for c in result.call_sites if c.called_expression == "log_msg")
+        # Must NOT be resolved because log_msg is shadowed by the parameter
+        assert call.resolution_status == "unresolved"
+        assert call.resolved_target is None
+
+    def test_symbol_key_distinguished_from_entity_id(self, parser: PythonAstParser, tmp_path: Path):
+        code = '''class Service:
+    def execute(self):
+        pass
+'''
+        file_path = tmp_path / "service.py"
+        file_path.write_text(code, encoding="utf-8")
+
+        res_snap1 = parser.parse_file(file_path, "service.py", "snap_alpha", "hash_alpha")
+        res_snap2 = parser.parse_file(file_path, "service.py", "snap_beta", "hash_beta")
+
+        cls1 = res_snap1.classes[0]
+        cls2 = res_snap2.classes[0]
+
+        # Entity IDs are snapshot-specific
+        assert cls1.entity_id != cls2.entity_id
+        assert "snap_alpha" in cls1.entity_id
+        assert "snap_beta" in cls2.entity_id
+
+        # Symbol keys are stable across snapshots
+        assert cls1.symbol_key == cls2.symbol_key
+        assert cls1.symbol_key == "class:service.py:Service"
+
+    def test_pep_263_source_encoding(self, parser: PythonAstParser, tmp_path: Path):
+        # Python file with declared Latin-1 encoding containing non-UTF-8 characters
+        header = b"# -*- coding: iso-8859-1 -*-\n"
+        body = 'def compute_price():\n    """Price in \xa3 (Pounds)."""\n    return 100\n'.encode("iso-8859-1")
+
+        file_path = tmp_path / "latin_script.py"
+        file_path.write_bytes(header + body)
+
+        result = parser.parse_file(file_path, "latin_script.py", "snap1", "hash1")
+
+        assert len(result.functions) == 1
+        fn = result.functions[0]
+        assert fn.name == "compute_price"
+        assert "\xa3" in (fn.docstring or "")
+        assert len(result.errors) == 0

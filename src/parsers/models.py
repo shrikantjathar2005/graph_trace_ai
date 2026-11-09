@@ -3,6 +3,11 @@ Domain models for AST-extracted software entities and provenance.
 
 This module defines the immutable value objects for classes, functions,
 methods, imports, and syntactic call sites produced by Tree-sitter language parsers.
+
+Note on Terminology:
+    Tree-sitter produces a Concrete Syntax Tree (CST) representing all syntactic tokens,
+    delimiters, and punctuations. This parser layer traverses the CST and filters it into
+    an Abstract Syntax Tree (AST) domain representation suitable for Knowledge Graph construction.
 """
 
 from typing import Optional, Tuple
@@ -14,13 +19,15 @@ class ExtractedClass(BaseModel):
     Represents an object-oriented class or struct extracted from source code.
 
     What:
-        Contains class name, hierarchy, decorators, docstring, and 1-based coordinates.
+        Contains class name, hierarchy, decorators, docstring, coordinates,
+        snapshot-specific entity ID, and stable cross-snapshot symbol key.
     Why:
         Forms the basis for :Class nodes in the Software Knowledge Graph.
     """
     model_config = ConfigDict(frozen=True)
 
-    entity_id: str = Field(..., description="Deterministic unique identifier (e.g. class:<snap>:<file>:<qualname>).")
+    entity_id: str = Field(..., description="Snapshot-specific unique identifier (class:<snap>:<file>:<qualname>).")
+    symbol_key: str = Field(..., description="Stable cross-snapshot logical symbol key (class:<file>:<qualname>).")
     name: str = Field(..., description="Class name as defined in source.")
     qualified_name: str = Field(..., description="Full scope path within module (e.g. OuterClass.InnerClass).")
     parent_classes: Tuple[str, ...] = Field(default_factory=tuple, description="Names of explicitly inherited base classes.")
@@ -32,18 +39,20 @@ class ExtractedClass(BaseModel):
 
 class ExtractedFunction(BaseModel):
     """
-    Represents a standalone or nested module-level function.
+    Represents a standalone or nested function.
 
     What:
-        Stores function signature, parameters, return annotation, decorators, and line span.
+        Stores function signature, parameters, return annotation, decorators, line span,
+        snapshot-specific entity ID, and stable cross-snapshot symbol key.
     Why:
         Forms the basis for :Function nodes in the Software Knowledge Graph.
     """
     model_config = ConfigDict(frozen=True)
 
-    entity_id: str = Field(..., description="Deterministic unique identifier (e.g. func:<snap>:<file>:<qualname>).")
+    entity_id: str = Field(..., description="Snapshot-specific unique identifier (func:<snap>:<file>:<qualname>).")
+    symbol_key: str = Field(..., description="Stable cross-snapshot logical symbol key (func:<file>:<qualname>).")
     name: str = Field(..., description="Function identifier name.")
-    qualified_name: str = Field(..., description="Scope path (e.g. top_func or outer_func.<locals>.inner_func).")
+    qualified_name: str = Field(..., description="Scope path (e.g. top_func, outer_func.<locals>.inner_func, or Method.<locals>.helper).")
     parameters: Tuple[str, ...] = Field(default_factory=tuple, description="Function parameter names and annotations.")
     return_annotation: Optional[str] = Field(None, description="Explicit return type hint string.")
     decorators: Tuple[str, ...] = Field(default_factory=tuple, description="Decorator expressions applied.")
@@ -51,21 +60,23 @@ class ExtractedFunction(BaseModel):
     start_line: int = Field(..., ge=1, description="1-based starting line in source.")
     end_line: int = Field(..., ge=1, description="1-based ending line in source.")
     is_async: bool = Field(default=False, description="True if defined with async def.")
-    is_nested: bool = Field(default=False, description="True if defined inside another function.")
+    is_nested: bool = Field(default=False, description="True if defined inside another function or method.")
 
 
 class ExtractedMethod(BaseModel):
     """
-    Represents a function bound to a class scope (method).
+    Represents a function directly bound to a class scope (class method).
 
     What:
-        Stores method association with class, parameters, type (instance/static/class), and line coordinates.
+        Stores method association with class, parameters, type (instance/static/class/property),
+        line coordinates, snapshot-specific entity ID, and stable cross-snapshot symbol key.
     Why:
         Enables the graph to distinguish free functions from class methods and link CONTAINS_METHOD edges.
     """
     model_config = ConfigDict(frozen=True)
 
-    entity_id: str = Field(..., description="Deterministic unique identifier (e.g. method:<snap>:<file>:<class>:<name>).")
+    entity_id: str = Field(..., description="Snapshot-specific unique identifier (method:<snap>:<file>:<class>:<name>).")
+    symbol_key: str = Field(..., description="Stable cross-snapshot logical symbol key (method:<file>:<class>:<name>).")
     class_name: str = Field(..., description="Name of the enclosing class.")
     class_qualified_name: str = Field(..., description="Qualified scope of the enclosing class.")
     name: str = Field(..., description="Method identifier name.")
@@ -124,7 +135,7 @@ class ExtractedCallSite(BaseModel):
 
 class ParsingError(BaseModel):
     """
-    Records an error or non-fatal anomaly encountered during AST parsing of a file.
+    Records an error or non-fatal anomaly encountered during parsing of a file.
 
     Why:
         Fulfills rule requiring that parsing failures are explainable and never silently ignored.

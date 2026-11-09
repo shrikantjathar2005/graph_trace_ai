@@ -88,9 +88,10 @@ class TestSecureZipExtractor:
         zip_path = tmp_path / "duplicate_entries.zip"
         dest_dir = tmp_path / "out"
 
-        with zipfile.ZipFile(zip_path, "w") as zf:
-            zf.writestr("app.py", "first content")
-            zf.writestr("app.py", "second content")
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                zf.writestr("app.py", "first content")
+                zf.writestr("app.py", "second content")
 
         extractor = SecureZipExtractor(IngestionConfig())
         with pytest.raises(ZipExtractionError, match="Duplicate archive entry detected"):
