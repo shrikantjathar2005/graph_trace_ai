@@ -1773,9 +1773,18 @@ function wireReqDialogs() {
 
 async function handleUpdateMappingStatus(mapId, newStatus) {
   try {
+    let verifier = "lead_engineer";
+    if (newStatus === "verified") {
+      const input = prompt("Enter reviewer attribution for verification audit:", "lead_engineer");
+      if (!input || !input.trim()) {
+        notify("Verification cancelled: Verifier attribution is required.");
+        return;
+      }
+      verifier = input.trim();
+    }
     await window.GraphTraceAPI.updateMappingStatus(mapId, {
       status: newStatus,
-      verified_by: "lead_engineer",
+      verified_by: verifier,
       evidence: `Updated via UI to ${newStatus}`
     });
     notify(`Mapping status updated to ${newStatus.toUpperCase()}`);

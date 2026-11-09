@@ -71,8 +71,9 @@ Represents a callable function or class method.
 
 #### `:Requirement`
 Represents a functional or non-functional requirement extracted from an SRS, specification document (JSON, CSV, Markdown, Text), or issue tracker.
-* `id` *(string, unique)*: `req:<repository_id>:<requirement_id>` (e.g. `req:repo1:REQ-AUTH-01`)
-* `requirement_id` *(string)*: Stable business/technical key (e.g. `REQ-001`, `AUTH-02`)
+* `id` *(string, unique)*: Globally unique database identifier `req:<repository_id>:<requirement_set_id>:<requirement_id>` (e.g. `req:repo1:srs_v1:REQ-AUTH-01`)
+* `requirement_id` *(string)*: Stable business/technical external key (e.g. `REQ-001`, `AUTH-02`)
+* `external_id` *(string)*: Explicit alias for `requirement_id`
 * `repository_id` *(string)*: Associated repository ID
 * `requirement_set_id` *(string)*: Grouping or revision identifier (e.g. `reqset_20261109_v1`)
 * `title` *(string)*: Requirement title
@@ -80,7 +81,8 @@ Represents a functional or non-functional requirement extracted from an SRS, spe
 * `type` *(string)*: `functional` | `non_functional` | `security` | `performance` | `interface` | `reliability` | `other`
 * `priority` *(string)*: `low` | `medium` | `high` | `critical`
 * `document_name` *(string)*: Name of the originating document
-* `location` *(string, optional)*: Document heading, section, or line coordinates
+* `document_format` *(string)*: `json` | `csv` | `markdown` | `text`
+* `location` *(string, optional)*: Line coordinates, heading text, table row, or paragraph index
 * `content_hash` *(string)*: SHA-256 digest of requirement content for tamper detection
 * `created_at` *(string)*: ISO 8601 UTC timestamp
 

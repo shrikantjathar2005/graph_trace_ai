@@ -8,7 +8,7 @@ All models enforce strict immutability (frozen=True) and explicit provenance.
 """
 
 from enum import Enum
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -49,8 +49,9 @@ class RequirementArtifact(BaseModel):
     Structured software requirement extracted from an artifact (JSON, CSV, Markdown, text).
 
     Attributes:
-        id: Unique snapshot-qualified or repository-scoped identifier (req:<repo_id>:<req_id>).
+        id: Globally unique database identifier (req:<repo_id>:<req_set_id>:<req_id>).
         requirement_id: Stable business/technical requirement key (e.g., REQ-001, AUTH-02).
+        external_id: Explicit alias for requirement_id.
         repository_id: Associated software repository identifier.
         requirement_set_id: Grouping/version identifier (e.g., reqset_20261109_v1).
         title: Short descriptive title.
@@ -58,6 +59,7 @@ class RequirementArtifact(BaseModel):
         requirement_type: Category (functional, non_functional, security, etc.).
         priority: Business priority (low, medium, high, critical).
         document_name: Originating artifact filename.
+        document_format: Originating format (json, csv, markdown, text).
         location: Section, page, or line coordinates within originating document.
         content_hash: SHA-256 digest of requirement content for tamper detection.
         created_at: ISO 8601 creation timestamp.
@@ -73,9 +75,15 @@ class RequirementArtifact(BaseModel):
     requirement_type: RequirementType = RequirementType.FUNCTIONAL
     priority: RequirementPriority = RequirementPriority.MEDIUM
     document_name: str
+    document_format: str = "json"
     location: Optional[str] = None
     content_hash: str
     created_at: str
+    external_id: Optional[str] = None
+
+    def model_post_init(self, __context: Any) -> None:
+        if self.external_id is None:
+            object.__setattr__(self, "external_id", self.requirement_id)
 
 
 class RequirementMapping(BaseModel):
@@ -87,7 +95,7 @@ class RequirementMapping(BaseModel):
         Meaning: The requirement is implemented by this software component.
 
     Attributes:
-        id: Unique deterministic mapping ID (map:<req_id>:<entity_id>:<snapshot_id>).
+        id: Unique deterministic mapping ID (map:<req_node_id>:<entity_id>:<snapshot_id>).
         requirement_id: Stable requirement identifier (or graph node ID).
         code_entity_id: Graph node ID of the implementing code symbol.
         repository_id: Repository ID.
@@ -95,9 +103,11 @@ class RequirementMapping(BaseModel):
         status: Verification state (PROPOSED, VERIFIED, REJECTED).
         mapping_method: Origin of link (MANUAL, HEURISTIC).
         evidence: Human rationale, doc reference, or AST extraction explanation.
+        verification_notes: Optional human audit/verification rationale notes.
         created_at: ISO 8601 timestamp when link was created.
+        updated_at: ISO 8601 timestamp when link was last updated.
         verified_at: Optional timestamp when link was approved/rejected.
-        verified_by: Optional identifier of the human reviewer.
+        verified_by: Optional submitted attribution of the human reviewer (not an authenticated ID).
         confidence: Certainty score (1.0 for verified manual mappings).
     """
     model_config = ConfigDict(frozen=True)
@@ -110,7 +120,9 @@ class RequirementMapping(BaseModel):
     status: MappingStatus = MappingStatus.PROPOSED
     mapping_method: MappingMethod = MappingMethod.MANUAL
     evidence: Optional[str] = None
+    verification_notes: Optional[str] = None
     created_at: str
+    updated_at: Optional[str] = None
     verified_at: Optional[str] = None
     verified_by: Optional[str] = None
     confidence: float = 1.0

@@ -21,6 +21,10 @@ from src.api.dependencies import (
     get_impact_analyzer,
     get_traceability_service,
 )
+from src.requirements.traceability_service import (
+    DuplicateMappingError,
+    RequirementConflictError,
+)
 from src.requirements.models import (
     EntityTraceabilityItem,
     MappingMethod,
@@ -1446,4 +1450,75 @@ def test_get_traceability_coverage_endpoint(client, mock_traceability):
     assert data["total_requirements"] == 10
     assert data["verified_mapped_requirements"] == 8
     assert data["verified_coverage_percentage"] == 80.0
+
+
+def test_import_requirements_conflict_409(client, mock_traceability):
+    mock_traceability.import_requirements.side_effect = RequirementConflictError(
+        "Requirement already exists with different content."
+    )
+    response = client.post(
+        "/api/v1/repositories/repo1/requirements/import",
+        json={"content": '[{"id": "REQ-1", "title": "T", "description": "D"}]'},
+    )
+    assert response.status_code == 409
+    assert "already exists with different content" in response.json()["detail"]
+
+
+def test_import_requirements_file_too_large_413(client, mock_traceability):
+    oversized = "x" * (5 * 1024 * 1024 + 10)
+    response = client.post(
+        "/api/v1/repositories/repo1/requirements/import",
+        json={"content": oversized},
+    )
+    assert response.status_code == 413
+    assert "exceeds maximum allowed size" in response.json()["detail"]
+
+
+def test_create_mapping_duplicate_409(client, mock_traceability):
+    mock_traceability.create_mapping.side_effect = DuplicateMappingError(
+        "Implementation mapping already exists."
+    )
+    response = client.post(
+        "/api/v1/requirements/REQ-101/mappings",
+        json={
+            "entity_id": "func1",
+            "snapshot_id": "snap1",
+            "mapping_method": "manual",
+            "status": "proposed",
+        },
+    )
+    assert response.status_code == 409
+    assert "already exists" in response.json()["detail"]
+
+
+def test_create_mapping_cross_repo_rejected_400(client, mock_traceability):
+    mock_traceability.create_mapping.side_effect = ValueError(
+        "Cross-repository mapping rejected: Requirement belongs to repository 'repo1', but snapshot belongs to 'repo2'."
+    )
+    response = client.post(
+        "/api/v1/requirements/REQ-101/mappings",
+        json={
+            "entity_id": "func1",
+            "snapshot_id": "snap_repo2",
+            "mapping_method": "manual",
+            "status": "proposed",
+        },
+    )
+    assert response.status_code == 400
+    assert "Cross-repository mapping rejected" in response.json()["detail"]
+
+
+def test_update_mapping_missing_attribution_400(client, mock_traceability):
+    mock_traceability.update_mapping.side_effect = ValueError(
+        "Verification requires a supplied verifier attribution (verified_by)."
+    )
+    response = client.patch(
+        "/api/v1/mappings/map1",
+        json={
+            "status": "verified",
+            "verified_by": "",
+        },
+    )
+    assert response.status_code == 400
+    assert "supplied verifier attribution" in response.json()["detail"]
 

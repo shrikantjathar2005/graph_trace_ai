@@ -790,7 +790,8 @@ Detects cyclic dependency loops (recursion, circular imports, circular inheritan
 * **Endpoint**: `POST /api/v1/repositories/{repository_id}/requirements/import`
 * **Status**: `201 Created`
 * **Content-Type**: `multipart/form-data` or `application/json`
-* **Description**: Ingests, parses, hashes (SHA-256), and stores requirements in Neo4j from JSON, CSV, Markdown, or plain text formats.
+* **Size Limit**: Maximum 5 MB (`MAX_REQUIREMENT_FILE_SIZE`). Payloads exceeding 5 MB return `413 Content Too Large`.
+* **Description**: Ingests, parses, hashes (SHA-256), and stores requirements in Neo4j from JSON, CSV, Markdown, or plain text formats. Re-importing identical content is idempotent; attempting to overwrite a requirement in the same set with conflicting content returns `409 Conflict`.
 * **Payload (JSON)**:
 ```json
 {
@@ -803,8 +804,9 @@ Detects cyclic dependency loops (recursion, circular imports, circular inheritan
 ```json
 [
   {
-    "id": "req:repo1:REQ-001",
+    "id": "req:repo1:v1.0_release:REQ-001",
     "requirement_id": "REQ-001",
+    "external_id": "REQ-001",
     "repository_id": "repo1",
     "requirement_set_id": "v1.0_release",
     "title": "Token Auth",
@@ -812,12 +814,17 @@ Detects cyclic dependency loops (recursion, circular imports, circular inheritan
     "requirement_type": "security",
     "priority": "high",
     "document_name": "payload.json",
-    "location": "item_1",
+    "document_format": "json",
+    "location": "item #1",
     "content_hash": "a4f892c...",
     "created_at": "2026-11-09T18:00:00Z"
   }
 ]
 ```
+* **Error Status Codes**:
+  - `400 Bad Request`: Empty content, malformed syntax, or duplicate requirement key in document.
+  - `409 Conflict`: Requirement already exists in the designated requirement set with different content hash.
+  - `413 Content Too Large`: Document content exceeds 5 MB.
 
 ### 5.2 List Repository Requirements
 * **Endpoint**: `GET /api/v1/repositories/{repository_id}/requirements`
@@ -827,7 +834,7 @@ Detects cyclic dependency loops (recursion, circular imports, circular inheritan
 
 ### 5.3 Get Requirement by Identifier
 * **Endpoint**: `GET /api/v1/requirements/{requirement_id}`
-* **Response `200`**: Detailed requirement artifact with SHA-256 content digest.
+* **Response `200`**: Detailed requirement artifact with SHA-256 content digest and document provenance. Accepts internal node ID or external requirement key.
 
 ### 5.4 Forward Traceability (Requirement to Code)
 * **Endpoint**: `GET /api/v1/requirements/{requirement_id}/traceability`
@@ -836,17 +843,19 @@ Detects cyclic dependency loops (recursion, circular imports, circular inheritan
 * **Response `200`**:
 ```json
 {
-  "requirement": { "id": "req:repo1:REQ-001", "requirement_id": "REQ-001", "..." : "..." },
+  "requirement": { "id": "req:repo1:v1.0_release:REQ-001", "requirement_id": "REQ-001", "external_id": "REQ-001", "..." : "..." },
   "snapshot_id": "snap_123",
   "total_implementations": 1,
   "implementations": [
     {
       "mapping": {
-        "id": "map:REQ-001:func_123:snap_123",
+        "id": "map:req_repo1_v1_0_release_REQ-001:func_123:snap_123",
         "status": "verified",
         "mapping_method": "manual",
         "evidence": "Verified by engineering lead",
+        "verification_notes": "Meets security acceptance criteria",
         "created_at": "2026-11-09T18:00:00Z",
+        "updated_at": "2026-11-09T18:30:00Z",
         "verified_at": "2026-11-09T18:30:00Z",
         "verified_by": "lead_dev"
       },
@@ -864,6 +873,7 @@ Detects cyclic dependency loops (recursion, circular imports, circular inheritan
 ### 5.5 Create Implementation Mapping
 * **Endpoint**: `POST /api/v1/requirements/{requirement_id}/mappings`
 * **Status**: `201 Created`
+* **Description**: Links a requirement to a target code entity. Rejects cross-repository mappings, duplicate mappings across (Requirement, Entity, Snapshot), and automatic verification of heuristic mappings.
 * **Payload**:
 ```json
 {
@@ -876,10 +886,15 @@ Detects cyclic dependency loops (recursion, circular imports, circular inheritan
 }
 ```
 * **Response `201`**: `RequirementMappingResponse`.
+* **Error Status Codes**:
+  - `400 Bad Request`: Cross-repository mapping rejected, or attempting to directly create heuristic mapping as `verified`.
+  - `404 Not Found`: Target entity not found in snapshot or requirement missing.
+  - `409 Conflict`: Mapping already exists between this requirement and entity in this snapshot.
 
 ### 5.6 Update Mapping Verification Status
 * **Endpoint**: `PATCH /api/v1/mappings/{mapping_id}`
 * **Status**: `200 OK`
+* **Description**: Promote to VERIFIED, reject to REJECTED, or return to PROPOSED. When transitioning to VERIFIED, `verified_by` reviewer attribution is mandatory.
 * **Payload**:
 ```json
 {
@@ -897,7 +912,7 @@ Detects cyclic dependency loops (recursion, circular imports, circular inheritan
 ```json
 {
   "deleted": true,
-  "mapping_id": "map:REQ-001:func_123:snap_123"
+  "mapping_id": "map:req_repo1_v1_0_release_REQ-001:func_123:snap_123"
 }
 ```
 
@@ -906,7 +921,7 @@ Detects cyclic dependency loops (recursion, circular imports, circular inheritan
 * **Query Parameters**:
   * `snapshot_id` *(string, required)*: Target repository snapshot ID.
   * `include_transitive` *(boolean, default true)*: Traverse dependency callers to discover transitively affected requirements.
-  * `max_transitive_depth` *(integer, default 3)*: Traversal depth limit for dependency callers.
+  * `max_transitive_depth` *(integer, default 3, clamped 1-5)*: Traversal depth limit for dependency callers.
 * **Response `200`**:
 ```json
 {
@@ -917,7 +932,7 @@ Detects cyclic dependency loops (recursion, circular imports, circular inheritan
   "transitive_requirements_count": 1,
   "requirements": [
     {
-      "requirement": { "requirement_id": "REQ-001", "title": "Token Auth", "..." : "..." },
+      "requirement": { "requirement_id": "REQ-001", "external_id": "REQ-001", "title": "Token Auth", "..." : "..." },
       "mapping_status": "verified",
       "mapping_method": "manual",
       "is_direct": true,
@@ -925,7 +940,7 @@ Detects cyclic dependency loops (recursion, circular imports, circular inheritan
       "path_via": []
     },
     {
-      "requirement": { "requirement_id": "REQ-005", "title": "Audit Logging", "..." : "..." },
+      "requirement": { "requirement_id": "REQ-005", "external_id": "REQ-005", "title": "Audit Logging", "..." : "..." },
       "mapping_status": "verified",
       "mapping_method": "manual",
       "is_direct": false,
@@ -941,7 +956,7 @@ Detects cyclic dependency loops (recursion, circular imports, circular inheritan
 * **Query Parameters**:
   * `requirement_set_id` *(optional string)*: Scope metrics to a specific requirement set.
 * **Formula**:
-  $$\text{verified\_coverage\_percentage} = \left(\frac{\text{verified\_mapped\_requirements}}{\text{total\_requirements}}\right) \times 100.0$$
+  $$\text{verified\_coverage\_percentage} = \left(\frac{\text{distinct verified requirements in set}}{\text{total distinct requirements in set}}\right) \times 100.0$$
 * **Response `200`**:
 ```json
 {

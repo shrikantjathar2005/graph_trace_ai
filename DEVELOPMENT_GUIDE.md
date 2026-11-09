@@ -384,37 +384,46 @@ GraphTrace AI provides an auditable, deterministic Requirement-to-Code Traceabil
 
 ### Semantic Model & Edge Direction
 Implementation links follow the directed semantic pattern:
-`(:Requirement)-[:IMPLEMENTS {id, status, mapping_method, evidence, created_at, verified_at, verified_by, confidence}]->(CodeEntity)`
+`(:Requirement)-[:IMPLEMENTS {id, status, mapping_method, evidence, verification_notes, created_at, updated_at, verified_at, verified_by, confidence}]->(CodeEntity)`
 
 * Meaning: The software requirement is implemented by this code entity (class, method, function, or module).
-* Formatted ID: `map:<requirement_id>:<clean_entity_id>:<snapshot_id>` ensuring strict uniqueness per requirement, entity, and snapshot.
+* Globally unique Requirement ID: `req:<repository_id>:<requirement_set_id>:<requirement_id>`. Scoping requirements by both repository and requirement set prevents cross-project ID collisions and allows safe versioning of requirements across specifications.
+* Deterministic Mapping ID: `map:<clean_req_node_id>:<clean_entity_id>:<snapshot_id>` ensuring strict business-level uniqueness per requirement, entity, and snapshot backed by Neo4j's `constraint_rel_implements_id` constraint.
+* Cross-Repository Isolation: Mapping requests are validated to ensure the target entity's snapshot belongs to the requirement's repository. Cross-repository linkages are rejected.
 
-### Multi-Format Specification Ingestion
+### Multi-Format Specification Ingestion & Provenance Preservation
 The parser (`RequirementParser`) extracts structured requirements from:
 1. **JSON**: Array of objects or dictionary envelope with `requirements` key.
 2. **CSV**: Headers with `id`/`requirement_id`, `title`, `description`, `type`, `priority`.
-3. **Markdown**: Document sections with headings (e.g., `### REQ-001: User Authentication [security] [high]`) or bold bullet points.
-4. **Plain Text**: Numbered or prefixed requirement paragraphs.
+3. **Markdown**: Document sections with headings (e.g., `### REQ-001: User Authentication [security] [high]`) or bold bullet points. Line numbers and heading strings are preserved.
+4. **Plain Text**: Numbered or prefixed requirement paragraphs with paragraph and line number coordinates.
 
-Every requirement calculates a deterministic SHA-256 `content_hash` over its ID, title, and statement, preventing silent tampering. Duplicate keys within the same document raise an explicit `RequirementParseError`.
+Every requirement calculates a deterministic SHA-256 `content_hash` over its ID, title, and statement, preventing silent tampering. Duplicate keys within the same document raise an explicit `RequirementParseError`. Uploads are guarded by a 5 MB file size limit (`MAX_REQUIREMENT_FILE_SIZE`).
+
+### Re-import & Conflict Rejection Invariants
+* **Idempotent Re-import**: Importing identical requirement content (same SHA-256 hash) into the same requirement set succeeds idempotently without altering historical creation timestamps or existing snapshot mappings.
+* **Conflict Rejection**: Attempting to import an existing requirement ID with modified content into the same requirement set is rejected with `RequirementConflictError` (HTTP 409). Specification revisions must be imported under a distinct `requirement_set_id` to preserve historical evidence and snapshot mappings.
 
 ### Verification Lifecycle
 Every implementation mapping transitions through a strict human-in-the-loop lifecycle:
 * `PROPOSED`: Suggested candidate link (default for newly discovered or heuristic links).
-* `VERIFIED`: Formally confirmed by a human reviewer with reviewer attribution (`verified_by`).
+* `VERIFIED`: Formally confirmed by a human reviewer with submitted reviewer attribution (`verified_by`).
 * `REJECTED`: Invalidated or non-matching link.
 
 > [!IMPORTANT]
 > **Heuristic Promotion Guard**: Heuristic mappings (`mapping_method = 'heuristic'`) are strictly prohibited from entering `VERIFIED` status automatically. Human verification is mandatory before an implementation link is considered verified.
+>
+> **Verifier Attribution**: The local system does not operate an authentication backend; `verified_by` stores submitted reviewer attribution rather than authenticated identities. Supplying a non-empty `verified_by` is mandatory when promoting a mapping to `VERIFIED`.
 
 ### Auditable Coverage Metrics
-Traceability coverage measures the proportion of requirements that have verified code implementations:
+Traceability coverage measures the proportion of distinct requirements in the active set that have verified code implementations:
 $$\text{Verified Coverage \%} = \left(\frac{\text{verified\_mapped\_requirements}}{\text{total\_requirements}}\right) \times 100.0$$
 
 * `total_requirements`: Total distinct requirements in the repository's active requirement set.
-* `verified_mapped_requirements`: Requirements with at least 1 `VERIFIED` implementation mapping.
+* `verified_mapped_requirements`: Distinct requirements with at least 1 `VERIFIED` implementation mapping in the target snapshot. Duplicate mappings to multiple functions do not inflate the numerator.
 * `proposed_mapped_requirements`: Requirements with only `PROPOSED` mappings (not counted in verified percentage).
 * `unmapped_requirements`: Requirements with 0 implementation mappings.
+* Transitive associations discovered via caller dependencies do NOT inflate verified implementation coverage.
 
 ### Python SDK Usage Example
 
@@ -447,12 +456,12 @@ mapping = service.create_mapping(
     evidence="Implements token check per Section 3",
 )
 
-# 3. Human verification approval
+# 3. Human verification approval with attribution
 verified = service.update_mapping(
     mapping_id=mapping.id,
     status=MappingStatus.VERIFIED,
     verified_by="lead_architect",
-    evidence="Audited and approved",
+    evidence="Audited and approved against security spec",
 )
 
 # 4. Calculate coverage

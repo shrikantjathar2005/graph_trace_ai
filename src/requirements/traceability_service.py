@@ -49,6 +49,11 @@ class DuplicateMappingError(ValueError):
     pass
 
 
+class RequirementConflictError(ValueError):
+    """Raised when attempting to overwrite an existing requirement with conflicting content."""
+    pass
+
+
 class TraceabilityService:
     """
     Core engine managing requirements and requirement-to-code traceability relationships.
@@ -71,6 +76,11 @@ class TraceabilityService:
         Parse and persist requirements for a repository from JSON, CSV, Markdown, text,
         or persist pre-parsed RequirementArtifact list.
 
+        Enforces:
+            1. Document provenance preservation (format, filename, location, hash).
+            2. Conflict detection: will NOT silently overwrite existing requirements with differing hashes.
+            3. Idempotent re-import: identical content re-import is supported.
+
         Returns:
             Tuple of (assigned_requirement_set_id, list_of_imported_artifacts).
         """
@@ -89,7 +99,7 @@ class TraceabilityService:
                 format_hint=format_hint,
             )
 
-        # Ensure Repository node exists
+        # 1. Ensure Repository node exists
         self.repository.execute_write(
             """
             MERGE (repo:Repository {id: $repo_id})
@@ -97,6 +107,23 @@ class TraceabilityService:
             """,
             {"repo_id": repository_id, "now": datetime.now(timezone.utc).isoformat()},
         )
+
+        # 2. Check for conflicts on existing requirements in the same requirement set
+        for art in artifacts:
+            existing_records = self.repository.execute_read(
+                queries.CHECK_EXISTING_REQUIREMENT,
+                {"id": art.id},
+            )
+            if existing_records:
+                existing = existing_records[0]
+                existing_hash = existing.get("content_hash")
+                if existing_hash and existing_hash != art.content_hash:
+                    raise RequirementConflictError(
+                        f"Requirement '{art.requirement_id}' in set '{art.requirement_set_id}' "
+                        f"already exists with different content (existing hash: {existing_hash[:12]}..., "
+                        f"imported hash: {art.content_hash[:12]}...). "
+                        f"To update specifications, use a new requirement_set_id to preserve version history."
+                    )
 
         # 3. Persist requirement nodes in Neo4j
         for art in artifacts:
@@ -112,6 +139,7 @@ class TraceabilityService:
                     "type": art.requirement_type.value,
                     "priority": art.priority.value,
                     "document_name": art.document_name,
+                    "document_format": getattr(art, "document_format", "json"),
                     "location": art.location,
                     "content_hash": art.content_hash,
                     "created_at": art.created_at,
@@ -150,6 +178,7 @@ class TraceabilityService:
             RequirementArtifact(
                 id=rec["id"],
                 requirement_id=rec["requirement_id"],
+                external_id=rec.get("external_id") or rec["requirement_id"],
                 repository_id=rec["repository_id"],
                 requirement_set_id=rec["requirement_set_id"],
                 title=rec["title"],
@@ -157,6 +186,7 @@ class TraceabilityService:
                 requirement_type=RequirementType(rec["type"]),
                 priority=RequirementPriority(rec["priority"]),
                 document_name=rec["document_name"],
+                document_format=rec.get("document_format", "json"),
                 location=rec.get("location"),
                 content_hash=rec["content_hash"],
                 created_at=rec["created_at"],
@@ -177,6 +207,7 @@ class TraceabilityService:
         return RequirementArtifact(
             id=rec["id"],
             requirement_id=rec["requirement_id"],
+            external_id=rec.get("external_id") or rec["requirement_id"],
             repository_id=rec["repository_id"],
             requirement_set_id=rec["requirement_set_id"],
             title=rec["title"],
@@ -184,6 +215,7 @@ class TraceabilityService:
             requirement_type=RequirementType(rec["type"]),
             priority=RequirementPriority(rec["priority"]),
             document_name=rec["document_name"],
+            document_format=rec.get("document_format", "json"),
             location=rec.get("location"),
             content_hash=rec["content_hash"],
             created_at=rec["created_at"],
@@ -200,6 +232,7 @@ class TraceabilityService:
         verified_by: Optional[str] = None,
         code_entity_id: Optional[str] = None,
         confidence: float = 1.0,
+        verification_notes: Optional[str] = None,
     ) -> RequirementMapping:
         """
         Create a requirement-to-code implementation mapping: (Requirement)-[:IMPLEMENTS]->(CodeEntity).
@@ -207,29 +240,36 @@ class TraceabilityService:
         Enforces:
             1. Requirement exists.
             2. Target code entity exists in completed snapshot.
-            3. Duplicate mapping prevention.
-            4. Heuristic mappings cannot be created directly with VERIFIED status.
+            3. Target snapshot belongs to the same repository as the requirement (Snapshot/Repo isolation).
+            4. Duplicate mapping prevention across (Requirement ID, Code Entity ID, Snapshot ID).
+            5. Heuristic mappings cannot begin with VERIFIED status.
+            6. Direct VERIFIED status requires supplied verifier attribution.
         """
         target_entity_id = entity_id or code_entity_id or ""
         if not target_entity_id:
             raise ValueError("Target code entity ID must be provided.")
 
-        if mapping_method == MappingMethod.HEURISTIC and status == MappingStatus.VERIFIED:
+        if mapping_method == MappingMethod.HEURISTIC and status != MappingStatus.PROPOSED:
             raise ValueError(
-                "Heuristic mappings cannot be created directly with VERIFIED status. Human verification required."
+                "Heuristic mappings cannot be created directly with VERIFIED status. "
+                "Heuristic mappings must begin with PROPOSED status. Explicit human verification is required to verify."
             )
 
-        # Verify requirement exists
+        if status == MappingStatus.VERIFIED:
+            if not verified_by or not str(verified_by).strip():
+                raise ValueError("Creating a mapping directly in VERIFIED status requires a supplied verifier attribution (verified_by).")
+
+        # 1. Verify requirement exists
         req = self.get_requirement(requirement_id)
         if not req:
             raise RequirementNotFoundError(f"Requirement '{requirement_id}' not found.")
 
-        # Verify entity exists in completed snapshot
+        # 2. Verify entity exists in completed snapshot and repository matches
         entity_records = self.repository.execute_read(
             """
             MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
             MATCH (n {id: $entity_id, snapshot_id: $snapshot_id})
-            RETURN n.id AS id, coalesce(n.name, n.path, n.id) AS name, labels(n)[0] AS type
+            RETURN s.repository_id AS repo_id, n.id AS id, coalesce(n.name, n.path, n.id) AS name, labels(n)[0] AS type
             """,
             {"snapshot_id": snapshot_id, "entity_id": target_entity_id},
         )
@@ -238,12 +278,20 @@ class TraceabilityService:
                 f"Code entity '{target_entity_id}' not found in completed snapshot '{snapshot_id}'."
             )
 
-        # Generate deterministic mapping ID
-        # Format: map:<req_id>:<clean_entity_id>:<snapshot_id>
-        clean_ent_part = target_entity_id.replace(":", "_").replace("/", "_")
-        mapping_id = f"map:{req.requirement_id}:{clean_ent_part}:{snapshot_id}"
+        snap_repo = entity_records[0].get("repo_id")
+        if snap_repo and snap_repo != req.repository_id:
+            raise ValueError(
+                f"Cross-repository mapping rejected: Requirement belongs to repository '{req.repository_id}', "
+                f"but snapshot '{snapshot_id}' belongs to repository '{snap_repo}'."
+            )
 
-        # Check for existing mapping
+        # 3. Generate deterministic mapping ID
+        # Format: map:<clean_req_node_id>:<clean_entity_id>:<snapshot_id>
+        clean_req_part = req.id.replace(":", "_").replace("/", "_")
+        clean_ent_part = target_entity_id.replace(":", "_").replace("/", "_")
+        mapping_id = f"map:{clean_req_part}:{clean_ent_part}:{snapshot_id}"
+
+        # 4. Check for existing mapping
         existing = self.repository.execute_read(
             queries.GET_MAPPING_BY_ID,
             {"mapping_id": mapping_id},
@@ -256,37 +304,50 @@ class TraceabilityService:
 
         now_iso = datetime.now(timezone.utc).isoformat()
         verified_at = now_iso if status == MappingStatus.VERIFIED else None
+        v_notes = verification_notes or evidence
 
-        self.repository.execute_write(
-            queries.CREATE_IMPLEMENTATION_MAPPING,
-            {
-                "req_id": req.id,
-                "entity_id": target_entity_id,
-                "snapshot_id": snapshot_id,
-                "mapping_id": mapping_id,
-                "status": status.value,
-                "mapping_method": mapping_method.value,
-                "evidence": evidence or f"Manual mapping established by {verified_by or 'developer'}",
-                "created_at": now_iso,
-                "verified_at": verified_at,
-                "verified_by": verified_by if status == MappingStatus.VERIFIED else None,
-                "confidence": confidence,
-            },
-        )
+        try:
+            self.repository.execute_write(
+                queries.CREATE_IMPLEMENTATION_MAPPING,
+                {
+                    "req_id": req.id,
+                    "entity_id": target_entity_id,
+                    "snapshot_id": snapshot_id,
+                    "mapping_id": mapping_id,
+                    "status": status.value,
+                    "mapping_method": mapping_method.value,
+                    "evidence": evidence or f"Mapping established by {verified_by or 'developer'}",
+                    "verification_notes": v_notes,
+                    "created_at": now_iso,
+                    "verified_at": verified_at,
+                    "verified_by": verified_by if status == MappingStatus.VERIFIED else None,
+                    "confidence": confidence,
+                },
+            )
+        except Exception as e:
+            err_msg = str(e).lower()
+            if "constraint" in err_msg or "already exists" in err_msg:
+                raise DuplicateMappingError(
+                    f"Implementation mapping already exists for requirement '{req.requirement_id}' "
+                    f"and entity '{target_entity_id}' in snapshot '{snapshot_id}'."
+                ) from e
+            raise
 
         return RequirementMapping(
             id=mapping_id,
             requirement_id=req.requirement_id,
-            code_entity_id=entity_id,
+            code_entity_id=target_entity_id,
             repository_id=req.repository_id,
             snapshot_id=snapshot_id,
             status=status,
             mapping_method=mapping_method,
             evidence=evidence,
+            verification_notes=v_notes,
             created_at=now_iso,
+            updated_at=now_iso,
             verified_at=verified_at,
-            verified_by=verified_by,
-            confidence=1.0 if status == MappingStatus.VERIFIED else 0.8,
+            verified_by=verified_by if status == MappingStatus.VERIFIED else None,
+            confidence=1.0 if status == MappingStatus.VERIFIED else confidence,
         )
 
     def get_mapping(self, mapping_id: str) -> RequirementMapping:
@@ -308,7 +369,9 @@ class TraceabilityService:
             status=MappingStatus(rec["status"]),
             mapping_method=MappingMethod(rec["mapping_method"]),
             evidence=rec.get("evidence"),
+            verification_notes=rec.get("verification_notes"),
             created_at=rec["created_at"],
+            updated_at=rec.get("updated_at"),
             verified_at=rec.get("verified_at"),
             verified_by=rec.get("verified_by"),
             confidence=float(rec.get("confidence", 1.0)),
@@ -320,15 +383,27 @@ class TraceabilityService:
         status: Optional[MappingStatus] = None,
         evidence: Optional[str] = None,
         verified_by: Optional[str] = None,
+        verification_notes: Optional[str] = None,
     ) -> RequirementMapping:
-        """Update mapping status (e.g. to VERIFIED or REJECTED) and evidence."""
+        """
+        Update mapping status (e.g. to VERIFIED or REJECTED) and evidence.
+        Enforces verifier attribution requirement when transitioning to VERIFIED.
+        """
         # Ensure mapping exists
         mapping = self.get_mapping(mapping_id)
 
         target_status = status or mapping.status
         now_iso = datetime.now(timezone.utc).isoformat()
+
+        if target_status == MappingStatus.VERIFIED:
+            v_by = verified_by or mapping.verified_by
+            if not v_by or not str(v_by).strip():
+                raise ValueError("Verification requires a supplied verifier attribution (verified_by).")
+        else:
+            v_by = verified_by if target_status == MappingStatus.REJECTED else mapping.verified_by
+
         verified_at = now_iso if target_status in (MappingStatus.VERIFIED, MappingStatus.REJECTED) else None
-        v_by = verified_by if target_status in (MappingStatus.VERIFIED, MappingStatus.REJECTED) else mapping.verified_by
+        v_notes = verification_notes or evidence or mapping.verification_notes
 
         self.repository.execute_write(
             queries.UPDATE_MAPPING_STATUS,
@@ -336,8 +411,10 @@ class TraceabilityService:
                 "mapping_id": mapping_id,
                 "status": target_status.value,
                 "evidence": evidence,
+                "verification_notes": v_notes,
                 "verified_at": verified_at,
                 "verified_by": v_by,
+                "updated_at": now_iso,
             },
         )
 
@@ -390,7 +467,9 @@ class TraceabilityService:
                 status=MappingStatus(rec["status"]),
                 mapping_method=MappingMethod(rec["mapping_method"]),
                 evidence=rec.get("evidence"),
+                verification_notes=rec.get("verification_notes"),
                 created_at=rec["created_at"],
+                updated_at=rec.get("updated_at"),
                 verified_at=rec.get("verified_at"),
                 verified_by=rec.get("verified_by"),
                 confidence=float(rec.get("confidence", 1.0)),
@@ -437,6 +516,7 @@ class TraceabilityService:
             art = RequirementArtifact(
                 id=rec["id"],
                 requirement_id=rec["requirement_id"],
+                external_id=rec.get("external_id") or rec["requirement_id"],
                 repository_id=rec["repository_id"],
                 requirement_set_id=rec["requirement_set_id"],
                 title=rec["title"],
@@ -444,6 +524,7 @@ class TraceabilityService:
                 requirement_type=RequirementType(rec["type"]),
                 priority=RequirementPriority(rec["priority"]),
                 document_name=rec["document_name"],
+                document_format=rec.get("document_format", "json"),
                 location=rec.get("location"),
                 content_hash=rec["content_hash"],
                 created_at=rec["created_at"],
@@ -463,33 +544,37 @@ class TraceabilityService:
 
         # 2. If transitive analysis requested, explore outgoing dependencies that implement requirements
         if include_transitive:
+            clamped_depth = max(1, min(5, int(max_transitive_depth)))
+            transitive_query = f"""
+            MATCH (target {{id: $entity_id, snapshot_id: $snapshot_id}})
+            MATCH path = (target)-[:CALLS|EXTENDS*1..{clamped_depth}]->(dep {{snapshot_id: $snapshot_id}})
+            MATCH (r:Requirement)-[m:IMPLEMENTS {{snapshot_id: $snapshot_id}}]->(dep)
+            WHERE dep.id <> $entity_id
+            WITH r, m, dep, length(path) AS dist, [n IN nodes(path) | coalesce(n.name, n.id)] AS path_names
+            ORDER BY dist ASC, r.requirement_id ASC
+            RETURN DISTINCT r.id AS id,
+                   r.requirement_id AS requirement_id,
+                   coalesce(r.external_id, r.requirement_id) AS external_id,
+                   r.repository_id AS repository_id,
+                   r.requirement_set_id AS requirement_set_id,
+                   r.title AS title,
+                   r.description AS description,
+                   r.type AS type,
+                   r.priority AS priority,
+                   r.document_name AS document_name,
+                   coalesce(r.document_format, 'json') AS document_format,
+                   r.location AS location,
+                   r.content_hash AS content_hash,
+                   r.created_at AS created_at,
+                   m.status AS mapping_status,
+                   m.mapping_method AS mapping_method,
+                   m.evidence AS evidence,
+                   dist AS transitive_distance,
+                   path_names AS path_via
+            LIMIT 50
+            """
             transitive_records = self.repository.execute_read(
-                """
-                MATCH (target {id: $entity_id, snapshot_id: $snapshot_id})
-                MATCH path = (target)-[:CALLS|EXTENDS*1..3]->(dep {snapshot_id: $snapshot_id})
-                MATCH (r:Requirement)-[m:IMPLEMENTS {snapshot_id: $snapshot_id}]->(dep)
-                WHERE dep.id <> $entity_id
-                WITH r, m, dep, length(path) AS dist, [n IN nodes(path) | n.id] AS path_ids
-                ORDER BY dist ASC, r.requirement_id ASC
-                RETURN DISTINCT r.id AS id,
-                       r.requirement_id AS requirement_id,
-                       r.repository_id AS repository_id,
-                       r.requirement_set_id AS requirement_set_id,
-                       r.title AS title,
-                       r.description AS description,
-                       r.type AS type,
-                       r.priority AS priority,
-                       r.document_name AS document_name,
-                       r.location AS location,
-                       r.content_hash AS content_hash,
-                       r.created_at AS created_at,
-                       m.status AS mapping_status,
-                       m.mapping_method AS mapping_method,
-                       m.evidence AS evidence,
-                       dist AS transitive_distance,
-                       path_ids AS path_via
-                LIMIT 50
-                """,
+                transitive_query,
                 {"entity_id": target_id, "snapshot_id": snapshot_id},
             )
             for rec in transitive_records:
@@ -500,6 +585,7 @@ class TraceabilityService:
                 art = RequirementArtifact(
                     id=rec["id"],
                     requirement_id=rec["requirement_id"],
+                    external_id=rec.get("external_id") or rec["requirement_id"],
                     repository_id=rec["repository_id"],
                     requirement_set_id=rec["requirement_set_id"],
                     title=rec["title"],
@@ -507,6 +593,7 @@ class TraceabilityService:
                     requirement_type=RequirementType(rec["type"]),
                     priority=RequirementPriority(rec["priority"]),
                     document_name=rec["document_name"],
+                    document_format=rec.get("document_format", "json"),
                     location=rec.get("location"),
                     content_hash=rec["content_hash"],
                     created_at=rec["created_at"],
@@ -532,6 +619,10 @@ class TraceabilityService:
     ) -> TraceabilityCoverage:
         """
         Compute auditable requirement-to-code traceability coverage metrics for a snapshot.
+
+        Formula:
+            verified_coverage_percentage = (verified_mapped_requirements / total_requirements) * 100.0
+            (where total_requirements is the count of distinct requirements in the active set).
         """
         # Fetch repository ID for this snapshot
         snap_res = self.repository.execute_read(
@@ -554,10 +645,10 @@ class TraceabilityService:
         proposed_reqs = cov_rec.get("proposed_mapped_requirements", 0)
         unmapped_reqs = cov_rec.get("unmapped_requirements", 0)
 
-        # Run total mappings breakdown
+        # Run total mappings breakdown scoped to requirement set
         mapping_records = self.repository.execute_read(
             queries.TOTAL_MAPPINGS_BREAKDOWN,
-            {"snapshot_id": snapshot_id},
+            {"snapshot_id": snapshot_id, "requirement_set_id": requirement_set_id},
         )
         map_rec = mapping_records[0] if mapping_records else {}
 

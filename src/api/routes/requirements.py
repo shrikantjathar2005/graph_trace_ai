@@ -17,8 +17,15 @@ from src.requirements.models import (
     RequirementArtifact,
     RequirementMapping,
 )
-from src.requirements.parser import RequirementParser, RequirementParseError
-from src.requirements.traceability_service import TraceabilityService
+from src.requirements.parser import RequirementParser, RequirementParseError, MAX_REQUIREMENT_FILE_SIZE
+from src.requirements.traceability_service import (
+    DuplicateMappingError,
+    MappingNotFoundError,
+    RequirementConflictError,
+    RequirementNotFoundError,
+    TargetEntityNotFoundError,
+    TraceabilityService,
+)
 from src.api.dependencies import get_traceability_service
 from src.api.schemas.request import (
     CreateMappingRequest,
@@ -45,6 +52,7 @@ def _map_requirement(r: RequirementArtifact) -> RequirementResponse:
     return RequirementResponse(
         id=r.id,
         requirement_id=r.requirement_id,
+        external_id=getattr(r, "external_id", r.requirement_id),
         repository_id=r.repository_id,
         requirement_set_id=r.requirement_set_id,
         title=r.title,
@@ -52,6 +60,7 @@ def _map_requirement(r: RequirementArtifact) -> RequirementResponse:
         requirement_type=r.requirement_type.value if hasattr(r.requirement_type, "value") else str(r.requirement_type),
         priority=r.priority.value if hasattr(r.priority, "value") else str(r.priority),
         document_name=r.document_name,
+        document_format=getattr(r, "document_format", "json"),
         location=r.location,
         content_hash=r.content_hash,
         created_at=r.created_at,
@@ -69,7 +78,9 @@ def _map_mapping(m: RequirementMapping) -> RequirementMappingResponse:
         status=m.status.value if hasattr(m.status, "value") else str(m.status),
         mapping_method=m.mapping_method.value if hasattr(m.mapping_method, "value") else str(m.mapping_method),
         evidence=m.evidence,
+        verification_notes=m.verification_notes or m.evidence,
         created_at=m.created_at,
+        updated_at=m.updated_at or m.created_at,
         verified_at=m.verified_at,
         verified_by=m.verified_by,
         confidence=m.confidence,
@@ -91,6 +102,7 @@ async def import_repository_requirements(
     """
     Import and parse requirement artifacts into the repository's knowledge graph.
     Supports multipart file upload and JSON body payloads.
+    Enforces maximum file size limit (5 MB) and charset decoding.
     """
     content_type = request.headers.get("content-type", "")
     raw_content = ""
@@ -107,6 +119,11 @@ async def import_repository_requirements(
 
         if uploaded_file and hasattr(uploaded_file, "read"):
             file_bytes = await uploaded_file.read()
+            if len(file_bytes) > MAX_REQUIREMENT_FILE_SIZE:
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail="Requirement document exceeds maximum allowed size of 5 MB.",
+                )
             try:
                 raw_content = file_bytes.decode("utf-8")
             except UnicodeDecodeError:
@@ -135,6 +152,12 @@ async def import_repository_requirements(
             detail="Either a file upload or a JSON request body with 'content' must be provided.",
         )
 
+    if len(raw_content.encode("utf-8", errors="replace")) > MAX_REQUIREMENT_FILE_SIZE:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Requirement document exceeds maximum allowed size of 5 MB.",
+        )
+
     try:
         res = traceability_service.import_requirements(
             repository_id=repository_id,
@@ -144,6 +167,11 @@ async def import_repository_requirements(
             format_hint=detected_format,
         )
         saved_requirements = res[1] if isinstance(res, tuple) else res
+    except RequirementConflictError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(e),
+        ) from e
     except (RequirementParseError, ValueError) as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -282,8 +310,25 @@ def create_implementation_mapping(
             status=status_enum,
             mapping_method=method_enum,
             evidence=request.evidence,
+            verified_by=request.verified_by,
             confidence=request.confidence,
+            verification_notes=request.verification_notes,
         )
+    except DuplicateMappingError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(e),
+        ) from e
+    except TargetEntityNotFoundError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        ) from e
+    except RequirementNotFoundError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        ) from e
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -321,7 +366,13 @@ def update_mapping_status(
             status=status_enum,
             evidence=request.evidence,
             verified_by=request.verified_by,
+            verification_notes=request.verification_notes,
         )
+    except MappingNotFoundError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        ) from e
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

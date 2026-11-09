@@ -73,6 +73,8 @@ class CreateMappingRequest(BaseModel):
     status: str = Field("proposed", description="Initial status: proposed or verified")
     confidence: float = Field(1.0, ge=0.0, le=1.0, description="Link certainty score")
     evidence: Optional[str] = Field(None, description="Human rationale or doc reference")
+    verified_by: Optional[str] = Field(None, description="Submitted verifier attribution")
+    verification_notes: Optional[str] = Field(None, description="Human review rationale")
 
 
 class UpdateMappingRequest(BaseModel):
@@ -82,8 +84,9 @@ class UpdateMappingRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     status: str = Field(..., description="Updated status: proposed, verified, or rejected")
-    verified_by: Optional[str] = Field(None, description="Reviewer identifier")
+    verified_by: Optional[str] = Field(None, description="Submitted reviewer attribution")
     evidence: Optional[str] = Field(None, description="Updated review notes or justification")
+    verification_notes: Optional[str] = Field(None, description="Detailed human review notes")
 
 
 class ImportRequirementsRequest(BaseModel):

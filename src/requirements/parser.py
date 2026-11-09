@@ -26,6 +26,10 @@ class RequirementParseError(ValueError):
     pass
 
 
+# 5 MB maximum requirement file upload limit
+MAX_REQUIREMENT_FILE_SIZE = 5 * 1024 * 1024
+
+
 def _calculate_content_hash(req_id: str, title: str, description: str) -> str:
     """Compute deterministic SHA-256 content digest for tamper and revision detection."""
     content = f"{req_id.strip()}::{title.strip()}::{description.strip()}".encode("utf-8")
@@ -133,14 +137,15 @@ class RequirementParser:
             desc_str = str(desc).strip()
             req_type = _normalize_type(item.get("type") or item.get("requirement_type"))
             priority = _normalize_priority(item.get("priority"))
-            loc = item.get("location") or item.get("section") or f"item_{idx}"
-            node_id = f"req:{repository_id}:{req_id_str}"
+            loc = item.get("location") or item.get("section") or f"item #{idx}"
+            node_id = f"req:{repository_id}:{active_set_id}:{req_id_str}"
             chash = _calculate_content_hash(req_id_str, title_str, desc_str)
 
             artifacts.append(
                 RequirementArtifact(
                     id=node_id,
                     requirement_id=req_id_str,
+                    external_id=req_id_str,
                     repository_id=repository_id,
                     requirement_set_id=active_set_id,
                     title=title_str,
@@ -148,6 +153,7 @@ class RequirementParser:
                     requirement_type=req_type,
                     priority=priority,
                     document_name=document_name,
+                    document_format="json",
                     location=str(loc) if loc else None,
                     content_hash=chash,
                     created_at=now_iso,
@@ -230,15 +236,16 @@ class RequirementParser:
 
             raw_type = row[type_idx].strip() if type_idx is not None and type_idx < len(row) else None
             raw_priority = row[priority_idx].strip() if priority_idx is not None and priority_idx < len(row) else None
-            loc = row[loc_idx].strip() if loc_idx is not None and loc_idx < len(row) else f"line_{line_num}"
+            loc = row[loc_idx].strip() if loc_idx is not None and loc_idx < len(row) and row[loc_idx].strip() else f"row {line_num}"
 
-            node_id = f"req:{repository_id}:{req_id_str}"
+            node_id = f"req:{repository_id}:{requirement_set_id}:{req_id_str}"
             chash = _calculate_content_hash(req_id_str, title_str, desc_str)
 
             artifacts.append(
                 RequirementArtifact(
                     id=node_id,
                     requirement_id=req_id_str,
+                    external_id=req_id_str,
                     repository_id=repository_id,
                     requirement_set_id=requirement_set_id,
                     title=title_str,
@@ -246,7 +253,8 @@ class RequirementParser:
                     requirement_type=_normalize_type(raw_type),
                     priority=_normalize_priority(raw_priority),
                     document_name=document_name,
-                    location=loc if loc else None,
+                    document_format="csv",
+                    location=loc,
                     content_hash=chash,
                     created_at=now_iso,
                 )
@@ -329,13 +337,17 @@ class RequirementParser:
                 if priority_m:
                     raw_priority = priority_m.group(1)
 
-                node_id = f"req:{repository_id}:{req_id_str}"
+                node_id = f"req:{repository_id}:{requirement_set_id}:{req_id_str}"
                 chash = _calculate_content_hash(req_id_str, clean_title, body)
+
+                line_num = text_content[:match.start()].count("\n") + 1
+                heading_text = match.group(0).split("\n")[0].strip()
 
                 artifacts.append(
                     RequirementArtifact(
                         id=node_id,
                         requirement_id=req_id_str,
+                        external_id=req_id_str,
                         repository_id=repository_id,
                         requirement_set_id=requirement_set_id,
                         title=clean_title,
@@ -343,7 +355,8 @@ class RequirementParser:
                         requirement_type=_normalize_type(raw_type),
                         priority=_normalize_priority(raw_priority),
                         document_name=document_name,
-                        location=f"heading_{match.group(1)}",
+                        document_format="markdown",
+                        location=f"line {line_num} ({heading_text})",
                         content_hash=chash,
                         created_at=now_iso,
                     )
@@ -365,13 +378,16 @@ class RequirementParser:
                     raise RequirementParseError(f"Duplicate requirement ID '{req_id_str}' in '{document_name}'.")
                 seen_ids.add(req_id_str)
 
-                node_id = f"req:{repository_id}:{req_id_str}"
+                node_id = f"req:{repository_id}:{requirement_set_id}:{req_id_str}"
                 chash = _calculate_content_hash(req_id_str, title, desc)
+
+                bullet_line = text_content[:match.start()].count("\n") + 1
 
                 artifacts.append(
                     RequirementArtifact(
                         id=node_id,
                         requirement_id=req_id_str,
+                        external_id=req_id_str,
                         repository_id=repository_id,
                         requirement_set_id=requirement_set_id,
                         title=title,
@@ -379,7 +395,8 @@ class RequirementParser:
                         requirement_type=RequirementType.FUNCTIONAL,
                         priority=RequirementPriority.MEDIUM,
                         document_name=document_name,
-                        location="bullet_list",
+                        document_format="markdown",
+                        location=f"line {bullet_line} (bullet)",
                         content_hash=chash,
                         created_at=now_iso,
                     )
@@ -429,13 +446,17 @@ class RequirementParser:
                 raise RequirementParseError(f"Duplicate requirement ID '{req_id_str}' in '{document_name}'.")
             seen_ids.add(req_id_str)
 
-            node_id = f"req:{repository_id}:{req_id_str}"
+            node_id = f"req:{repository_id}:{requirement_set_id}:{req_id_str}"
             chash = _calculate_content_hash(req_id_str, title, desc)
+
+            block_pos = text_content.find(block)
+            line_num = text_content[:block_pos].count("\n") + 1 if block_pos != -1 else idx
 
             artifacts.append(
                 RequirementArtifact(
                     id=node_id,
                     requirement_id=req_id_str,
+                    external_id=req_id_str,
                     repository_id=repository_id,
                     requirement_set_id=requirement_set_id,
                     title=title,
@@ -443,7 +464,8 @@ class RequirementParser:
                     requirement_type=RequirementType.FUNCTIONAL,
                     priority=RequirementPriority.MEDIUM,
                     document_name=document_name,
-                    location=f"paragraph_{idx}",
+                    document_format="text",
+                    location=f"line {line_num} (paragraph {idx})",
                     content_hash=chash,
                     created_at=now_iso,
                 )
@@ -479,6 +501,10 @@ class RequirementParser:
 
         if not actual_content or not actual_content.strip():
             raise RequirementParseError("Requirement document content cannot be empty.")
+
+        # Guard against excessively large document payloads
+        if len(actual_content.encode("utf-8", errors="replace")) > MAX_REQUIREMENT_FILE_SIZE:
+            raise RequirementParseError("Requirement document exceeds maximum allowed size of 5 MB.")
 
         ext = actual_format.lower() if actual_format else (actual_filename.split(".")[-1].lower() if "." in actual_filename else "txt")
         req_set = requirement_set_id or f"reqset_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"

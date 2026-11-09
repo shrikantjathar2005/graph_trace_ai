@@ -2,14 +2,68 @@
 
 ## Project Status
 
-Current Milestone: M2.5 — Requirement-to-Code Traceability Engine  
-Status: Completed (246 tests passing, 0 failures, 0 warnings)  
+Current Milestone: M2.5 — Requirement-to-Code Traceability Post-Implementation Audit  
+Status: Completed (260 tests collected, 217 unit tests passing, 0 failures, 0 warnings)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
-Last Updated: 09 November 2026  
+Last Updated: 10 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 021 — Milestone 2.5 Post-Implementation Audit & Verification
+Date: 10 November 2026  
+Status: Completed  
+Objective:
+Audit the completed Requirement-to-Code Traceability Engine (M2.5) across requirement identity, document provenance, re-import semantics, mapping uniqueness and concurrency, human verification lifecycle, direct vs transitive traceability distinction, auditable coverage metrics, snapshot isolation, and parser validation.
+
+Audit Findings & Enhancements Completed:
+1. Requirement Identity & Namespacing:
+   - Enforced globally unique internal database ID format: `req:{repository_id}:{requirement_set_id}:{requirement_id}`.
+   - Retained explicit `external_id` (e.g. `REQ-001`, `AUTH-02`) for external business keys.
+   - Verified that independent software repositories with identical external requirement IDs remain completely isolated with zero collisions.
+   - Verified that requirement sets within the same repository preserve separate historical nodes without collision.
+2. Document Provenance Preservation:
+   - Added `document_format` (`json`, `csv`, `markdown`, `text`) to `RequirementArtifact` domain model, Neo4j schema, and `RequirementResponse` API schema.
+   - Enriched location tracking: Markdown preserves line number and heading text (`line {N} ({heading})`) or bullet coordinates; CSV preserves row index; text paragraphs preserve line and paragraph index.
+   - Document filename (`document_name`), content hash (`content_hash`), and import timestamp (`created_at`) survive import and are returned across all API endpoints.
+3. Re-import & Versioning Invariants:
+   - Implemented idempotent re-import: re-importing identical requirement content (same SHA-256 digest) into the same requirement set succeeds idempotently and preserves original creation timestamps and snapshot mappings.
+   - Implemented conflict detection: attempting to overwrite an existing requirement with conflicting content in the same requirement set is rejected with `RequirementConflictError` (HTTP 409). Revisions must be imported under a new `requirement_set_id` to preserve historical evidence.
+4. Mapping Uniqueness & Concurrency Protection:
+   - Deterministic mapping ID derivation: `map:{clean_req_node_id}:{clean_entity_id}:{snapshot_id}`.
+   - Derived from full requirement node ID, target entity ID, and snapshot ID.
+   - Backed by Neo4j's `constraint_rel_implements_id` uniqueness constraint on `()-[r:IMPLEMENTS]-()`.
+   - Replaced Cypher `MERGE ... ON MATCH SET` with `CREATE (r)-[m:IMPLEMENTS ...]->(target)` to ensure concurrent or repeated mapping creations cannot silently overwrite or downgrade existing verification statuses.
+   - Duplicate sequential or concurrent requests fail cleanly with `DuplicateMappingError` (HTTP 409).
+5. Human Verification Semantics & Attribution:
+   - Transitioning to `VERIFIED` status strictly mandates a supplied reviewer attribution (`verified_by`).
+   - Documented that `verified_by` records submitted human attribution rather than authenticated identities (the application operates without an authentication subsystem).
+   - Heuristic mappings must begin as `PROPOSED` and cannot be created directly as `VERIFIED`.
+   - Rejected mappings are excluded from active forward traces and do not count toward verified coverage.
+   - In UI, prompted reviewer attribution when promoting mappings to `VERIFIED`.
+6. Direct versus Transitive Traceability Distinction:
+   - Direct traceability returns `is_direct = True`, `transitive_distance = 0`, `path_via = ()`.
+   - Transitive caller propagation returns `is_direct = False`, `transitive_distance >= 1`, with ordered dependency path (`path_via`) and relationship evidence.
+   - Verified that transitive associations do not inflate verified implementation coverage.
+7. Auditable Traceability Coverage Calculation:
+   - Scoped both `TRACEABILITY_COVERAGE_QUERY` and `TOTAL_MAPPINGS_BREAKDOWN` to `requirement_set_id` when provided.
+   - Distinct requirement counting guarantees duplicate mappings do not inflate the numerator.
+   - Enforced zero-denominator safety returning 0.0% coverage when a requirement set is empty.
+8. Snapshot and Repository Isolation:
+   - Added cross-repository validation in `create_mapping`: rejects mapping requests where the target entity's snapshot belongs to a different repository than the requirement (HTTP 400).
+   - Verified that historical snapshots retain their mappings undisturbed when newer snapshots or requirement sets are created.
+9. Import Security & Parser Validation:
+   - Enforced `MAX_REQUIREMENT_FILE_SIZE = 5 MB` limit; oversized documents return HTTP 413.
+   - Graceful charset decoding handling UTF-8 and Latin-1 fallback.
+   - Reject empty documents, missing titles, and duplicate requirement IDs in document batches.
+10. Automated Testing & Verification:
+   - Added 8 unit tests to `tests/unit/test_requirements.py` (total 24 unit tests).
+   - Added 5 route tests to `tests/unit/test_api_routes.py` (total 53 unit tests).
+   - Added `test_live_cross_repo_and_reimport_isolation` to `tests/integration/test_api_live_integration.py`.
+   - Test suite expanded from 246 to **260 collected tests** (217 passed, 0 failures, 0 warnings).
+
+---
 
 ### Entry 020 — Milestone 2.5 Requirement-to-Code Traceability Engine
 Date: 09 November 2026  

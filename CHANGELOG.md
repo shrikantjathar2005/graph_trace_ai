@@ -9,6 +9,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-11-10
+
+### Fixed & Hardened
+- **Milestone 2.5: Requirement-to-Code Traceability Post-Implementation Audit**:
+  - `src/requirements/models.py`:
+    - Updated requirement node identifier format to globally unique `req:{repository_id}:{requirement_set_id}:{requirement_id}` with dedicated `external_id` preventing collisions across independent repositories and requirement sets.
+    - Added `document_format` (`json`, `csv`, `markdown`, `text`) to `RequirementArtifact` and `RequirementResponse`.
+    - Added `updated_at` and `verification_notes` to `RequirementMapping` and `RequirementMappingResponse`.
+  - `src/requirements/parser.py`:
+    - Enforced `MAX_REQUIREMENT_FILE_SIZE = 5 MB` upload size limit.
+    - Enriched location tracking: Markdown captures line numbers and heading text (`line {N} ({heading})`) or bullet coordinates; CSV captures row numbers; plain text captures line numbers and paragraph indices.
+  - `src/requirements/traceability_service.py` & `src/requirements/queries.py`:
+    - Implemented idempotent re-imports for identical requirement content.
+    - Implemented `RequirementConflictError` (HTTP 409) preventing silent overwriting of requirements when importing conflicting descriptions into the same requirement set.
+    - Replaced `MERGE ... ON MATCH SET` in mapping creation with Cypher `CREATE` backed by `constraint_rel_implements_id` uniqueness constraint, preventing concurrent status overwrites.
+    - Added cross-repository mapping validation guard rejecting mappings between entities and requirements belonging to different repositories.
+    - Mandated non-empty reviewer attribution (`verified_by`) when transitioning mappings to `VERIFIED`.
+    - Scoped `TOTAL_MAPPINGS_BREAKDOWN` to `requirement_set_id` when provided.
+  - `src/api/routes/requirements.py`:
+    - Added HTTP 409 Conflict handling for `RequirementConflictError` and `DuplicateMappingError`.
+    - Added HTTP 413 Content Too Large handling for documents exceeding 5 MB.
+    - Added UTF-8 / Latin-1 charset decoding fallback.
+  - `public/app.js`:
+    - Added reviewer attribution prompt when promoting implementation mappings to `VERIFIED` in UI.
+  - `tests/`:
+    - Added 8 unit tests in `tests/unit/test_requirements.py`.
+    - Added 5 route tests in `tests/unit/test_api_routes.py`.
+    - Added `test_live_cross_repo_and_reimport_isolation` in `tests/integration/test_api_live_integration.py`.
+    - Total test suite expanded to **260 collected tests** (217 unit tests passing, 0 failures, 0 warnings).
+
 ## [0.10.0] - 2026-11-09
 
 ### Added

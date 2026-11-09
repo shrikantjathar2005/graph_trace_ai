@@ -684,6 +684,65 @@ def test_live_requirement_traceability_lifecycle(live_client, uploaded_test_snap
         )
 
 
+def test_live_cross_repo_and_reimport_isolation(live_client, uploaded_test_snapshot):
+    """
+    Verifies cross-repository external ID collision prevention and conflict rejection on live Neo4j.
+    """
+    snap_id = uploaded_test_snapshot["snapshot_id"]
+    repo_a = uploaded_test_snapshot["repository_id"]
+    repo_b = f"repo_audit_b_{snap_id[:8]}"
+
+    driver_factory = Neo4jDriverFactory()
+    repo = Neo4jRepository(driver_factory)
+
+    try:
+        # 1. Import REQ-001 into repo_a
+        doc_a = [{"id": "REQ-001", "title": "Repo A Title", "description": "Repo A Desc"}]
+        res_a = live_client.post(
+            f"/api/v1/repositories/{repo_a}/requirements/import",
+            json={"content": json.dumps(doc_a), "format": "json", "requirement_set_id": "v1"},
+        )
+        assert res_a.status_code == 201
+
+        # 2. Import same external ID REQ-001 into independent repo_b
+        doc_b = [{"id": "REQ-001", "title": "Repo B Title", "description": "Repo B Desc"}]
+        res_b = live_client.post(
+            f"/api/v1/repositories/{repo_b}/requirements/import",
+            json={"content": json.dumps(doc_b), "format": "json", "requirement_set_id": "v1"},
+        )
+        assert res_b.status_code == 201
+
+        # Confirm distinct database node IDs without collision
+        list_a = live_client.get(f"/api/v1/repositories/{repo_a}/requirements").json()
+        list_b = live_client.get(f"/api/v1/repositories/{repo_b}/requirements").json()
+        req_a_node = next(r for r in list_a if r["requirement_id"] == "REQ-001")
+        req_b_node = next(r for r in list_b if r["requirement_id"] == "REQ-001")
+
+        assert req_a_node["id"] != req_b_node["id"]
+        assert req_a_node["repository_id"] == repo_a
+        assert req_b_node["repository_id"] == repo_b
+
+        # 3. Idempotent re-import of identical content succeeds
+        res_reimport = live_client.post(
+            f"/api/v1/repositories/{repo_a}/requirements/import",
+            json={"content": json.dumps(doc_a), "format": "json", "requirement_set_id": "v1"},
+        )
+        assert res_reimport.status_code == 201
+
+        # 4. Conflicting content in same requirement set returns 409
+        doc_conflict = [{"id": "REQ-001", "title": "Repo A Changed", "description": "Different Desc"}]
+        res_conflict = live_client.post(
+            f"/api/v1/repositories/{repo_a}/requirements/import",
+            json={"content": json.dumps(doc_conflict), "format": "json", "requirement_set_id": "v1"},
+        )
+        assert res_conflict.status_code == 409
+        assert "already exists with different content" in res_conflict.json()["detail"]
+    finally:
+        repo.execute_write("MATCH (r:Requirement {repository_id: $r}) DETACH DELETE r", {"r": repo_a})
+        repo.execute_write("MATCH (r:Requirement {repository_id: $r}) DETACH DELETE r", {"r": repo_b})
+        repo.execute_write("MATCH (repo:Repository {id: $r}) DETACH DELETE repo", {"r": repo_b})
+
+
 
 
 

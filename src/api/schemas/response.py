@@ -342,9 +342,11 @@ class RequirementResponse(BaseModel):
     requirement_type: str
     priority: str
     document_name: str
+    document_format: str = "json"
     location: Optional[str] = None
     content_hash: str
     created_at: str
+    external_id: Optional[str] = None
 
 
 class RequirementMappingResponse(BaseModel):
@@ -359,7 +361,9 @@ class RequirementMappingResponse(BaseModel):
     status: str
     mapping_method: str
     evidence: Optional[str] = None
+    verification_notes: Optional[str] = None
     created_at: str
+    updated_at: Optional[str] = None
     verified_at: Optional[str] = None
     verified_by: Optional[str] = None
     confidence: float = 1.0

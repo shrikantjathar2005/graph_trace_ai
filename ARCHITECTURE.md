@@ -158,22 +158,41 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
 
 ### 2.9 Requirement-to-Code Traceability Engine (`src/requirements`)
 - Connects software specification requirements to implementation code entities (classes, methods, functions, modules) in the knowledge graph.
-- **Semantic Edge Direction**: `(:Requirement)-[:IMPLEMENTS {id, status, mapping_method, evidence, created_at, verified_at, verified_by, confidence}]->(CodeEntity)`.
-- **Multi-Format Ingestion**:
-  - Modular parser supporting JSON arrays/envelopes, CSV documents, Markdown structured headings/bullet lists, and plain text paragraphs.
-  - Tamper-evident content verification via SHA-256 digest calculation over requirement key, title, and statement text.
-  - Duplicate requirement key detection across document artifacts.
-- **Human Verification Lifecycle**:
+- **Requirement Identity & Scoping**:
+  - `id`: Globally unique database node ID namespaced as `req:{repository_id}:{requirement_set_id}:{requirement_id}`.
+  - `external_id`: Externally supplied specification identifier (e.g., `REQ-001`, `AUTH-02`).
+  - Scoped by both repository and requirement set, preventing accidental collisions between independent software projects and enabling versioned revisions within the same repository.
+- **Document Provenance Preservation**:
+  - Persists and surfaces `document_name`, `document_format` (`json`, `csv`, `markdown`, `text`), `requirement_set_id`, `location` (line number, heading text, table row, or paragraph index), and import timestamp (`created_at`).
+  - Cryptographic tamper detection via deterministic SHA-256 digest (`content_hash`) computed over requirement identifier, title, and statement text.
+- **Semantic Edge Direction**: `(:Requirement)-[:IMPLEMENTS {id, status, mapping_method, evidence, verification_notes, created_at, updated_at, verified_at, verified_by, confidence}]->(CodeEntity)`.
+- **Re-import & Versioning Invariants**:
+  - *Idempotent Re-import*: Importing identical requirement content (matching SHA-256) into the same requirement set succeeds idempotently without modifying historical records.
+  - *Conflict Rejection*: Importing a requirement with the same ID but conflicting content into the same requirement set is rejected with `RequirementConflictError` (HTTP 409). Specification revisions must be imported under a distinct `requirement_set_id` to preserve historical evidence and snapshot mappings.
+- **Mapping Uniqueness & Concurrency**:
+  - Deterministic mapping ID: `map:{clean_req_node_id}:{clean_entity_id}:{snapshot_id}`.
+  - Business-level uniqueness enforced via Neo4j constraint `constraint_rel_implements_id` (`r.id IS UNIQUE`).
+  - Cypher `CREATE` semantics ensure concurrent or duplicate mapping attempts fail fast with `DuplicateMappingError` (HTTP 409) rather than silently overwriting or downgrading existing verification statuses.
+  - *Cross-Repository Guard*: Reject mappings if the target entity's snapshot does not belong to the requirement's repository.
+- **Human Verification Semantics**:
   - `PROPOSED`: Candidate implementation mapping pending review or generated via heuristic matching.
-  - `VERIFIED`: Formally approved mapping validated by a human reviewer with reviewer attribution (`verified_by`).
-  - `REJECTED`: Declared non-matching or obsolete mapping.
-  - **Heuristic Promotion Guard**: Heuristic links (`mapping_method = 'heuristic'`) are strictly prohibited from entering `VERIFIED` state automatically; explicit human verification is mandatory.
-- **Traceability Directions**:
-  - **Forward Traceability**: Requirement $\to$ implementing code entities within a snapshot.
-  - **Reverse Traceability**: Code entity $\to$ directly implemented requirements and transitively affected requirements propagating through caller dependencies.
+  - `VERIFIED`: Formally approved mapping validated with explicit reviewer attribution (`verified_by`).
+  - `REJECTED`: Declared non-matching or obsolete mapping; excluded from verified coverage and active forward trace.
+  - *Verifier Attribution*: Application currently operates without an authentication subsystem; `verified_by` records submitted human attribution rather than authenticated system identity. Transition to `VERIFIED` strictly mandates a non-empty `verified_by` value.
+  - *Heuristic Promotion Guard*: Heuristic links (`mapping_method = 'heuristic'`) are strictly prohibited from entering `VERIFIED` state automatically; explicit human review and attribution are required.
+- **Direct vs Transitive Traceability**:
+  - *Direct Traceability*: Code entity directly implements requirement (`is_direct = True`, `transitive_distance = 0`, `path_via = ()`).
+  - *Transitive Traceability*: Code entity affects requirement via upstream callers (`(entity)-[:CALLS|EXTENDS*1..D]->(dep)` where `(req)-[:IMPLEMENTS]->(dep)`), preserving the exact dependency path (`path_via`) and hop distance (`transitive_distance >= 1`).
+  - Transitive linkages represent potential blast radius and do NOT inflate verified implementation coverage.
 - **Auditable Coverage Metric**:
   $$\text{Verified Coverage \%} = \left(\frac{\text{verified\_mapped\_requirements}}{\text{total\_requirements}}\right) \times 100.0$$
-  Requirements with only proposed mappings do not count toward verified coverage.
+  - Numerator counts distinct requirements in the selected requirement set having at least one `VERIFIED` mapping in the selected snapshot. Duplicate mappings to multiple symbols do not inflate the numerator.
+  - Requirements with only `PROPOSED` or `REJECTED` mappings do not count toward verified coverage.
+  - Zero-denominator safety returns 0.0% when a requirement set is empty.
+- **Parser Security & Limits**:
+  - Enforces `MAX_REQUIREMENT_FILE_SIZE = 5 MB`.
+  - Graceful UTF-8 / Latin-1 charset decoding.
+  - In-batch duplicate ID detection and empty document rejection.
 
 ### 2.10 Integration Layer (`src/integrations`)
 - Encapsulates third-party infrastructure:
