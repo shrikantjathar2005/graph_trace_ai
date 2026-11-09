@@ -49,6 +49,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Expanded automated test coverage from 19 to 31 unit tests with 100% pass rate.
 
 ### Added
+- **M1 Task 5: Graph Traversal & Dependency Intelligence Engine**:
+  - `src/traversal/models.py`: Immutable models for `TraversalDirection`, `TraversalFilter`, `TraversedEntity`, `TraversedEdge`, `DependencyGraphResult`, `EntityPath`, `PathResult`, `DependencyCycle`, `CycleDetectionResult`, `ClassHierarchyNode`, `ClassHierarchyResult`.
+  - `src/traversal/queries.py`: Secure parameterized Cypher query builders enforcing snapshot isolation (`status = 'completed'`), strict allowlists, clamped depth bounds ($1 \le \text{depth} \le 10$), limit constraints, and deterministic filtering.
+  - `src/traversal/mappers.py`: Mappers converting raw Cypher dict records into type-safe models with full evidentiary provenance.
+  - `src/traversal/dependency_service.py`: `DependencyService` providing 1-hop and multi-hop incoming, outgoing, and bidirectional dependency analysis.
+  - `src/traversal/path_finder.py`: `PathFinder` discovering directed dependency paths between entities, ordered by hop length ascending.
+  - `src/traversal/cycle_detector.py`: `CycleDetector` detecting recursive calls, mutual recursion, and multi-node closed loops with canonical rotation deduplication.
+  - `src/traversal/hierarchy_service.py`: `HierarchyService` analyzing object-oriented inheritance trees via `EXTENDS` relationships.
+  - `src/traversal/traversal_service.py`: `TraversalService` unified coordinator facade.
+  - `tests/unit/test_traversal.py`: 14 unit tests covering filter boundaries, allowlists, Cypher generators, mappers, and mocked service dispatch.
+  - `tests/integration/test_traversal_live_integration.py`: 18 live integration tests against local Neo4j covering 1-hop, multi-hop, path finding, diamond topology, self-loops, 2-node cycles, 3-node cycles, inheritance trees, snapshot isolation, failed snapshot exclusion, heuristic filtering, same-line coordinates preservation, missing entities, limits, and empty graphs.
+  - Total automated test suite expanded to 124 passing tests (100% pass rate, 0 warnings).
 - **M1 Task 4: Neo4j Knowledge Graph Persistence Engine**:
   - `src/integrations/neo4j/config.py`: Immutable `Neo4jConfig` with environment variable loading, connection pooling limits, and password masking.
   - `src/integrations/neo4j/driver.py`: `Neo4jDriverFactory` managing lazy driver lifecycle and connection verification (`verify_connectivity`).
@@ -95,6 +107,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.1.0] - 2026-11-09
 
 ### Added
+- **M1 Task 5: Graph Traversal & Dependency Intelligence Engine**:
+  - `src/traversal/models.py`: Immutable models for `TraversalDirection`, `TraversalFilter`, `TraversedEntity`, `TraversedEdge`, `DependencyGraphResult`, `EntityPath`, `PathResult`, `DependencyCycle`, `CycleDetectionResult`, `ClassHierarchyNode`, `ClassHierarchyResult`.
+  - `src/traversal/queries.py`: Secure parameterized Cypher query builders enforcing snapshot isolation (`status = 'completed'`), strict allowlists, clamped depth bounds ($1 \le \text{depth} \le 10$), limit constraints, and deterministic filtering.
+  - `src/traversal/mappers.py`: Mappers converting raw Cypher dict records into type-safe models with full evidentiary provenance.
+  - `src/traversal/dependency_service.py`: `DependencyService` providing 1-hop and multi-hop incoming, outgoing, and bidirectional dependency analysis.
+  - `src/traversal/path_finder.py`: `PathFinder` discovering directed dependency paths between entities, ordered by hop length ascending.
+  - `src/traversal/cycle_detector.py`: `CycleDetector` detecting recursive calls, mutual recursion, and multi-node closed loops with canonical rotation deduplication.
+  - `src/traversal/hierarchy_service.py`: `HierarchyService` analyzing object-oriented inheritance trees via `EXTENDS` relationships.
+  - `src/traversal/traversal_service.py`: `TraversalService` unified coordinator facade.
+  - `tests/unit/test_traversal.py`: 14 unit tests covering filter boundaries, allowlists, Cypher generators, mappers, and mocked service dispatch.
+  - `tests/integration/test_traversal_live_integration.py`: 18 live integration tests against local Neo4j covering 1-hop, multi-hop, path finding, diamond topology, self-loops, 2-node cycles, 3-node cycles, inheritance trees, snapshot isolation, failed snapshot exclusion, heuristic filtering, same-line coordinates preservation, missing entities, limits, and empty graphs.
+  - Total automated test suite expanded to 124 passing tests (100% pass rate, 0 warnings).
 - Git repository initialization on branch `main`.
 - Extracted and integrated Hatchable frontend preview files (`public/`).
 - Formalized Modular Monolith & Clean Architecture in `ARCHITECTURE.md`.

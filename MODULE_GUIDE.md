@@ -67,7 +67,7 @@ This guide explains the internal modules of GraphTrace AI, their specific respon
   - `RepositoryExtractionResult` / `ParsedFileResult`: Structured collections of `ExtractedClass`, `ExtractedFunction`, `ExtractedMethod`, `ExtractedImport`, and `ExtractedCallSite` with exact 1-indexed coordinates and deterministic IDs.
 
 ### Module 2: Knowledge Graph & Entity Resolution Engine (`Member 2`)
-* **Package**: `src/resolution`, `src/graph`, `src/integrations/neo4j`
+* **Package**: `src/resolution`, `src/graph`, `src/traversal`, `src/integrations/neo4j`
 * **Key Components**:
   - `SymbolIndex`: Multi-index over extracted AST entities (classes, functions, methods, modules) for snapshot-wide $O(1)$ lookup.
   - `ModuleResolver`: Computes canonical dotted paths and resolves relative imports (`.` and `..`).
@@ -79,7 +79,12 @@ This guide explains the internal modules of GraphTrace AI, their specific respon
   - `Neo4jRepository`: Database access abstraction executing parameterized Cypher transactions with error mapping.
   - `SchemaInitializer`: Enforces strict schema constraints and lookup indexes idempotently in Neo4j Community Edition.
   - `GraphWriter`: Batch UNWIND persistence engine enforcing snapshot staging lifecycle and individual call-site preservation.
-  - `GraphReader`: Traversal and exploration engine retrieving snapshots, nodes, callers, dependencies, and provenance evidence.
+  - `GraphReader`: Read-only snapshot inspection engine.
+  - `TraversalService`: Dedicated graph traversal coordinator (`src/traversal`).
+  - `DependencyService`: 1-hop and multi-hop incoming/outgoing dependency analysis.
+  - `PathFinder`: Connective path search between software symbols.
+  - `CycleDetector`: Closed cycle detection and canonical deduplication.
+  - `HierarchyService`: Superclass and subclass inheritance tree analysis.
 * **Responsibilities**:
   1. Resolve imported symbols and cross-file call sites to their defining source entity and canonical symbol key.
   2. Synthesize structural containment edges (`CONTAINS`, `DEFINES`, `CONTAINS_METHOD`).

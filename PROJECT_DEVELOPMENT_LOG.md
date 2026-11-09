@@ -3,13 +3,57 @@
 ## Project Status
 
 Current Milestone: M1 — Repository Intelligence  
-Status: Completed (Tasks 1, 2, 3, 4, & Persistence Quality Gate Complete)  
+Status: Completed (Tasks 1, 2, 3, 4, 5, & All Quality Gates Complete)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 09 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 011 — Milestone 1 (Task 5): Graph Traversal & Dependency Intelligence Engine
+Date: 09 November 2026  
+Status: Completed  
+Objective:
+Build a deterministic Graph Traversal & Dependency Intelligence Engine capable of exploring real software relationships stored in Neo4j Community Edition without APOC or paid extensions. Provide incoming/outgoing dependency analysis, multi-hop path finding, cycle detection, class inheritance exploration, and strict evidentiary provenance.
+
+Work Completed:
+1. Traversal Domain Architecture:
+   - Created `src/traversal/models.py` defining immutable DTOs: `TraversalDirection`, `TraversalFilter`, `TraversedEntity`, `TraversedEdge`, `DependencyGraphResult`, `EntityPath`, `PathResult`, `DependencyCycle`, `CycleDetectionResult`, `ClassHierarchyNode`, `ClassHierarchyResult`.
+   - Created `src/traversal/queries.py` generating parameterized Cypher with snapshot isolation (`MATCH (s:Snapshot {status: 'completed'})`), strict relationship allowlists, clamped depth bounds ($1 \le \text{depth} \le 10$), limit bounding ($1 \le \text{limit} \le 1000$), and deterministic filtering (`NOT $deterministic_only OR r.relationship_nature = 'deterministic'`).
+   - Created `src/traversal/mappers.py` providing type-safe projection from raw Cypher records into evidentiary models.
+2. Traversal Domain Services:
+   - Implemented `DependencyService` (`src/traversal/dependency_service.py`): 1-hop and multi-hop incoming, outgoing, and bidirectional dependency analysis.
+   - Implemented `PathFinder` (`src/traversal/path_finder.py`): Connective path search between two entities, ordered by hop length ascending.
+   - Implemented `CycleDetector` (`src/traversal/cycle_detector.py`): Closed dependency loop discovery (self-loops, mutual recursion, multi-node loops) with canonical rotation deduplication to eliminate duplicate representations.
+   - Implemented `HierarchyService` (`src/traversal/hierarchy_service.py`): Traversal of object-oriented class hierarchies (`EXTENDS`), extracting direct parents, ancestors, direct children, and descendants.
+   - Implemented `TraversalService` (`src/traversal/traversal_service.py`): Unified coordinator facade.
+3. Testing & Verification:
+   - Authored 14 unit tests in `tests/unit/test_traversal.py` covering model immutability, filter bounds, allowlist validation, query generation, evidentiary mappers, and mocked service dispatch.
+   - Authored 18 live integration tests in `tests/integration/test_traversal_live_integration.py` against running local Neo4j Community Edition covering all 18 mandatory verification scenarios:
+     1. One-hop incoming dependencies
+     2. One-hop outgoing dependencies
+     3. Multi-hop traversal
+     4. Maximum-depth enforcement
+     5. Path finding
+     6. Multiple possible paths (diamond topology)
+     7. Self-referencing functions (1-node cycle)
+     8. Two-node cycles (mutual recursion)
+     9. Multi-node cycles (A -> B -> C -> A)
+     10. Inheritance traversal (ancestors & descendants)
+     11. Snapshot isolation
+     12. Failed snapshot exclusion
+     13. Heuristic relationship exclusion
+     14. Same-line call-site evidence preservation
+     15. Missing entities handling
+     16. Maximum result count limiting
+     17. Relationship-type filtering
+     18. Empty graphs handling
+   - Full automated test suite expanded from 92 to 124 passing tests (100% pass rate, 0 warnings) in 1.58s.
+4. Documentation:
+   - Updated `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `MODULE_GUIDE.md`, `DEVELOPMENT_GUIDE.md`, and `CHANGELOG.md`.
+
+---
 
 ### Entry 010 — Neo4j Final Correction Pass & Constraint Verification
 Date: 09 November 2026  

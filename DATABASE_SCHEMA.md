@@ -226,3 +226,42 @@ Unresolved call sites or external third-party imports (e.g. `jwt.decode` from an
 - Iterative single-record Cypher queries over the network incur $M$ network round-trips over the Bolt protocol, each with transaction framing overhead.
 - Batch persistence with `UNWIND $batch AS item` reduces network round-trips to $\lceil M / \text{batch\_size} \rceil$ (e.g., batch size 1,000), allowing the database engine to execute writes inside a single managed transaction.
 - **Measured Performance**: In our automated test suite, end-to-end multi-file extraction, symbol resolution, and batch Neo4j persistence executes in under 1 second (0.88s–0.97s) on local developer hardware.
+
+---
+
+## 6. Graph Traversal & Path Query Patterns
+
+### 6.1 Multi-Hop Variable-Length Traversal
+GraphTrace AI executes bounded graph traversal using parameterized Cypher path queries:
+```cypher
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+MATCH (src {id: $entity_id, snapshot_id: $snapshot_id})
+MATCH path = (src)-[rels*1..$max_depth]->(tgt)
+WHERE all(r IN rels WHERE r.snapshot_id = $snapshot_id
+          AND type(r) IN $allowed_types
+          AND (NOT $deterministic_only OR r.relationship_nature = 'deterministic'))
+RETURN [n IN nodes(path) | { ... }] AS nodes,
+       [r IN relationships(path) | { ... }] AS edges,
+       length(path) AS depth
+ORDER BY depth ASC
+LIMIT $limit
+```
+
+### 6.2 Bounded Cycle Detection & Canonicalization
+Cyclic dependency analysis queries closed loops of length $1 \le K \le \text{max\_depth}$:
+```cypher
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+MATCH path = (start)-[rels:CALLS*1..$max_depth]->(start)
+WHERE all(r IN rels WHERE r.snapshot_id = $snapshot_id
+          AND (NOT $deterministic_only OR r.relationship_nature = 'deterministic'))
+RETURN [n IN nodes(path) | { ... }] AS nodes,
+       [r IN relationships(path) | { ... }] AS edges,
+       length(path) AS cycle_length
+LIMIT $limit
+```
+To eliminate duplicate cyclical representations of the same loop (e.g. $A \to B \to C \to A$ vs $B \to C \to A \to B$), the `CycleDetector` canonicalizes cycles by rotating the node sequence to position the lexicographically smallest entity ID at index 0.
+
+### 6.3 Class Hierarchy Exploration
+Object-oriented inheritance trees are traversed symmetrically via `EXTENDS` edges:
+- **Ancestors**: Outgoing traversal `(target_cls)-[:EXTENDS*1..K]->(anc:Class)` ordered by distance ascending.
+- **Descendants**: Incoming traversal `(desc:Class)-[:EXTENDS*1..K]->(target_cls)` ordered by distance ascending.

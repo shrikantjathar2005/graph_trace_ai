@@ -110,10 +110,21 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
 ### 2.6 Graph Layer (`src/graph`)
 - Translates normalized domain models into graph structures.
 - Generates parameterized Cypher queries for Neo4j.
-- Executes graph algorithms (reachability, pathfinding, dependency depth).
+- Manages schema initialization, node uniqueness constraints, and relationship property constraints.
+- Batch persists snapshots via `GraphWriter` and provides snapshot-level read operations via `GraphReader`.
 - Never leaks raw Cypher into higher layers.
 
-### 2.7 Integration Layer (`src/integrations`)
+### 2.7 Graph Traversal & Dependency Intelligence Engine (`src/traversal`)
+- Dedicated domain traversal engine exploring software dependencies stored in Neo4j.
+- Subservices:
+  - `DependencyService`: 1-hop and multi-hop incoming/outgoing dependency analysis with depth labeling and visited entity tracking.
+  - `PathFinder`: Discovers direct, alternate, and multi-hop paths connecting arbitrary entities (e.g. diamond topologies) ordered by shortest path first.
+  - `CycleDetector`: Identifies closed cyclic dependency loops (self-loops, mutual recursion, multi-node loops) with canonical deduplication.
+  - `HierarchyService`: Traverses class inheritance trees (`EXTENDS`), identifying direct parents, ancestors, direct children, and descendants.
+  - `TraversalService`: High-level coordinator facade exposing unified traversal APIs.
+- Enforces strict safety boundaries: bounded variable-length paths ($1 \le \text{depth} \le 10$), limit enforcement, snapshot isolation (`status = 'completed'`), and deterministic filtering by default.
+
+### 2.8 Integration Layer (`src/integrations`)
 - Encapsulates third-party infrastructure:
   - Neo4j database connection pools and session management.
   - LLM providers using an abstract provider interface (easy swapping between Gemini, Anthropic, Ollama, etc.).

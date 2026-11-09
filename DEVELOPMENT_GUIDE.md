@@ -206,3 +206,47 @@ The Ingestion Engine implements mandatory defense-in-depth controls:
 * **Symbolic Link Defense**: Rejects symbolic links in ZIP entries (`stat.S_ISLNK`) and prunes directory/file symlinks that resolve outside the repository root.
 * **Deterministic Reproducibility**: Computes canonical `content_hash` over sorted entries, strictly excluding variable metadata (timestamps, snapshot IDs, host absolute paths).
 * **Domain Immutability**: All collections in `SnapshotManifest` and `IngestionConfig` use frozen tuples (`Tuple[T, ...]`) preventing in-place mutations.
+
+---
+
+## 8. Graph Traversal & Dependency Intelligence Usage
+
+The Traversal Engine (`src/traversal`) provides high-level APIs for dependency analysis over completed repository snapshots:
+
+```python
+from src.integrations.neo4j.config import get_neo4j_config
+from src.integrations.neo4j.driver import Neo4jDriverFactory
+from src.integrations.neo4j.repository import Neo4jRepository
+from src.traversal import TraversalService, TraversalFilter, TraversalDirection
+
+config = get_neo4j_config()
+factory = Neo4jDriverFactory(config)
+repo = Neo4jRepository(factory)
+traversal = TraversalService(repo)
+
+# 1. Multi-hop Outgoing Dependencies (bounded depth, deterministic only)
+filter_opts = TraversalFilter(
+    snapshot_id="snap_123456",
+    relationship_types=("CALLS", "IMPORTS"),
+    direction=TraversalDirection.OUTGOING,
+    max_depth=3,
+    limit=100,
+    include_heuristic=False,  # Strict deterministic provenance
+)
+result = traversal.traverse("func:snap_123456:app.py:main", filter_opts)
+print(f"Discovered {result.total_entities} dependencies across {result.total_edges} edges.")
+
+# 2. Path Finding Between Two Entities
+paths = traversal.find_paths("func:snap_123456:app.py:main", "func:snap_123456:db.py:query", filter_opts)
+if paths.shortest_path_length is not None:
+    print(f"Shortest path: {paths.shortest_path_length} hops.")
+
+# 3. Closed Dependency Cycle Detection
+cycles = traversal.detect_cycles("snap_123456", relationship_type="CALLS", max_depth=5)
+print(f"Detected {cycles.total_cycles} cyclic call loops.")
+
+# 4. Class Inheritance Hierarchy
+hierarchy = traversal.get_class_hierarchy("class:snap_123456:models.py:UserModel", "snap_123456", max_depth=5)
+print(f"Ancestors: {[a.class_name for a in hierarchy.ancestors]}")
+print(f"Descendants: {[d.class_name for d in hierarchy.descendants]}")
+```
