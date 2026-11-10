@@ -433,6 +433,58 @@ const GraphTraceAPI = (() => {
         body: JSON.stringify(payload),
       });
     },
+
+    /**
+     * Get catalog of supported LLM providers and model presets (Milestone 3.3).
+     */
+    getLLMProviders: () => request("/llm/providers"),
+
+    /**
+     * Get active LLM provider configuration status (masked API key, model, test result).
+     */
+    getLLMProviderStatus: () => request("/llm/providers/status"),
+
+    /**
+     * Configure or update active LLM provider credentials in volatile memory.
+     * @param {Object} payload - { provider_type, api_key, model, base_url, timeout_seconds }
+     */
+    configureLLMProvider: (payload) => {
+      return request("/llm/providers/configure", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    },
+
+    /**
+     * Clear and purge active LLM credentials from process memory.
+     */
+    clearLLMProvider: () => {
+      return request("/llm/providers/configure", {
+        method: "DELETE",
+      });
+    },
+
+    /**
+     * Test connectivity with LLM provider.
+     * @param {Object|null} payload - Optional override { provider_type, api_key, model, base_url }
+     */
+    testLLMProvider: (payload = null) => {
+      return request("/llm/providers/test", {
+        method: "POST",
+        body: JSON.stringify(payload || {}),
+      });
+    },
+
+    /**
+     * Generate an evidence-grounded explanation for a code component with citation verification.
+     * @param {Object} payload - { target_entity_id, snapshot_id, repository_id, question, max_depth, max_evidence_items, include_heuristic }
+     */
+    generateLLMExplanation: (payload) => {
+      return request("/llm/explain", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    },
   };
 })();
 

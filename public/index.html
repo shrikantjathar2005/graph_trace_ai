@@ -60,6 +60,7 @@
     <div class="repo-pill" id="repo-pill" data-action="open-repo-selector" title="Switch repository or snapshot"><span class="repo-glyph">⌘</span><span><b id="repo-pill-name">spring-boot-auth</b><small id="repo-pill-snap">Sample repository</small></span><span class="chevron">⌄</span></div>
     <label class="global-search"><span>⌕</span><input id="global-search" placeholder="Search classes, methods, files…" aria-label="Search repository"><kbd>⌘ K</kbd></label>
     <div class="topbar-right">
+      <button class="button button-glass button-small" data-action="open-ai-settings" id="topbar-ai-settings-btn" title="Configure AI Provider & BYOK API Key"><span>✳</span> AI Settings</button>
       <button class="button button-dark button-small" data-action="open-upload" title="Upload local repository archive"><span>↑</span> Upload ZIP</button>
       <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch color theme" title="Switch light/dark theme"><span aria-hidden="true">◐</span><small>Theme</small></button>
       <span class="demo-status" id="backend-status"><i></i> CONNECTING…</span>
@@ -221,6 +222,69 @@
   <div style="display: flex; gap: 8px; margin-top: 14px;">
     <button type="button" class="button button-outline" id="req-map-cancel-btn" style="flex: 1;">Cancel</button>
     <button type="button" class="button button-dark" id="req-map-submit-btn" style="flex: 1;">Create Mapping →</button>
+  </div>
+</dialog>
+
+<!-- AI Provider Settings Dialog (M3.3) -->
+<dialog id="ai-settings-dialog" class="assistant-dialog upload-dialog" style="max-width: 520px;">
+  <form method="dialog"><button class="dialog-close" aria-label="Close">×</button></form>
+  <div class="eyebrow">BYOK MULTI-PROVIDER LLM · MILESTONE 3.3</div>
+  <h2>AI Provider Settings</h2>
+  <p class="muted">Bring Your Own API Key (BYOK) to generate grounded explanations with citations. Keys are held in volatile process memory only and never written to disk or database.</p>
+
+  <div style="display: flex; justify-content: space-between; align-items: center; background: var(--panel-soft); padding: 8px 12px; border-radius: 8px; margin-top: 10px; margin-bottom: 12px;">
+    <span style="font-size: 11px; font-weight: 500;">Active Provider Status:</span>
+    <span id="llm-config-status-badge" class="pill">Checking...</span>
+  </div>
+
+  <div style="margin-bottom: 8px;">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px;">
+      <label for="llm-provider-select" style="font-size: 11px; font-weight: 600;">LLM Provider</label>
+      <a id="llm-docs-link" href="#" target="_blank" rel="noopener" style="font-size: 10px; color: var(--accent); text-decoration: none;">Get API key ↗</a>
+    </div>
+    <select id="llm-provider-select" style="width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-soft); color: var(--ink); font-size: 11px;">
+      <option value="openai">OpenAI (Official API)</option>
+      <option value="gemini">Google Gemini (AI Studio)</option>
+      <option value="anthropic">Anthropic Claude</option>
+      <option value="openai_compatible">Generic OpenAI-Compatible (Custom URL)</option>
+    </select>
+  </div>
+
+  <div style="margin-bottom: 8px;" id="llm-base-url-group">
+    <label for="llm-base-url-input" style="font-size: 11px; font-weight: 600;">Custom Base URL <span id="llm-base-url-hint" class="tiny-muted">(Required for generic endpoints)</span></label>
+    <input type="url" id="llm-base-url-input" placeholder="e.g. https://api.groq.com/openai/v1 or http://127.0.0.1:8000/v1" style="width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-soft); color: var(--ink); font-size: 11px; font-family: var(--mono-font);">
+  </div>
+
+  <div style="display: flex; gap: 8px; margin-bottom: 8px;">
+    <div style="flex: 2;">
+      <label for="llm-model-select" style="font-size: 11px; font-weight: 600;">Model Preset</label>
+      <select id="llm-model-select" style="width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-soft); color: var(--ink); font-size: 11px;">
+        <option value="gpt-4o">GPT-4o (Recommended)</option>
+        <option value="gpt-4o-mini">GPT-4o mini</option>
+      </select>
+      <input type="text" id="llm-custom-model-input" placeholder="Enter custom model identifier" style="display: none; width: 100%; margin-top: 4px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-soft); color: var(--ink); font-size: 11px;">
+    </div>
+    <div style="flex: 1;">
+      <label for="llm-timeout-input" style="font-size: 11px; font-weight: 600;">Timeout (s)</label>
+      <input type="number" id="llm-timeout-input" value="30" min="5" max="120" style="width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-soft); color: var(--ink); font-size: 11px;">
+    </div>
+  </div>
+
+  <div style="margin-bottom: 8px;">
+    <label for="llm-api-key-input" style="font-size: 11px; font-weight: 600;">API Key <span class="tiny-muted">(Write-only, stored in process memory)</span></label>
+    <input type="password" id="llm-api-key-input" placeholder="Paste your API key here (leave empty to keep active key)" autocomplete="off" style="width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-soft); color: var(--ink); font-size: 11px; font-family: var(--mono-font);">
+  </div>
+
+  <div style="font-size: 10px; color: var(--muted); margin-bottom: 12px; line-height: 1.4;">
+    🔒 <b>Security & Privacy Guarantee:</b> Your API key stays in local RAM only. It is never logged, never stored in Neo4j, never written to disk, and never sent anywhere except directly to your chosen provider.
+  </div>
+
+  <div class="upload-status" id="llm-settings-status-msg" hidden></div>
+
+  <div style="display: flex; gap: 8px; margin-top: 14px;">
+    <button type="button" class="button button-outline" id="llm-test-btn" style="flex: 1;">Test Connection</button>
+    <button type="button" class="button button-outline" id="llm-clear-btn" style="flex: 1; color: var(--danger, #e55353);">Disconnect</button>
+    <button type="button" class="button button-dark" id="llm-save-btn" style="flex: 1.5;">Save Configuration →</button>
   </div>
 </dialog>
 </body>

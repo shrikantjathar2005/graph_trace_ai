@@ -50,24 +50,26 @@ pip install -r requirements.txt
 # Configure database credentials (or copy .env.example to .env)
 export NEO4J_PASSWORD="your_password"
 
-# Run automated tests (332 tests across unit and live Neo4j integration)
+# Run automated tests (354 tests across unit and live Neo4j integration)
 pytest -v
 
 # Launch the integrated application
 uvicorn src.api.main:app --reload --port 8000
 ```
 Open `http://127.0.0.1:8000/` in your browser:
-* **Interactive UI**: Upload any Python repository archive (`.zip`), inspect the parsed AST knowledge graph, trace call paths, detect circular dependencies, analyze deterministic change impact (direct vs transitive dependents with dependency path highlighting on canvas), explore the **Requirement-to-Code Traceability Matrix** with verified coverage metrics, perform human verification on implementation links, explore **Test Intelligence & Test-to-Code Traceability** (pytest & unittest static AST detection with 5-way role classification, persistent test source code slices, verified test-mapping coverage, unmapped production code gap analysis, transitively associated upstream callers, and requirement-to-test matrices), inspect structured evidence bundles in the dedicated **Evidence Explorer** (Milestone 3.2: 7-panel factual breakdown across Target, Requirements, Dependencies & Callers, Change Impact, Testing, Source Evidence, and Prioritized Items, with distinct epistemic certainty visualization, truncation and missing evidence alerts, and direct graph/source navigation), and inspect persistent original source code with contextual line highlighting in the Entity Inspector.
+* **Interactive UI**: Upload any Python repository archive (`.zip`), inspect the parsed AST knowledge graph, trace call paths, detect circular dependencies, analyze deterministic change impact (direct vs transitive dependents with dependency path highlighting on canvas), explore the **Requirement-to-Code Traceability Matrix** with verified coverage metrics, perform human verification on implementation links, explore **Test Intelligence & Test-to-Code Traceability** (pytest & unittest static AST detection with 5-way role classification, persistent test source code slices, verified test-mapping coverage, unmapped production code gap analysis, transitively associated upstream callers, and requirement-to-test matrices), inspect structured evidence bundles in the dedicated **Evidence Explorer** (7-panel factual breakdown across Target, Requirements, Dependencies & Callers, Change Impact, Testing, Source Evidence, and Prioritized Items, with distinct epistemic certainty visualization, truncation and missing evidence alerts, and direct graph/source navigation), and generate **Grounded AI Explanations with Citation Verification** using Bring Your Own API Key (BYOK) multi-provider LLM integration (Milestone 3.3).
 * **REST API & Swagger Docs**: Accessible at `http://127.0.0.1:8000/docs`.
 
-### 3. Local AI Reasoning (Ollama - Planned for Milestone 3)
-Run local open-weight models via Ollama (100% free, ₹0 API charges):
-```bash
-# Pull recommended code explanation model
-ollama pull qwen2.5-coder:7b
-# Or lightweight model for lower-spec machines:
-ollama pull llama3.2:3b
-```
+### 3. Bring Your Own API Key (BYOK) Multi-Provider LLM Integration (Milestone 3.3)
+GraphTrace AI supports user-configured API keys across four major provider categories:
+1. **OpenAI**: `gpt-4o`, `gpt-4o-mini`, `gpt-4-turbo`
+2. **Google Gemini**: `gemini-1.5-flash`, `gemini-1.5-pro`, `gemini-2.0-flash`
+3. **Anthropic Claude**: `claude-3-5-sonnet-20241022`, `claude-3-5-haiku-20241022`, `claude-3-opus-20240229`
+4. **Generic OpenAI-Compatible Endpoints**: Custom base URLs (Groq, Together AI, Mistral, local vLLM/LM Studio) with SSRF protection.
+
+* **Zero-Cost Policy & Privacy**: GraphTrace AI never bills you for inference. All API keys are held strictly in volatile backend process RAM (`CredentialManager`) with write-only masking (e.g. `sk-...1234`). Keys are never saved to disk, Neo4j, or logged.
+* **Citation Verification**: Every generated factual statement is independently cross-checked against the retrieved `EvidenceBundle`. Claims are categorized as `grounded`, `partially_grounded`, `flagged`, or `unsupported`, and citation pills (`#ev-1`) allow one-click jumping to the exact evidence item card.
+
 
 ---
 

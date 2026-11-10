@@ -162,3 +162,19 @@ def get_evidence_retriever(
     )
 
 
+def get_llm_service(
+    evidence_retriever=Depends(get_evidence_retriever),
+):
+    """
+    Dependency provider for BYOK Multi-Provider LLM Integration (Milestone 3.3).
+    """
+    from src.llm.credential_manager import get_credential_manager
+    from src.llm.llm_service import LLMService
+
+    return LLMService(
+        credential_manager=get_credential_manager(),
+        evidence_retriever=evidence_retriever,
+    )
+
+
+

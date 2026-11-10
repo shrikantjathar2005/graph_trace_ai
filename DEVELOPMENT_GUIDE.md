@@ -633,6 +633,58 @@ curl -X POST http://127.0.0.1:8000/api/v1/evidence/retrieve \
 - **Truncation & Validation Alerts**: Prominently displays truncation indicators (`is_truncated`, `truncation_reasons`), invariant warnings, and explicit missing evidence dimensions.
 - **Interactive Navigation**: Every evidence item allows one-click navigation to select the node in the Knowledge Graph or open its persistent source code slice in the code inspector.
 
+---
+
+## 15. Bring Your Own API Key (BYOK) Multi-Provider LLM Integration (Milestone 3.3)
+
+GraphTrace AI allows developers to connect their own API keys and select their preferred language model provider. The LLM functions strictly as an explanation layer over deterministic `EvidenceBundle` instances.
+
+### 15.1 Supported Providers
+* **OpenAI**: `gpt-4o`, `gpt-4o-mini`, `gpt-4-turbo`
+* **Google Gemini**: `gemini-1.5-flash`, `gemini-1.5-pro`, `gemini-2.0-flash`
+* **Anthropic Claude**: `claude-3-5-sonnet-20241022`, `claude-3-5-haiku-20241022`, `claude-3-opus-20240229`
+* **Generic OpenAI-Compatible Endpoints**: Custom base URLs (Groq, Together AI, Mistral, local vLLM/LM Studio) with SSRF protection.
+
+### 15.2 Credential Security & In-Memory Isolation
+* **Zero Persistence**: API keys are stored in volatile process memory (`CredentialManager`) only. They are never written to disk, SQLite, or Neo4j, and never logged.
+* **Write-Only Masking**: All status endpoints and UI displays return masked representations (e.g. `sk-...1234`).
+* **Purge on Restart or Request**: Application restart or `DELETE /api/v1/llm/providers/configure` clears keys immediately.
+* **SSRF Protection**: Custom base URLs are validated to prevent Server-Side Request Forgery against cloud metadata (`169.254.169.254`, `metadata.google.internal`) and private subnets.
+
+### 15.3 Citation Verification & Epistemic Grounding
+* Every generated response includes a structured array of claims with `cited_evidence_ids`.
+* `ResponseValidator` independently validates all citations against the retrieved bundle.
+* Claims are categorized into:
+  - `grounded`: All cited evidence IDs exist in the bundle.
+  - `partially_grounded`: Some citations exist, but unrecognized IDs were cited.
+  - `flagged`: All cited evidence IDs are non-existent (hallucinations).
+  - `unsupported`: No citations provided by model for the claim.
+* Interactive citation navigation: Clicking `#ev-1` in the UI scrolls to and highlights the corresponding evidence card.
+
+### 15.4 Configuring & Testing via API
+```bash
+# 1. Configure OpenAI Provider
+curl -X POST http://127.0.0.1:8000/api/v1/llm/providers/configure \
+  -H "Content-Type: application/json" \
+  -d '{
+    "provider_type": "openai",
+    "api_key": "sk-your-openai-key-here",
+    "model": "gpt-4o"
+  }'
+
+# 2. Test Connection
+curl -X POST http://127.0.0.1:8000/api/v1/llm/providers/test
+
+# 3. Generate Evidence-Grounded Explanation
+curl -X POST http://127.0.0.1:8000/api/v1/llm/explain \
+  -H "Content-Type: application/json" \
+  -d '{
+    "target_entity_id": "func:snap_123:auth.py:login",
+    "question": "How is authentication handled and what tests exercise it?"
+  }'
+```
+
+
 
 
 

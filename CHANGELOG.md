@@ -9,6 +9,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-11-11
+
+### Added
+- **Milestone 3.3: Bring Your Own API Key (BYOK) Multi-Provider LLM Integration**:
+  - `src/llm/`:
+    - `models.py`: Immutable data models for `ProviderType`, `ProviderConfig`, `ProviderStatus`, `ModelPreset`, `ProviderCatalogItem`, `ConfigureProviderRequest`, `TestProviderRequest`, `TestProviderResponse`, `LLMExplainRequest`, `GroundedClaim`, `GroundedResponse`, and `GroundingStatus`.
+    - `exceptions.py`: Domain exception hierarchy (`LLMError`, `ProviderNotConfiguredError`, `ProviderAuthenticationError`, `ProviderRateLimitError`, `ProviderTimeoutError`, `ProviderResponseError`, `CitationValidationError`, `SecuritySSRFError`).
+    - `credential_manager.py`: Thread-safe, volatile in-memory credential storage. Full API keys are never persisted to disk, SQLite, or Neo4j, never returned in public responses, and masked (`sk-...1234`).
+    - `security.py`: Server-Side Request Forgery (SSRF) validation for custom base URLs, blocking cloud metadata endpoints (`169.254.169.254`, `metadata.google.internal`) and private subnets while permitting local loopback (`127.0.0.1`, `localhost`).
+    - `base_provider.py`: Abstract interface `BaseLLMProvider` defining `generate()` and `test_connection()` with normalized HTTP error handling.
+    - `providers/`:
+      - `openai.py`: Adapter for OpenAI Chat Completions API with JSON mode.
+      - `gemini.py`: Adapter for Google Gemini Generative Language API (v1beta).
+      - `anthropic.py`: Adapter for Anthropic Claude Messages API with markdown JSON extraction fallback.
+      - `openai_compatible.py`: Adapter for generic OpenAI-compatible endpoints with SSRF verification.
+      - `common.py`: Safe JSON extraction and markdown code fence cleaning.
+    - `provider_registry.py`: Provider catalog and factory resolving provider instances from active configuration.
+    - `prompt_builder.py`: Constructs bounded, injection-resistant prompts from authoritative `EvidenceBundle` instances with strict system grounding rules.
+    - `response_validator.py`: Independent citation validator verifying cited evidence IDs against bundle items, classifying claims (`grounded`, `partially_grounded`, `flagged`, `unsupported`).
+    - `llm_service.py`: Central service facade coordinating credential management, evidence retrieval, prompt construction, model execution, and citation validation.
+  - `src/api/routes/llm.py`:
+    - `GET /api/v1/llm/providers`: Returns catalog of supported providers and model presets.
+    - `GET /api/v1/llm/providers/status`: Returns current active configuration status with masked key.
+    - `POST /api/v1/llm/providers/configure`: Stores provider credentials in process memory.
+    - `DELETE /api/v1/llm/providers/configure`: Clears provider credentials from memory.
+    - `POST /api/v1/llm/providers/test`: Lightweight connectivity ping test.
+    - `POST /api/v1/llm/explain`: Evidence-grounded explanation generation with citation verification.
+  - `public/`:
+    - `api.js`: Added client methods for LLM provider configuration, status, testing, clearing, and explanation generation.
+    - `index.html`: Added AI Provider Settings modal (`#ai-settings-dialog`) and topbar `✳ AI Settings` button.
+    - `styles.css`: Added styles for citation pills (`.citation-pill`), grounded claim cards (`.grounded-claim-card`), status badges (`.grounding-badge`), and highlight animation (`.evidence-item-highlight`).
+    - `app.js`: Added "✳ Ask AI (BYOK)" tab in Evidence Explorer, wired one-click citation navigation jumping to evidence item cards with flash highlighting, and integrated BYOK status into Assistant view.
+  - `tests/unit/test_llm.py`:
+    - 22 comprehensive unit tests covering credential masking, in-memory lifecycle, SSRF protection, provider adapters (mocked network), prompt construction, citation integrity, and API routes.
+
 ## [0.13.0] - 2026-11-11
 
 ### Added

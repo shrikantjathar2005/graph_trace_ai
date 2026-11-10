@@ -270,7 +270,32 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
   - `POST /api/v1/evidence/retrieve`: Accepts `EvidenceRetrievalRequest` and returns fully validated `EvidenceBundle`.
   - Frontend Client & Explorer: `public/api.js` exposes `window.GraphTraceAPI.retrieveEvidence(payload)`; dedicated **Evidence Explorer** view (`evidencePage`) and Node Inspector "Evidence" tab provide interactive inspection of the multi-source factual bundle (Milestone 3.2).
 
-### 2.12 Integration Layer (`src/integrations`)
+### 2.12 Bring Your Own API Key (BYOK) Multi-Provider LLM Integration (`src/llm`)
+- **Core Purpose & Zero-Cost Policy**:
+  - Implements a provider-independent LLM reasoning layer enabling users to configure their own API keys and choose their preferred language model (Milestone 3.3).
+  - Enforces the Zero-Cost Policy (₹0): GraphTrace AI never pays for or bills users for external model inference; all API calls authenticate directly with the user's provided credentials.
+  - Strict grounding constraint: The LLM receives strictly an `EvidenceBundle` retrieved via `EvidenceRetriever` and never accesses Neo4j or SourceStore directly.
+- **Supported Providers**:
+  - **OpenAI**: Chat Completions API (`gpt-4o`, `gpt-4o-mini`, `gpt-4-turbo`).
+  - **Google Gemini**: Generative Language API v1beta (`gemini-1.5-flash`, `gemini-1.5-pro`, `gemini-2.0-flash`).
+  - **Anthropic Claude**: Messages API (`claude-3-5-sonnet-20241022`, `claude-3-5-haiku-20241022`, `claude-3-opus-20240229`).
+  - **Generic OpenAI-Compatible Endpoints**: Custom endpoints (Groq, Together AI, Mistral, vLLM, LM Studio) with strict SSRF validation.
+- **Architectural Components**:
+  - `CredentialManager` (`src/llm/credential_manager.py`): In-memory volatile credential store. API keys are held strictly in process memory and never written to disk, SQLite, or Neo4j. Provides write-only masking (e.g. `sk-...1234`) across all public APIs and logs.
+  - `SecuritySSRFValidator` (`src/llm/security.py`): Validates user-supplied base URLs to prevent Server-Side Request Forgery, blocking cloud metadata endpoints (`169.254.169.254`, `metadata.google.internal`), private subnets, and non-HTTP protocols, while allowing local loopback (`127.0.0.1`, `localhost`) for developers.
+  - `PromptBuilder` (`src/llm/prompt_builder.py`): Transforms `EvidenceBundle` into a bounded, injection-resistant prompt with strict system instructions and evidence delimiters. Mandates that every factual statement cite evidence item IDs.
+  - `BaseLLMProvider` & Provider Adapters (`src/llm/providers/`): Abstract interface and normalized adapters for OpenAI, Gemini, Claude, and OpenAI-Compatible endpoints, translating provider-specific error codes (401, 429, timeouts).
+  - `ResponseValidator` (`src/llm/response_validator.py`): Independently validates all cited evidence IDs against the bundle. Flags hallucinated citations, tags claims (`grounded`, `partially_grounded`, `flagged`, `unsupported`), and structures `GroundedResponse`.
+  - `LLMService` (`src/llm/llm_service.py`): High-level orchestrator coordinating credential configuration, connection tests, evidence retrieval, prompt generation, provider invocation, and citation validation.
+- **REST API Routes (`/api/v1/llm`)**:
+  - `GET /api/v1/llm/providers`: Catalog of supported providers and model presets.
+  - `GET /api/v1/llm/providers/status`: Safe configuration status with masked key.
+  - `POST /api/v1/llm/providers/configure`: Set or update credentials in RAM.
+  - `DELETE /api/v1/llm/providers/configure`: Clear credentials from memory.
+  - `POST /api/v1/llm/providers/test`: Lightweight connectivity test.
+  - `POST /api/v1/llm/explain`: Evidence-grounded explanation generation with citation verification.
+
+### 2.13 Integration Layer (`src/integrations`)
 - Encapsulates third-party infrastructure:
   - Neo4j database connection pools and session management.
   - LLM providers using an abstract provider interface (easy swapping between Gemini, Anthropic, Ollama, etc.).

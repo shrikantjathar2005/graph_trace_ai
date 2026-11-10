@@ -2,14 +2,63 @@
 
 ## Project Status
 
-Current Milestone: M3.2 — Evidence Explorer User Interface  
-Status: Completed (332 tests collected, 332 passed, 0 skipped, 0 failures, 0 warnings)  
+Current Milestone: M3.3 — Bring Your Own API Key (BYOK) Multi-Provider LLM Integration  
+Status: Completed (354 tests collected, 354 passed, 0 skipped, 0 failures, 0 warnings)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 11 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 027 — Milestone 3.3 Bring Your Own API Key (BYOK) Multi-Provider LLM Integration
+Date: 11 November 2026  
+Status: Completed  
+Objective:
+Implement a provider-independent LLM reasoning layer enabling users to configure their own API keys and select their preferred language model provider (OpenAI, Google Gemini, Anthropic Claude, or Generic OpenAI-compatible endpoints) to generate grounded explanations strictly bound to deterministic evidence bundles with citation verification.
+
+Implementation Summary:
+1. Zero-Cost Policy Enforcement (₹0):
+   - GraphTrace AI pays $0 for external model inference. Users provide their own keys and bear inference costs.
+   - All automated unit and integration tests use mocked network responses via `unittest.mock` and `httpx.Response` with zero live billable API calls.
+2. In-Memory Credential Security (`CredentialManager`):
+   - Created `src/llm/credential_manager.py`: Stores active configurations strictly in volatile backend process RAM (`_active_config`).
+   - Write-only credentials: Keys are never written to disk, SQLite, or Neo4j, never returned across public GET endpoints, and never logged.
+   - Masked key rendering (`mask_api_key`): Produces safe strings like `sk-...1234` or `AIz...6789`.
+   - Purged immediately upon application restart or explicit `DELETE /api/v1/llm/providers/configure`.
+3. SSRF Protection (`src/llm/security.py`):
+   - Validates user-supplied custom base URLs to prevent Server-Side Request Forgery.
+   - Forbids access to cloud metadata services (`169.254.169.254`, `metadata.google.internal`), private RFC1918 subnets, and non-HTTP schemes.
+   - Permits developer loopback (`127.0.0.1`, `localhost`) for local proxy/model testing.
+4. Provider Adapters (`src/llm/providers/`):
+   - **OpenAI**: Chat completions via `https://api.openai.com/v1/chat/completions` with JSON mode.
+   - **Google Gemini**: Generative Language API via `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` with `responseMimeType: "application/json"`.
+   - **Anthropic Claude**: Messages API via `https://api.anthropic.com/v1/messages` with `anthropic-version: 2023-06-01` and markdown code fence extraction fallback.
+   - **Generic OpenAI-Compatible**: Custom base URLs with endpoint normalization and SSRF verification.
+   - Normalized error mapping: Maps HTTP 401/403 to `ProviderAuthenticationError`, 429 to `ProviderRateLimitError`, timeouts to `ProviderTimeoutError`, and 5xx/malformed responses to `ProviderResponseError`.
+5. Deterministic Prompt Construction (`PromptBuilder`):
+   - Constructed structured, injection-resistant prompts wrapping code excerpts and evidence in untrusted data blocks.
+   - Enforces strict grounding rules: answer solely from provided facts and cite evidence item IDs for every assertion.
+6. Independent Citation Validation (`ResponseValidator`):
+   - Cross-checks all cited `evidence_ids` against the authoritative `EvidenceBundle`.
+   - Evaluates grounding statuses: `grounded` (all valid), `partially_grounded` (mixed valid/invalid), `flagged` (hallucinated IDs), and `unsupported` (no citations).
+7. REST API Endpoints (`src/api/routes/llm.py`):
+   - `GET /api/v1/llm/providers`: Catalog of providers and recommended models.
+   - `GET /api/v1/llm/providers/status`: Masked configuration report.
+   - `POST /api/v1/llm/providers/configure`: Volatile credential storage.
+   - `DELETE /api/v1/llm/providers/configure`: Credential purging.
+   - `POST /api/v1/llm/providers/test`: Lightweight ping test.
+   - `POST /api/v1/llm/explain`: Grounded explanation generation with citation verification.
+8. Frontend Integration (`public/`):
+   - `public/api.js`: Added 6 client methods for LLM configuration, status, testing, and explanation.
+   - `public/index.html`: Added AI Provider Settings modal (`#ai-settings-dialog`) and topbar action button.
+   - `public/styles.css`: Added styles for citation pills, grounded claim cards, status badges, and highlight animations.
+   - `public/app.js`: Integrated BYOK settings dialog, added "✳ Ask AI (BYOK)" tab in Evidence Explorer, wired one-click citation jumping to evidence item cards with flash highlight, and updated Assistant workspace.
+9. Testing:
+   - Created `tests/unit/test_llm.py` with 22 comprehensive unit tests covering all components.
+   - Full test suite verified: **354 passed out of 354 tests** (0 failed, 0 skipped, 0 warnings).
+
+---
 
 ### Entry 026 — Milestone 3.2 Evidence Explorer User Interface
 Date: 11 November 2026  

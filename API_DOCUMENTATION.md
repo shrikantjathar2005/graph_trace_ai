@@ -1433,7 +1433,107 @@ All gathered evidence items are deterministically sorted by `EvidenceRanker` usi
 
 ---
 
-## 8. Centralized Error Responses
+## 8. Bring Your Own API Key (BYOK) Multi-Provider LLM Integration (`/api/v1/llm`)
+
+Enables users to connect their own LLM providers (OpenAI, Google Gemini, Anthropic Claude, or Generic OpenAI-compatible endpoints) to generate natural language explanations grounded in deterministic evidence bundles with citation validation.
+
+### 8.1 List Supported Providers & Model Presets
+* **Method & Endpoint**: `GET /api/v1/llm/providers`
+* **Summary**: Returns metadata, docs links, and recommended default models for all supported LLM providers.
+* **Status Codes**: `200 OK`
+
+### 8.2 Get Provider Configuration Status
+* **Method & Endpoint**: `GET /api/v1/llm/providers/status`
+* **Summary**: Returns active provider configuration status. API keys are strictly write-only and returned only as masked previews (`sk-...1234`).
+* **Status Codes**: `200 OK`
+
+### 8.3 Configure Provider Credentials
+* **Method & Endpoint**: `POST /api/v1/llm/providers/configure`
+* **Summary**: Stores provider type, API key, model, and optional base URL in volatile process memory only. Never written to disk or Neo4j.
+* **Request Body**:
+```json
+{
+  "provider_type": "openai",
+  "api_key": "sk-proj-...",
+  "model": "gpt-4o",
+  "base_url": null,
+  "timeout_seconds": 30.0
+}
+```
+* **Status Codes**:
+  - `200 OK`: Provider successfully configured in RAM.
+  - `400 Bad Request`: Disallowed SSRF URL, missing base URL for generic provider, or invalid parameter.
+
+### 8.4 Clear Provider Credentials
+* **Method & Endpoint**: `DELETE /api/v1/llm/providers/configure`
+* **Summary**: Purges active provider credentials and resets memory state.
+* **Status Codes**: `200 OK`
+
+### 8.5 Test Provider Connectivity
+* **Method & Endpoint**: `POST /api/v1/llm/providers/test`
+* **Summary**: Sends a lightweight ping request using active or supplied credentials. Note: This executes an external API request on the user's account.
+* **Status Codes**:
+  - `200 OK`: Test result with latency in ms.
+  - `400 Bad Request`: Provider not configured or invalid test parameters.
+
+### 8.6 Generate Grounded Entity Explanation
+* **Method & Endpoint**: `POST /api/v1/llm/explain`
+* **Summary**: Retrieves the deterministic `EvidenceBundle` for the target entity, builds a bounded prompt, queries the configured LLM, and verifies that all cited evidence IDs exist in the bundle.
+* **Request Body**:
+```json
+{
+  "target_entity_id": "func:snap_1:auth_service.py:authenticate_user",
+  "snapshot_id": "snap_1",
+  "question": "How does this function authenticate requests and what tests verify it?",
+  "max_depth": 3,
+  "max_evidence_items": 60,
+  "include_heuristic": false
+}
+```
+* **Response Schema**:
+```json
+{
+  "target_entity_id": "func:snap_1:auth_service.py:authenticate_user",
+  "snapshot_id": "snap_1",
+  "repository_id": "repo_1",
+  "retrieval_request_id": "req-evidence-001",
+  "question": "How does this function authenticate requests and what tests verify it?",
+  "summary": "The authenticate_user function verifies JWT bearer tokens against user credentials.",
+  "claims": [
+    {
+      "claim_text": "Implements REQ-AUTH-001 with verified human review.",
+      "cited_evidence_ids": ["ev-2"],
+      "grounding_status": "grounded",
+      "validation_notes": []
+    },
+    {
+      "claim_text": "Exercised directly by unit test test_authenticate_valid_token.",
+      "cited_evidence_ids": ["ev-3"],
+      "grounding_status": "grounded",
+      "validation_notes": []
+    }
+  ],
+  "unsupported_notes": null,
+  "model_used": "openai:gpt-4o",
+  "provider_used": "openai",
+  "total_citations": 2,
+  "grounded_claims_count": 2,
+  "flagged_claims_count": 0,
+  "created_at": "2026-11-10T15:00:00Z"
+}
+```
+* **Status Codes**:
+  - `200 OK`: Grounded explanation generated and citations verified.
+  - `400 Bad Request`: No provider configured or snapshot not completed.
+  - `401 Unauthorized`: Provider rejected API key.
+  - `404 Not Found`: Target entity or snapshot does not exist.
+  - `429 Too Many Requests`: Provider rate limit exceeded.
+  - `502 Bad Gateway`: Provider returned malformed output.
+  - `504 Gateway Timeout`: Provider request timed out.
+
+---
+
+## 9. Centralized Error Responses
 
 All error responses return a uniform schema with no credential leakage:
 
@@ -1460,7 +1560,7 @@ All error responses return a uniform schema with no credential leakage:
 
 ---
 
-## 9. Frontend Static Asset Serving
+## 10. Frontend Static Asset Serving
 
 The FastAPI application mounts the `public/` directory at `/` with `html=True` as a fallback static mount, mounted strictly after the `/api/v1` routes and Swagger docs endpoints.
 
