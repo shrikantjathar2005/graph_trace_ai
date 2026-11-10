@@ -598,9 +598,14 @@ print(f"Ranked Evidence Items: {len(bundle.items)}")
 print(f"Retrieval Duration: {bundle.statistics.retrieval_duration_ms:.2f} ms")
 ```
 
-### 14.3 Priority Ranking & Invariant Validation
-* **`EvidenceRanker`**: Items are ordered by an 11-tier monotonic priority (`rank = 1..N`), prioritizing authoritative target entity facts, verified requirements, and verified test cases ahead of transitive propagation or heuristic links.
-* **`EvidenceValidator`**: Enforces strict snapshot isolation, verifies relationship endpoints against known entities, validates source slice bounds against file limits and verifies SHA-256 digests, ensures rejected mappings are completely omitted, and quantifies missing dimensions in `bundle.missing_evidence`.
+### 14.3 Priority Ranking, Dependency-Aware Truncation & Validation
+* **Semantic Taxonomy**: Gathered facts are strictly categorized across 13 `EvidenceType` values without conflating epistemic certainty (`EvidenceCertainty`), relationship resolution status (`deterministic`/`heuristic`/`unresolved`), and human verification status (`EvidenceVerificationStatus`).
+* **`EvidenceRanker`**: Items are ordered by an 11-tier monotonic priority (`rank = 1..N`) with deterministic tie-breaking via `(tier, sub_tier, primary_tie_breaker, item.id)`. Ranking reflects architectural directness, verification provenance, and graph proximity without claiming semantic relevance or probability of correctness.
+* **Dependency-Aware Truncation**: When `max_evidence_items` truncates the collection, post-ranking synchronization ensures that:
+  - All retained relationships in `dependency_relationships` have both `source_id` and `target_id` retained in `code_entities`.
+  - All intermediate path entities for retained change impact or requirement items are retained in `code_entities`.
+  - Sub-collections (`requirements`, `tests`, `dependency_relationships`) remain synchronized with retained items.
+* **`EvidenceValidator`**: Enforces strict snapshot isolation, verifies relationship endpoints against known entities, validates intermediate path entities, validates source slice bounds against file limits, verifies 64-character SHA-256 digests, ensures rejected mappings are completely omitted, and quantifies missing dimensions in `bundle.missing_evidence`.
 
 ### 14.4 REST Endpoint Usage
 ```bash

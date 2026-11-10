@@ -2,14 +2,51 @@
 
 ## Project Status
 
-Current Milestone: M3.1 — Deterministic Evidence Retrieval Engine  
-Status: Completed (322 tests collected, 322 passed, 0 skipped, 0 failures, 0 warnings)  
+Current Milestone: M3.1 — Deterministic Evidence Retrieval Engine (Audited & Verified)  
+Status: Completed (332 tests collected, 332 passed, 0 skipped, 0 failures, 0 warnings)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 10 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 025 — Milestone 3.1 Post-Implementation Correctness Audit
+Date: 10 November 2026  
+Status: Completed  
+Objective:
+Audit the completed deterministic Evidence Retrieval Engine (commit `72b61ce`) across evidence completeness, provenance, snapshot isolation, retrieval bounds, ranking determinism, dependency-aware truncation invariants, and frontend client contracts prior to introducing local open-weight LLMs.
+
+Audit Findings & Enhancements:
+1. Reconciled Evidence Taxonomy Count:
+   - Corrected documentation and docstring discrepancies: confirmed exactly **13 discrete enum members** in `EvidenceType` (`TARGET_ENTITY`, `DIRECT_DEPENDENCY`, `CALLER`, `RELATED_CLASS`, `REQUIREMENT_VERIFIED`, `REQUIREMENT_PROPOSED`, `REQUIREMENT_TRANSITIVE`, `TEST_DIRECT_VERIFIED`, `TEST_DIRECT_PROPOSED`, `TEST_TRANSITIVE`, `IMPACT_DIRECT`, `IMPACT_TRANSITIVE`, `SOURCE_EXCERPT`).
+   - Cleanly separated evidence certainty (`EvidenceCertainty`), relationship resolution status (`deterministic`/`heuristic`/`unresolved`), human verification status (`EvidenceVerificationStatus`), and static test association from runtime execution.
+2. Dependency-Aware Truncation & Graph Invariant Preservation:
+   - Fixed naive item truncation in `EvidenceRetriever`: when `max_evidence_items` truncates the unified items list, post-ranking synchronization ensures that:
+     - Retained relationships in `bundle.dependency_relationships` have both `source_id` and `target_id` present in `bundle.code_entities` (eliminating dangling references).
+     - Retained change impact items and requirements preserve all intermediate path entities in `bundle.code_entities`.
+     - Sub-collections (`requirements`, `tests`, `dependency_relationships`, `source_excerpts`) remain strictly aligned with ranked items.
+     - `bundle.is_truncated` and detailed `bundle.truncation_reasons` accurately account for retained items and tier caps.
+3. Query-Level Retrieval Bounds & Graph Protection:
+   - Enhanced `GraphReader.find_outgoing_dependencies` and `find_incoming_callers` to accept `limit: Optional[int] = None`, appending Cypher `LIMIT $limit` to prevent high-cardinality symbol fan-out before Python ranking.
+   - Projected `coalesce(r.relationship_nature, 'deterministic')` and `coalesce(r.resolution_status, 'deterministic')` in Cypher queries, populating `DependencyEdge` and `CallerNode`.
+4. Heuristic & Unresolved Relationship Handling:
+   - Default retrieval strictly excludes heuristic relationships across dependencies, callers, requirements, and test associations.
+   - Tagged unresolved references with `certainty = EvidenceCertainty.UNRESOLVED` and prevented them from being treated as valid traversable dependencies.
+   - Added `include_heuristic: bool` to `EvidenceBundle` schema to record requested provenance configuration.
+5. Deterministic Ranking & Tie-Breaking:
+   - Updated `EvidenceRanker` to employ strict 4-element tie-breaking tuples `(tier, sub_tier, primary_tie_breaker, item.id)`, guaranteeing 100% stable, repeatable ranking independent of database iteration order.
+   - Clarified in documentation that ranking reflects architectural directness, verification provenance, and graph proximity without claiming semantic relevance or probability of correctness.
+6. Validation Invariant Hardening:
+   - Hardened `EvidenceValidator` to verify 64-character hexadecimal SHA-256 digests on source excerpts, validate relationship endpoint existence in `code_entities`, ensure intermediate path entity presence, and verify snapshot boundaries.
+7. Schema Re-exports & Frontend API Contract:
+   - Re-exported `EvidenceRetrievalRequest` in `src/api/schemas/request.py` and `EvidenceBundle` in `src/api/schemas/response.py`.
+   - Confirmed `public/api.js` provides `window.GraphTraceAPI.retrieveEvidence(payload)`, and documented that a dedicated UI visual evidence explorer page/modal is scheduled for Milestone 3.2.
+8. Comprehensive Verification:
+   - Added 8 audit unit tests in `tests/unit/test_evidence.py` and 2 live Neo4j integration tests in `tests/integration/test_evidence_live_integration.py`.
+   - Executed full test suite: **332 passed out of 332 tests** (0 failed, 0 skipped, 0 warnings).
+
+---
 
 ### Entry 024 — Milestone 3.1 Deterministic Evidence Retrieval Engine
 Date: 10 November 2026  

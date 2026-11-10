@@ -9,6 +9,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-11-10
+
+### Fixed & Enhanced
+- **Milestone 3.1: Post-Implementation Correctness Audit**:
+  - `src/evidence/models.py`:
+    - Reconciled evidence taxonomy documentation and docstrings: confirmed all **13 discrete members** in `EvidenceType` (`TARGET_ENTITY`, `DIRECT_DEPENDENCY`, `CALLER`, `RELATED_CLASS`, `REQUIREMENT_VERIFIED`, `REQUIREMENT_PROPOSED`, `REQUIREMENT_TRANSITIVE`, `TEST_DIRECT_VERIFIED`, `TEST_DIRECT_PROPOSED`, `TEST_TRANSITIVE`, `IMPACT_DIRECT`, `IMPACT_TRANSITIVE`, `SOURCE_EXCERPT`).
+    - Added `include_heuristic: bool` field to `EvidenceBundle` to capture requested evidence certainty bounds.
+  - `src/evidence/evidence_retriever.py`:
+    - Implemented **dependency-aware truncation**: post-ranking synchronization filters `requirements`, `tests`, `dependency_relationships`, and `source_excerpts` to match retained ranked items; builds `retained_code_entities` ensuring that endpoints of all retained relationships and intermediate entities on all retained paths are strictly preserved in `bundle.code_entities`.
+    - Applied Cypher query-level bounds: `limit=request.max_evidence_items` passed to `find_outgoing_dependencies` and `find_incoming_callers`.
+    - Tagged unresolved references with `EvidenceCertainty.UNRESOLVED` and excluded them from traversable dependencies.
+    - Resolved and stored intermediate path entities for change impact and requirements into `code_entities_map` with role `"intermediate"`.
+  - `src/evidence/evidence_ranker.py`:
+    - Hardened deterministic tie-breaking: `_get_tier` returns a 4-element strictly unique tuple `(tier, sub_tier, primary_tie_breaker, item.id)`, guaranteeing 100% deterministic, repeatable ordering independent of database iteration order.
+    - Documented that ranking reflects architectural directness, verification provenance, and graph proximity without claiming semantic relevance or probability of correctness.
+    - Updated `truncation_reasons` to report exact item and tier counts.
+  - `src/evidence/evidence_validator.py`:
+    - Enforced 64-character hexadecimal format for source excerpt SHA-256 integrity digests.
+    - Enforced relationship endpoint existence in `code_entities` and validated intermediate path entity presence.
+  - `src/graph/models.py` & `src/graph/queries.py` & `src/graph/graph_reader.py`:
+    - Added `relationship_nature` and `resolution_status` fields to `CallerNode` and `DependencyEdge`.
+    - Updated `FIND_OUTGOING_DEPENDENCIES` and `FIND_INCOMING_CALLERS` to project `coalesce(r.relationship_nature, 'deterministic')` and `coalesce(r.resolution_status, 'deterministic')`, accepting optional `limit: Optional[int] = None`.
+  - `src/api/schemas/`:
+    - Re-exported `EvidenceRetrievalRequest` in `src/api/schemas/request.py` and `EvidenceBundle` in `src/api/schemas/response.py`.
+  - `public/api.js`:
+    - Documented client API method `window.GraphTraceAPI.retrieveEvidence(payload)` and clarified that the dedicated visual UI explorer view is scheduled for Milestone 3.2.
+  - `tests/`:
+    - Expanded unit test suite `tests/unit/test_evidence.py` to 17 tests (added taxonomy count, ranking stability, dependency-aware truncation, reader limit passing, heuristic handling, SHA-256 hex validation, and validator invariant tests).
+    - Expanded live integration test suite `tests/integration/test_evidence_live_integration.py` to 5 tests (added live truncation integrity and live heuristic flag verification).
+    - Total test suite expanded to **332 passing tests** (263 unit tests + 69 integration tests, 0 failures, 0 skipped, 0 warnings).
+
 ## [0.12.0] - 2026-11-10
 
 ### Added

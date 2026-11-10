@@ -14,7 +14,22 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class EvidenceType(str, Enum):
     """
-    Semantic category of retrieved software knowledge evidence.
+    Semantic category of retrieved software knowledge evidence (13 distinct types).
+
+    Taxonomy:
+        - TARGET_ENTITY: The focal code symbol (Function, Method, Class, etc.) requested.
+        - DIRECT_DEPENDENCY: Outgoing direct AST dependency (CALLS, IMPORTS, EXTENDS).
+        - CALLER: Incoming direct caller invoking the target component.
+        - RELATED_CLASS: Enclosing or related class/interface structure.
+        - REQUIREMENT_VERIFIED: Direct requirement implementation verified by human reviewer.
+        - REQUIREMENT_PROPOSED: Direct requirement implementation proposed, pending human review.
+        - REQUIREMENT_TRANSITIVE: Transitive requirement associated via dependency reachability.
+        - TEST_DIRECT_VERIFIED: Direct test case exercising target, verified by reviewer.
+        - TEST_DIRECT_PROPOSED: Direct test case exercising target, proposed by static call analysis.
+        - TEST_TRANSITIVE: Test case transitively associated via upstream callers in call graph.
+        - IMPACT_DIRECT: Direct dependent component in change blast radius (depth 1).
+        - IMPACT_TRANSITIVE: Transitive dependent component in change blast radius (depth >= 2).
+        - SOURCE_EXCERPT: Cryptographically verified persistent source code excerpt.
     """
     TARGET_ENTITY = "target_entity"
     DIRECT_DEPENDENCY = "direct_dependency"
@@ -243,6 +258,7 @@ class EvidenceBundle(BaseModel):
     statistics: EvidenceStatistics = Field(default_factory=EvidenceStatistics, description="Evidence item counts.")
     warnings: Tuple[str, ...] = Field(default_factory=tuple, description="Validation warnings.")
     missing_evidence: Tuple[str, ...] = Field(default_factory=tuple, description="Explicit record of missing dimensions.")
+    include_heuristic: bool = Field(False, description="Whether heuristic evidence was requested.")
     is_truncated: bool = Field(False, description="True if results were capped by evidence item limits.")
     truncation_reasons: Tuple[str, ...] = Field(default_factory=tuple, description="Reasons for truncation.")
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat(), description="ISO timestamp.")

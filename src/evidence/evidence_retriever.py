@@ -169,16 +169,32 @@ class EvidenceRetriever:
         )
 
         # 3. Retrieve Direct Dependencies (Outgoing CALLS, IMPORTS, EXTENDS)
-        outgoing_deps = self.graph_reader.find_outgoing_dependencies(target_id, snapshot_id)
+        outgoing_deps = self.graph_reader.find_outgoing_dependencies(
+            target_id, snapshot_id, limit=request.max_evidence_items
+        )
         for dep in outgoing_deps:
-            certainty = EvidenceCertainty.DETERMINISTIC
+            is_dep_heuristic = (
+                getattr(dep, "relationship_nature", "deterministic") in ("heuristic", "inferred")
+                or getattr(dep, "resolution_status", "deterministic") == "unresolved"
+            )
+            if is_dep_heuristic and not request.include_heuristic:
+                continue
+
+            if getattr(dep, "resolution_status", "deterministic") == "unresolved":
+                certainty = EvidenceCertainty.UNRESOLVED
+            elif getattr(dep, "relationship_nature", "deterministic") in ("heuristic", "inferred"):
+                certainty = EvidenceCertainty.HEURISTIC
+            else:
+                certainty = EvidenceCertainty.DETERMINISTIC
+
+            confidence_val = 1.0 if certainty == EvidenceCertainty.DETERMINISTIC else 0.5
             rel_ev = DependencyRelationshipEvidence(
                 id=dep.relationship_id,
                 source_id=target_id,
                 target_id=dep.target_id,
                 relationship_type=dep.relationship_type,
                 certainty=certainty,
-                confidence=1.0,
+                confidence=confidence_val,
                 call_line=dep.target_start_line,
             )
             rel_evidences.append(rel_ev)
@@ -222,7 +238,7 @@ class EvidenceRetriever:
                     relationship_type=dep.relationship_type,
                     verification_status=EvidenceVerificationStatus.NOT_APPLICABLE,
                     certainty=certainty,
-                    confidence=1.0,
+                    confidence=confidence_val,
                     explanation=f"Directly {dep.relationship_type.lower()} symbol '{callee_name}' ({dep.target_id}).",
                     rank=1,
                     metadata={"relationship_type": dep.relationship_type, "is_direct": True},
@@ -230,8 +246,24 @@ class EvidenceRetriever:
             )
 
         # 4. Retrieve Callers (Incoming CALLS)
-        callers = self.graph_reader.find_incoming_callers(target_id, snapshot_id)
+        callers = self.graph_reader.find_incoming_callers(
+            target_id, snapshot_id, limit=request.max_evidence_items
+        )
         for caller in callers:
+            is_caller_heuristic = (
+                getattr(caller, "relationship_nature", "deterministic") in ("heuristic", "inferred")
+                or getattr(caller, "resolution_status", "deterministic") == "unresolved"
+            )
+            if is_caller_heuristic and not request.include_heuristic:
+                continue
+
+            if getattr(caller, "resolution_status", "deterministic") == "unresolved":
+                caller_certainty = EvidenceCertainty.UNRESOLVED
+            elif is_caller_heuristic:
+                caller_certainty = EvidenceCertainty.HEURISTIC
+            else:
+                caller_certainty = EvidenceCertainty.DETERMINISTIC
+
             if caller.caller_id not in code_entities_map:
                 caller_ev = CodeEntityEvidence(
                     entity_id=caller.caller_id,
@@ -255,7 +287,7 @@ class EvidenceRetriever:
                     end_line=caller.caller_start_line,
                     relationship_type="CALLS",
                     verification_status=EvidenceVerificationStatus.NOT_APPLICABLE,
-                    certainty=EvidenceCertainty.DETERMINISTIC,
+                    certainty=caller_certainty,
                     confidence=caller.confidence,
                     explanation=f"Directly invoked by caller '{caller.caller_name}' ({caller.caller_file}:{caller.caller_start_line}).",
                     rank=1,
@@ -384,6 +416,32 @@ class EvidenceRetriever:
                         end_line=imp.end_line or 1,
                         role="impacted_direct",
                     )
+                for mid_id in imp.intermediate_entities:
+                    if mid_id not in code_entities_map:
+                        mid_ent = self.graph_reader.get_entity(mid_id)
+                        if mid_ent:
+                            code_entities_map[mid_id] = CodeEntityEvidence(
+                                entity_id=mid_ent.id,
+                                name=mid_ent.name,
+                                entity_type=getattr(mid_ent, "label", getattr(mid_ent, "type", "Symbol")),
+                                file_path=getattr(mid_ent, "file_path", "") or "",
+                                start_line=getattr(mid_ent, "start_line", 1) or 1,
+                                end_line=getattr(mid_ent, "end_line", 1) or 1,
+                                symbol_key=getattr(mid_ent, "symbol_key", None),
+                                docstring=getattr(mid_ent, "docstring", None),
+                                role="intermediate",
+                            )
+                        else:
+                            mid_name = mid_id.split(":")[-1] if ":" in mid_id else mid_id
+                            code_entities_map[mid_id] = CodeEntityEvidence(
+                                entity_id=mid_id,
+                                name=mid_name,
+                                entity_type="Symbol",
+                                file_path="",
+                                start_line=1,
+                                end_line=1,
+                                role="intermediate",
+                            )
                 raw_items.append(
                     EvidenceItem(
                         id=f"ev:impact:1:{imp.entity_id}",
@@ -414,6 +472,32 @@ class EvidenceRetriever:
                         end_line=imp.end_line or 1,
                         role="impacted_transitive",
                     )
+                for mid_id in imp.intermediate_entities:
+                    if mid_id not in code_entities_map:
+                        mid_ent = self.graph_reader.get_entity(mid_id)
+                        if mid_ent:
+                            code_entities_map[mid_id] = CodeEntityEvidence(
+                                entity_id=mid_ent.id,
+                                name=mid_ent.name,
+                                entity_type=getattr(mid_ent, "label", getattr(mid_ent, "type", "Symbol")),
+                                file_path=getattr(mid_ent, "file_path", "") or "",
+                                start_line=getattr(mid_ent, "start_line", 1) or 1,
+                                end_line=getattr(mid_ent, "end_line", 1) or 1,
+                                symbol_key=getattr(mid_ent, "symbol_key", None),
+                                docstring=getattr(mid_ent, "docstring", None),
+                                role="intermediate",
+                            )
+                        else:
+                            mid_name = mid_id.split(":")[-1] if ":" in mid_id else mid_id
+                            code_entities_map[mid_id] = CodeEntityEvidence(
+                                entity_id=mid_id,
+                                name=mid_name,
+                                entity_type="Symbol",
+                                file_path="",
+                                start_line=1,
+                                end_line=1,
+                                role="intermediate",
+                            )
                 raw_items.append(
                     EvidenceItem(
                         id=f"ev:impact:{imp.depth}:{imp.entity_id}",
@@ -580,19 +664,96 @@ class EvidenceRetriever:
             max_items=request.max_evidence_items,
         )
 
-        # 10. Validate Bundle Invariants
+        # 10. Dependency-Aware Sub-Collection Synchronization
+        # Keep sub-collections strictly aligned with retained ranked items to preserve provenance integrity
+        retained_req_ids = {
+            itm.source_entity_id
+            for itm in ranked_items
+            if itm.evidence_type in (
+                EvidenceType.REQUIREMENT_VERIFIED,
+                EvidenceType.REQUIREMENT_PROPOSED,
+                EvidenceType.REQUIREMENT_TRANSITIVE,
+            )
+        }
+        retained_requirements = [
+            r for r in req_evidences if r.requirement_id in retained_req_ids
+        ]
+
+        retained_test_ids = {
+            itm.source_entity_id
+            for itm in ranked_items
+            if itm.evidence_type in (
+                EvidenceType.TEST_DIRECT_VERIFIED,
+                EvidenceType.TEST_DIRECT_PROPOSED,
+                EvidenceType.TEST_TRANSITIVE,
+            )
+        }
+        retained_tests = [
+            t for t in test_evidences if t.test_entity_id in retained_test_ids
+        ]
+
+        retained_rel_ids = {
+            itm.id.replace("ev:dep:", "")
+            for itm in ranked_items
+            if itm.evidence_type == EvidenceType.DIRECT_DEPENDENCY
+        }
+        retained_relationships = [
+            r for r in rel_evidences if r.id in retained_rel_ids
+        ]
+
+        retained_src_entity_ids = {
+            itm.source_entity_id
+            for itm in ranked_items
+            if itm.evidence_type == EvidenceType.SOURCE_EXCERPT
+        }
+        retained_source_excerpts = [
+            s for s in source_excerpts if s.entity_id in retained_src_entity_ids
+        ]
+
+        # Retain target entity, endpoints of all retained relationships, and all endpoints & intermediates referenced in ranked items
+        retained_code_entity_ids: Set[str] = {target_evidence.entity_id}
+        for itm in ranked_items:
+            if itm.evidence_type in (
+                EvidenceType.TARGET_ENTITY,
+                EvidenceType.DIRECT_DEPENDENCY,
+                EvidenceType.CALLER,
+                EvidenceType.IMPACT_DIRECT,
+                EvidenceType.IMPACT_TRANSITIVE,
+                EvidenceType.RELATED_CLASS,
+            ):
+                if itm.source_entity_id and itm.source_entity_id in code_entities_map:
+                    retained_code_entity_ids.add(itm.source_entity_id)
+                if itm.target_entity_id and itm.target_entity_id in code_entities_map:
+                    retained_code_entity_ids.add(itm.target_entity_id)
+            for mid in itm.metadata.get("intermediate_entities", ()):
+                if mid in code_entities_map:
+                    retained_code_entity_ids.add(mid)
+
+        for rel in retained_relationships:
+            if rel.source_id in code_entities_map:
+                retained_code_entity_ids.add(rel.source_id)
+            if rel.target_id in code_entities_map:
+                retained_code_entity_ids.add(rel.target_id)
+
+        retained_code_entities = [
+            code_entities_map[eid]
+            for eid in code_entities_map
+            if eid in retained_code_entity_ids
+        ]
+
+        # 11. Validate Bundle Invariants Post-Truncation
         warnings, missing_evidence = self.validator.validate_bundle(
             snapshot_id=snapshot_id,
             target_entity=target_evidence,
-            requirements=req_evidences,
-            code_entities=list(code_entities_map.values()),
-            relationships=rel_evidences,
-            tests=test_evidences,
-            source_excerpts=source_excerpts,
+            requirements=retained_requirements,
+            code_entities=retained_code_entities,
+            relationships=retained_relationships,
+            tests=retained_tests,
+            source_excerpts=retained_source_excerpts,
             items=ranked_items,
         )
 
-        # 11. Compile Quantified Statistics
+        # 12. Compile Quantified Statistics
         duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
         det_cnt = sum(1 for itm in ranked_items if itm.certainty == EvidenceCertainty.DETERMINISTIC)
         hum_cnt = sum(1 for itm in ranked_items if itm.certainty == EvidenceCertainty.HUMAN_VERIFIED)
@@ -601,6 +762,7 @@ class EvidenceRetriever:
         tst_cnt = sum(1 for itm in ranked_items if "test" in itm.evidence_type.value)
         dep_cnt = sum(1 for itm in ranked_items if itm.evidence_type == EvidenceType.DIRECT_DEPENDENCY)
         imp_cnt = sum(1 for itm in ranked_items if "impact" in itm.evidence_type.value)
+        total_src_lines = sum(s.end_line - s.start_line + 1 for s in retained_source_excerpts)
 
         stats = EvidenceStatistics(
             total_items=len(ranked_items),
@@ -611,28 +773,29 @@ class EvidenceRetriever:
             tests_count=tst_cnt,
             dependencies_count=dep_cnt,
             impacted_count=imp_cnt,
-            source_excerpts_count=len(source_excerpts),
-            total_source_lines=total_source_lines,
+            source_excerpts_count=len(retained_source_excerpts),
+            total_source_lines=total_src_lines,
             retrieval_duration_ms=duration_ms,
         )
 
-        # 12. Assemble Final Immutable EvidenceBundle
+        # 13. Assemble Final Immutable EvidenceBundle
         return EvidenceBundle(
             request_id=request_id,
             repository_id=repository_id,
             snapshot_id=snapshot_id,
             target_entity_id=target_id,
             target_entity=target_evidence,
-            requirements=tuple(req_evidences),
-            code_entities=tuple(code_entities_map.values()),
-            dependency_relationships=tuple(rel_evidences),
+            requirements=tuple(retained_requirements),
+            code_entities=tuple(retained_code_entities),
+            dependency_relationships=tuple(retained_relationships),
             impact_summary=impact_summary,
-            tests=tuple(test_evidences),
-            source_excerpts=tuple(source_excerpts),
+            tests=tuple(retained_tests),
+            source_excerpts=tuple(retained_source_excerpts),
             items=tuple(ranked_items),
             statistics=stats,
             warnings=tuple(warnings),
             missing_evidence=tuple(missing_evidence),
+            include_heuristic=request.include_heuristic,
             is_truncated=is_truncated,
             truncation_reasons=tuple(truncation_reasons),
         )

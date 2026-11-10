@@ -151,7 +151,9 @@ RETURN tgt.id AS target_id,
        type(r) AS relationship_type,
        tgt.file_path AS target_file,
        tgt.start_line AS target_start_line,
-       r.id AS relationship_id
+       r.id AS relationship_id,
+       coalesce(r.relationship_nature, 'deterministic') AS relationship_nature,
+       coalesce(r.resolution_status, 'deterministic') AS resolution_status
 ORDER BY r.start_line ASC, coalesce(r.start_column, 0) ASC
 """
 
@@ -167,7 +169,9 @@ RETURN caller.id AS caller_id,
        r.start_line AS call_site_line,
        r.start_column AS call_site_column,
        r.id AS relationship_id,
-       r.confidence AS confidence
+       r.confidence AS confidence,
+       coalesce(r.relationship_nature, 'deterministic') AS relationship_nature,
+       coalesce(r.resolution_status, 'deterministic') AS resolution_status
 ORDER BY r.source_file ASC, r.start_line ASC, coalesce(r.start_column, 0) ASC
 """
 

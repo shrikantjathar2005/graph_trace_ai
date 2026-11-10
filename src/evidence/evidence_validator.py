@@ -74,6 +74,14 @@ class EvidenceValidator:
                 warnings.append(
                     f"Relationship '{rel.id}' endpoints cross snapshot boundaries (expected '{snapshot_id}')."
                 )
+            if rel.source_id not in known_entity_ids:
+                warnings.append(
+                    f"Relationship '{rel.id}' source endpoint '{rel.source_id}' is not in bundle code entities."
+                )
+            if rel.target_id not in known_entity_ids:
+                warnings.append(
+                    f"Relationship '{rel.id}' target endpoint '{rel.target_id}' is not in bundle code entities."
+                )
 
         # 4. Check requirements verification semantics
         has_verified_req = False
@@ -105,8 +113,14 @@ class EvidenceValidator:
         for src in source_excerpts:
             if target_entity and src.entity_id == target_entity.entity_id:
                 has_target_source = True
-            if not src.source_hash:
-                warnings.append(f"Source excerpt for '{src.file_path}' lacks SHA-256 integrity digest.")
+            if (
+                not src.source_hash
+                or len(src.source_hash) != 64
+                or not all(c in "0123456789abcdefABCDEF" for c in src.source_hash)
+            ):
+                warnings.append(
+                    f"Source excerpt for '{src.file_path}' has invalid SHA-256 integrity digest: '{src.source_hash}'."
+                )
             if src.start_line > src.end_line:
                 warnings.append(
                     f"Source excerpt for '{src.file_path}' has invalid line coordinates: {src.start_line} > {src.end_line}."
@@ -122,6 +136,27 @@ class EvidenceValidator:
                 if itm.verification_status != EvidenceVerificationStatus.VERIFIED:
                     warnings.append(
                         f"Evidence item '{itm.id}' classified as VERIFIED type but carries status '{itm.verification_status}'."
+                    )
+            # Verify intermediate entities on paths exist in code entities
+            for mid in itm.metadata.get("intermediate_entities", ()):
+                if mid not in known_entity_ids:
+                    warnings.append(
+                        f"Evidence item '{itm.id}' intermediate entity '{mid}' is missing from code entities."
+                    )
+            # Verify code entity endpoints for code-level evidence types
+            if itm.evidence_type in (
+                EvidenceType.DIRECT_DEPENDENCY,
+                EvidenceType.CALLER,
+                EvidenceType.IMPACT_DIRECT,
+                EvidenceType.IMPACT_TRANSITIVE,
+            ):
+                if itm.source_entity_id and itm.source_entity_id not in known_entity_ids:
+                    warnings.append(
+                        f"Evidence item '{itm.id}' source entity '{itm.source_entity_id}' is not in bundle code entities."
+                    )
+                if itm.target_entity_id and itm.target_entity_id not in known_entity_ids:
+                    warnings.append(
+                        f"Evidence item '{itm.id}' target entity '{itm.target_entity_id}' is not in bundle code entities."
                     )
 
         # 8. Explicit missing evidence identification

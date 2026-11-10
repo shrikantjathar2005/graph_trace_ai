@@ -242,9 +242,12 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
   - Serves as the authoritative, deterministic evidence-gathering layer bridging the software knowledge graph and future local LLM reasoning (Milestone 3.2+).
   - Collects, cross-references, validates, ranks, and serializes all relevant graph facts into an immutable, self-contained `EvidenceBundle`.
   - Strictly deterministic and verifiable: enforces zero LLM hallucinations by gathering only actual graph facts, AST relationships, human-verified requirement links, test associations, and persistent source excerpts.
+- **Evidence Taxonomy (`EvidenceType`)**:
+  - 13 distinct, mutually exclusive semantic evidence types: `TARGET_ENTITY`, `DIRECT_DEPENDENCY`, `CALLER`, `RELATED_CLASS`, `REQUIREMENT_VERIFIED`, `REQUIREMENT_PROPOSED`, `REQUIREMENT_TRANSITIVE`, `TEST_DIRECT_VERIFIED`, `TEST_DIRECT_PROPOSED`, `TEST_TRANSITIVE`, `IMPACT_DIRECT`, `IMPACT_TRANSITIVE`, and `SOURCE_EXCERPT`.
+  - Strict separation of concerns: separates evidence certainty (`EvidenceCertainty`), relationship resolution status (`deterministic`/`heuristic`/`unresolved`), human verification status (`EvidenceVerificationStatus`), and static test association from runtime execution.
 - **Architectural Components**:
-  - `EvidenceRetriever` (`src/evidence/evidence_retriever.py`): Orchestrates multi-source graph retrieval across `GraphReader`, `TraceabilityService`, `ImpactAnalyzer`, `TestIntelligenceService`, and `SourceStore`.
-  - `EvidenceRanker` (`src/evidence/evidence_ranker.py`): Ranks disparate evidence types into an auditable, monotonic 11-tier priority order (`rank = 1..N`) with configurable truncation limits:
+  - `EvidenceRetriever` (`src/evidence/evidence_retriever.py`): Orchestrates multi-source graph retrieval across `GraphReader`, `TraceabilityService`, `ImpactAnalyzer`, `TestIntelligenceService`, and `SourceStore`. Applies Cypher query-level bounds (`LIMIT $limit`) to prevent unbounded graph exploration. Implements dependency-aware truncation ensuring that whenever items are truncated by `max_evidence_items`, all retained relationships have valid endpoints in `code_entities`, all retained paths retain their intermediate entities in `code_entities`, and sub-collections (`requirements`, `tests`, `dependency_relationships`) remain synchronized with retained items.
+  - `EvidenceRanker` (`src/evidence/evidence_ranker.py`): Ranks disparate evidence items into an auditable, monotonic 11-tier priority order (`rank = 1..N`) with deterministic tie-breaking based on `(tier, sub_tier, primary_tie_breaker, item.id)`. The ranking reflects architectural directness, verification provenance, and graph proximity without claiming semantic relevance or probability of correctness.
     - Tier 1: Target Entity (`target_entity`)
     - Tier 2: Direct Verified Requirements (`requirement_verified`)
     - Tier 3: Direct Verified Tests (`test_direct_verified`)
@@ -259,11 +262,13 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
   - `EvidenceValidator` (`src/evidence/evidence_validator.py`): Performs pre-flight and post-assembly invariant verification:
     - Target entity existence and snapshot match.
     - Snapshot ID consistency across all evidence items (rejects cross-snapshot contamination).
-    - Source excerpt coordinate bounds and cryptographic SHA-256 integrity verification.
+    - Valid relationship endpoints and intermediate path entity completeness in `code_entities`.
+    - Source excerpt coordinate bounds and cryptographic 64-character SHA-256 integrity verification.
     - Verification status consistency (guarantees `REJECTED` links are excluded from active evidence).
     - Missing evidence dimension reporting (explicitly records unmapped requirements, missing tests, or unretrieved source).
-- **REST API Route**:
+- **REST API Route & Frontend Client**:
   - `POST /api/v1/evidence/retrieve`: Accepts `EvidenceRetrievalRequest` and returns fully validated `EvidenceBundle`.
+  - Frontend Client: `public/api.js` exposes `window.GraphTraceAPI.retrieveEvidence(payload)`; dedicated visual evidence explorer page/modal scheduled for Milestone 3.2.
 
 ### 2.12 Integration Layer (`src/integrations`)
 - Encapsulates third-party infrastructure:

@@ -1248,8 +1248,24 @@ Retrieves an immutable, verified, multi-dimensional `EvidenceBundle` connecting 
   - `422 Unprocessable Content`: Request parameters violated validation bounds.
   - `500 Internal Server Error`: Unexpected retrieval error.
 
+#### Semantic Evidence Taxonomy (`EvidenceType`)
+Classifies gathered facts into **13 discrete evidence types**:
+1. `target_entity`: The focal code component being analyzed.
+2. `direct_dependency`: Outgoing AST calls, imports, or extensions.
+3. `caller`: Incoming direct callers invoking the target.
+4. `related_class`: Class containment or class hierarchy context.
+5. `requirement_verified`: Direct human-verified requirement implementation link.
+6. `requirement_proposed`: Direct proposed requirement implementation link.
+7. `requirement_transitive`: Transitively associated requirement via dependency hops.
+8. `test_direct_verified`: Direct human-verified test exercising the target.
+9. `test_direct_proposed`: Direct static test calling the target (pending verification).
+10. `test_transitive`: Test transitively associated via upstream callers.
+11. `impact_direct`: Direct dependent entity in change blast radius (depth 1).
+12. `impact_transitive`: Transitive dependent entity in change blast radius (depth $\ge 2$).
+13. `source_excerpt`: Cryptographically verified persistent source code excerpt.
+
 #### Monotonic 11-Tier Ranking Hierarchy
-All gathered evidence items are deterministically sorted by `EvidenceRanker`:
+All gathered evidence items are deterministically sorted by `EvidenceRanker` using stable 4-element tie-breaking `(tier, sub_tier, primary_tie_breaker, item.id)`. Ranking reflects architectural directness, verification provenance, and graph proximity without claiming semantic relevance or probability of correctness:
 1. **Tier 1 (`target_entity`)**: Target entity declaration and coordinates.
 2. **Tier 2 (`requirement_verified`)**: Direct human-verified software requirements.
 3. **Tier 3 (`test_direct_verified`)**: Direct human-verified test cases.
@@ -1261,6 +1277,17 @@ All gathered evidence items are deterministically sorted by `EvidenceRanker`:
 9. **Tier 9 (`test_transitive`, `requirement_transitive`)**: Transitively associated tests (upstream callers) and requirements.
 10. **Tier 10 (`source_excerpt`)**: Cryptographically verified persistent source code excerpts.
 11. **Tier 11 (Heuristic / Inferred)**: Inferred mappings (omitted by default unless `include_heuristic=True`).
+
+#### Dependency-Aware Truncation & Integrity Invariants
+- Whenever total items exceed `max_evidence_items`, post-ranking synchronization ensures:
+  - Every relationship retained in `dependency_relationships` has both `source_id` and `target_id` present in `code_entities`.
+  - Every retained impact path has all its intermediate entities present in `code_entities`.
+  - Sub-collections (`requirements`, `tests`, `dependency_relationships`, `source_excerpts`) contain only items that survived ranking truncation.
+  - The returned bundle explicitly indicates `is_truncated: true` and includes detailed `truncation_reasons`.
+
+#### Frontend Client Integration
+- `public/api.js` provides `window.GraphTraceAPI.retrieveEvidence(payload)` for executing evidence retrieval calls from the browser.
+- A dedicated visual evidence explorer page/modal is slated for Milestone 3.2 alongside local LLM explanation generation.
 
 #### Example Request
 ```json

@@ -4,6 +4,7 @@ Request DTO schemas and query parameter models for GraphTrace AI REST APIs.
 
 from typing import List, Optional
 from pydantic import BaseModel, ConfigDict, Field
+from src.evidence.models import EvidenceRetrievalRequest
 from src.traversal.models import TraversalDirection
 
 

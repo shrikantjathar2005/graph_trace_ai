@@ -240,3 +240,68 @@ def test_evidence_retrieval_non_existent_snapshot_returns_404(live_client, uploa
     )
     assert resp.status_code == 404
     assert "not found" in resp.json()["detail"].lower()
+
+
+def test_evidence_retrieval_live_truncation_integrity(live_client, uploaded_evidence_repo):
+    """
+    Live Neo4j audit test: verify small max_evidence_items produces a consistent,
+    dependency-aware bundle with no dangling endpoints and accurate truncation reasons.
+    """
+    target_id = uploaded_evidence_repo["target_entity_id"]
+    snapshot_id = uploaded_evidence_repo["snapshot_id"]
+    repo_id = uploaded_evidence_repo["repository_id"]
+
+    req_payload = {
+        "target_entity_id": target_id,
+        "snapshot_id": snapshot_id,
+        "repository_id": repo_id,
+        "include_heuristic": False,
+        "include_source_excerpts": True,
+        "max_evidence_items": 2,
+    }
+
+    resp = live_client.post("/api/v1/evidence/retrieve", json=req_payload)
+    assert resp.status_code == 200, f"Evidence retrieval failed: {resp.text}"
+    bundle = resp.json()
+
+    assert bundle["is_truncated"] is True
+    assert len(bundle["items"]) == 2
+    assert len(bundle["truncation_reasons"]) >= 1
+    assert any("max_evidence_items=2" in r for r in bundle["truncation_reasons"])
+    assert bundle["include_heuristic"] is False
+
+    # Check endpoints invariant on live database bundle
+    known_ce_ids = {ce["entity_id"] for ce in bundle["code_entities"]}
+    for rel in bundle["dependency_relationships"]:
+        assert rel["source_id"] in known_ce_ids, f"Dangling source {rel['source_id']}"
+        assert rel["target_id"] in known_ce_ids, f"Dangling target {rel['target_id']}"
+
+    # Retained subcollections must not exceed retained items
+    retained_item_source_ids = {it["source_entity_id"] for it in bundle["items"]}
+    for req in bundle["requirements"]:
+        assert req["requirement_id"] in retained_item_source_ids
+    for test in bundle["tests"]:
+        assert test["test_entity_id"] in retained_item_source_ids
+
+
+def test_evidence_retrieval_live_heuristic_flag(live_client, uploaded_evidence_repo):
+    """
+    Live Neo4j audit test: verify include_heuristic flag propagation in response bundle.
+    """
+    target_id = uploaded_evidence_repo["target_entity_id"]
+    snapshot_id = uploaded_evidence_repo["snapshot_id"]
+    repo_id = uploaded_evidence_repo["repository_id"]
+
+    req_payload = {
+        "target_entity_id": target_id,
+        "snapshot_id": snapshot_id,
+        "repository_id": repo_id,
+        "include_heuristic": True,
+        "max_evidence_items": 10,
+    }
+
+    resp = live_client.post("/api/v1/evidence/retrieve", json=req_payload)
+    assert resp.status_code == 200, f"Evidence retrieval failed: {resp.text}"
+    bundle = resp.json()
+
+    assert bundle["include_heuristic"] is True

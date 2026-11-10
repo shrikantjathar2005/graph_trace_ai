@@ -310,10 +310,12 @@ Object-oriented inheritance trees are traversed symmetrically via `EXTENDS` edge
 The **Deterministic Evidence Retrieval Engine** (`src/evidence/`) reuses existing Neo4j node labels, relationship types, and constraints with **zero schema modifications or migrations**:
 
 - **Target and Related Code Entities**: Fetched from existing `:Function`, `:Method`, `:Class`, and `:SourceFile` nodes via `GraphReader.get_entity()`.
-- **AST Dependencies & Call Sites**: Read directly from existing `:CALLS`, `:IMPORTS`, and `:EXTENDS` edges via `GraphReader.find_outgoing_dependencies()` and `find_incoming_callers()`.
+- **AST Dependencies & Call Sites**: Read directly from existing `:CALLS`, `:IMPORTS`, and `:EXTENDS` edges via `GraphReader.find_outgoing_dependencies()` and `find_incoming_callers()`. Queries project relationship properties `coalesce(r.relationship_nature, 'deterministic')` and `coalesce(r.resolution_status, 'deterministic')`, applying explicit query-level bounds (`LIMIT $limit`) to prevent unbounded graph exploration.
 - **Requirements Traceability**: Read directly from existing `:Requirement` nodes and `[:IMPLEMENTS]` relationships via `TraceabilityService.get_reverse_traceability()`, isolating verified from proposed links and rejecting `REJECTED` mappings.
 - **Change Impact Blast Radius**: Computed on the fly across existing dependency edges via `ImpactAnalyzer.analyze_impact()`.
 - **Test Intelligence**: Read directly from existing `:TestCase` nodes and `[:TESTS]` relationships via `TestIntelligenceService.get_entity_tests()`.
 - **Source Code Verification**: Reuses persistent disk-backed `SourceStore` and cryptographic SHA-256 digests.
+- **13-Type Semantic Taxonomy**: Classifies all retrieved facts into 13 discrete types (`TARGET_ENTITY`, `DIRECT_DEPENDENCY`, `CALLER`, `RELATED_CLASS`, `REQUIREMENT_VERIFIED`, `REQUIREMENT_PROPOSED`, `REQUIREMENT_TRANSITIVE`, `TEST_DIRECT_VERIFIED`, `TEST_DIRECT_PROPOSED`, `TEST_TRANSITIVE`, `IMPACT_DIRECT`, `IMPACT_TRANSITIVE`, `SOURCE_EXCERPT`).
+- **Dependency-Aware Truncation Invariants**: Enforces that all retained relationship endpoints and intermediate path entities exist within `code_entities`.
 
 Because the evidence layer reads exclusively from completed snapshots (`status: 'completed'`) across existing indexes and constraints, query execution achieves sub-millisecond retrieval overhead without creating synthetic graph nodes or intermediate mutation locks.

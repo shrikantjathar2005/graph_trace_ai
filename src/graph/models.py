@@ -130,6 +130,8 @@ class CallerNode(BaseModel):
     call_site_column: Optional[int] = None
     relationship_id: str
     confidence: float
+    relationship_nature: str = "deterministic"
+    resolution_status: str = "deterministic"
 
 
 class DependencyEdge(BaseModel):
@@ -145,6 +147,8 @@ class DependencyEdge(BaseModel):
     target_file: Optional[str] = None
     target_start_line: Optional[int] = None
     relationship_id: str
+    relationship_nature: str = "deterministic"
+    resolution_status: str = "deterministic"
 
 
 class GraphMetrics(BaseModel):

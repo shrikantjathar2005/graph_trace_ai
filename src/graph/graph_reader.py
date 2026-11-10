@@ -104,14 +104,18 @@ class GraphReader:
             for rec in records
         ]
 
-    def find_outgoing_dependencies(self, entity_id: str, snapshot_id: str) -> List[DependencyEdge]:
+    def find_outgoing_dependencies(
+        self, entity_id: str, snapshot_id: str, limit: Optional[int] = None
+    ) -> List[DependencyEdge]:
         """
         Find outgoing dependency relationships originating from an entity in a snapshot.
         """
-        records = self.repository.execute_read(
-            queries.FIND_OUTGOING_DEPENDENCIES,
-            {"entity_id": entity_id, "snapshot_id": snapshot_id},
-        )
+        params: Dict[str, Any] = {"entity_id": entity_id, "snapshot_id": snapshot_id}
+        query = queries.FIND_OUTGOING_DEPENDENCIES
+        if limit is not None:
+            query = f"{query.strip()}\nLIMIT $limit\n"
+            params["limit"] = int(limit)
+        records = self.repository.execute_read(query, params)
         return [
             DependencyEdge(
                 target_id=rec["target_id"],
@@ -121,18 +125,24 @@ class GraphReader:
                 target_file=rec.get("target_file"),
                 target_start_line=rec.get("target_start_line"),
                 relationship_id=rec["relationship_id"],
+                relationship_nature=rec.get("relationship_nature", "deterministic"),
+                resolution_status=rec.get("resolution_status", "deterministic"),
             )
             for rec in records
         ]
 
-    def find_incoming_callers(self, entity_id: str, snapshot_id: str) -> List[CallerNode]:
+    def find_incoming_callers(
+        self, entity_id: str, snapshot_id: str, limit: Optional[int] = None
+    ) -> List[CallerNode]:
         """
         Find incoming callers for a function or method in a snapshot.
         """
-        records = self.repository.execute_read(
-            queries.FIND_INCOMING_CALLERS,
-            {"entity_id": entity_id, "snapshot_id": snapshot_id},
-        )
+        params: Dict[str, Any] = {"entity_id": entity_id, "snapshot_id": snapshot_id}
+        query = queries.FIND_INCOMING_CALLERS
+        if limit is not None:
+            query = f"{query.strip()}\nLIMIT $limit\n"
+            params["limit"] = int(limit)
+        records = self.repository.execute_read(query, params)
         return [
             CallerNode(
                 caller_id=rec["caller_id"],
@@ -144,6 +154,8 @@ class GraphReader:
                 call_site_column=rec.get("call_site_column"),
                 relationship_id=rec["relationship_id"],
                 confidence=float(rec.get("confidence", 1.0)),
+                relationship_nature=rec.get("relationship_nature", "deterministic"),
+                resolution_status=rec.get("resolution_status", "deterministic"),
             )
             for rec in records
         ]

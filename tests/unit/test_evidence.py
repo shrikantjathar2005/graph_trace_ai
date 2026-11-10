@@ -705,3 +705,350 @@ class TestEvidenceRetriever:
         assert any("ID prefix does not match" in w for w in warnings)
         assert any("No software requirements" in m for m in missing)
         assert any("No automated test cases" in m for m in missing)
+
+    def test_evidence_taxonomy_count_and_members(self):
+        """Audit test: verify exact enum count is 13 and all expected members exist."""
+        assert len(EvidenceType) == 13
+        expected_members = {
+            "target_entity",
+            "direct_dependency",
+            "caller",
+            "related_class",
+            "requirement_verified",
+            "requirement_proposed",
+            "requirement_transitive",
+            "test_direct_verified",
+            "test_direct_proposed",
+            "test_transitive",
+            "impact_direct",
+            "impact_transitive",
+            "source_excerpt",
+        }
+        actual_members = {m.value for m in EvidenceType}
+        assert actual_members == expected_members
+
+    def test_deterministic_ranking_tie_breaker_stability(self):
+        """Audit test: verify ranking is 100% stable and independent of input ordering."""
+        import random
+        ranker = EvidenceRanker()
+        items = [
+            EvidenceItem(
+                id=f"ev:item:{i:02d}",
+                evidence_type=EvidenceType.DIRECT_DEPENDENCY,
+                source_entity_id="func:snap1:src/auth.py:login",
+                target_entity_id=f"func:snap1:src/callee_{i}.py:run",
+                explanation=f"Dependency {i}",
+                rank=1,
+            )
+            for i in range(15)
+        ]
+
+        # Rank original
+        ranked_original, _, _ = ranker.rank_items(list(items), max_items=10)
+
+        # Shuffle and rank 5 times, ensure output order is identical each time
+        for seed in [42, 1337, 2026, 9999, 123]:
+            shuffled = list(items)
+            random.Random(seed).shuffle(shuffled)
+            ranked_shuffled, _, _ = ranker.rank_items(shuffled, max_items=10)
+            assert [it.id for it in ranked_shuffled] == [it.id for it in ranked_original]
+            assert [it.rank for it in ranked_shuffled] == list(range(1, 11))
+
+    def test_dependency_aware_truncation_preserves_endpoints_and_paths(
+        self, mock_repo, mock_reader, mock_traceability, mock_testing, mock_impact, mock_source_store
+    ):
+        """
+        Audit test: verify dependency-aware truncation at small limits.
+        Retained relationships must have both source and target in code_entities.
+        Retained impact paths must have all intermediate entities in code_entities.
+        Sub-collections (requirements, tests, relationships) must match retained items.
+        """
+        retriever = EvidenceRetriever(
+            repository=mock_repo,
+            graph_reader=mock_reader,
+            source_store=mock_source_store,
+            impact_analyzer=mock_impact,
+            traceability_service=mock_traceability,
+            test_intelligence_service=mock_testing,
+        )
+
+        trans_imp = ImpactedEntity(
+            entity_id="func:snap1:src/api.py:handle_request",
+            name="handle_request",
+            type="Function",
+            file_path="src/api.py",
+            start_line=5,
+            end_line=20,
+            depth=2,
+            category=ImpactCategory.TRANSITIVE,
+            representative_path=["func:snap1:src/auth.py:login", "func:snap1:src/db.py:find_user", "func:snap1:src/api.py:handle_request"],
+            intermediate_entities=["func:snap1:src/db.py:find_user"],
+        )
+        mock_impact.analyze_impact.return_value = ImpactAnalysisResult(
+            target_entity_id="func:snap1:src/auth.py:login",
+            target_name="login",
+            target_type="Function",
+            snapshot_id="snap1",
+            max_depth_requested=3,
+            max_depth_reached=2,
+            total_impacted=1,
+            direct_impact_count=0,
+            transitive_impact_count=1,
+            direct_entities=(),
+            transitive_entities=(trans_imp,),
+            all_entities=(trans_imp,),
+            intermediate_entities_resolved=(
+                TraversedEntity(
+                    id="func:snap1:src/db.py:find_user",
+                    name="find_user",
+                    label="Function",
+                    file_path="src/db.py",
+                    start_line=40,
+                    end_line=55,
+                    symbol_key="func:src/db.py:find_user",
+                ),
+            ),
+        )
+
+        # Request with small max_evidence_items = 2
+        req = EvidenceRetrievalRequest(
+            target_entity_id="func:snap1:src/auth.py:login",
+            snapshot_id="snap1",
+            max_evidence_items=2,
+            include_heuristic=False,
+        )
+        bundle = retriever.retrieve_evidence(req)
+
+        assert bundle.is_truncated is True
+        assert len(bundle.items) <= 2
+        assert any("truncated" in r or "capped" in r for r in bundle.truncation_reasons)
+
+        # Check endpoints invariant: every retained relationship must have both endpoints in code_entities
+        retained_ce_ids = {ce.entity_id for ce in bundle.code_entities}
+        for rel in bundle.dependency_relationships:
+            assert rel.source_id in retained_ce_ids
+            assert rel.target_id in retained_ce_ids
+
+        # If an impact item with intermediate entities is retained, its intermediate entities must be in code_entities
+        for it in bundle.items:
+            if it.evidence_type in (EvidenceType.IMPACT_DIRECT, EvidenceType.IMPACT_TRANSITIVE):
+                intermediates = it.metadata.get("intermediate_entities", [])
+                for inter in intermediates:
+                    assert inter in retained_ce_ids
+
+        # Sub-collections must synchronize with retained items
+        retained_item_ids = {it.id for it in bundle.items}
+        for r in bundle.requirements:
+            assert any(it.source_entity_id == r.requirement_id for it in bundle.items)
+        for t in bundle.tests:
+            assert any(it.source_entity_id == t.test_entity_id for it in bundle.items)
+
+    def test_retrieval_query_level_bounds_passed_to_graph_reader(
+        self, mock_repo, mock_reader, mock_traceability, mock_testing, mock_impact, mock_source_store
+    ):
+        """Audit test: verify reader dependency queries receive limit parameter."""
+        retriever = EvidenceRetriever(
+            repository=mock_repo,
+            graph_reader=mock_reader,
+            source_store=mock_source_store,
+            impact_analyzer=mock_impact,
+            traceability_service=mock_traceability,
+            test_intelligence_service=mock_testing,
+        )
+
+        req = EvidenceRetrievalRequest(
+            target_entity_id="func:snap1:src/auth.py:login",
+            snapshot_id="snap1",
+            max_evidence_items=15,
+            include_heuristic=False,
+        )
+        retriever.retrieve_evidence(req)
+
+        # Verify limit passed to reader
+        mock_reader.find_outgoing_dependencies.assert_called_with(
+            "func:snap1:src/auth.py:login",
+            "snap1",
+            limit=15,
+        )
+        mock_reader.find_incoming_callers.assert_called_with(
+            "func:snap1:src/auth.py:login",
+            "snap1",
+            limit=15,
+        )
+
+    def test_heuristic_inclusion_and_unresolved_reference_handling(
+        self, mock_repo, mock_reader, mock_traceability, mock_testing, mock_impact, mock_source_store
+    ):
+        """Audit test: verify heuristic inclusion and unresolved reference tag."""
+        # Add an unresolved outgoing dependency and a heuristic caller
+        mock_reader.find_outgoing_dependencies.return_value = [
+            DependencyEdge(
+                relationship_id="edge:1",
+                target_id="func:snap1:src/unknown.py:ext_lib",
+                target_name="ext_lib",
+                target_type="Function",
+                relationship_type="CALLS",
+                target_file="src/unknown.py",
+                target_start_line=100,
+                relationship_nature="unresolved",
+                resolution_status="unresolved",
+            )
+        ]
+        mock_reader.find_incoming_callers.return_value = [
+            CallerNode(
+                caller_id="func:snap1:src/heuri.py:guessed_caller",
+                caller_name="guessed_caller",
+                caller_type="Function",
+                caller_file="src/heuri.py",
+                caller_start_line=12,
+                call_site_line=15,
+                relationship_id="edge:2",
+                confidence=0.6,
+                relationship_nature="heuristic",
+                resolution_status="heuristic",
+            )
+        ]
+
+        retriever = EvidenceRetriever(
+            repository=mock_repo,
+            graph_reader=mock_reader,
+            source_store=mock_source_store,
+            impact_analyzer=mock_impact,
+            traceability_service=mock_traceability,
+            test_intelligence_service=mock_testing,
+        )
+
+        # When include_heuristic is False
+        req_no_h = EvidenceRetrievalRequest(
+            target_entity_id="func:snap1:src/auth.py:login",
+            snapshot_id="snap1",
+            include_heuristic=False,
+        )
+        bundle_no_h = retriever.retrieve_evidence(req_no_h)
+        assert bundle_no_h.include_heuristic is False
+        # Heuristic caller must NOT be present
+        assert not any(it.source_entity_id == "func:snap1:src/heuri.py:guessed_caller" for it in bundle_no_h.items)
+        # Unresolved dependency should NOT be traversable or in items
+        assert not any("ext_lib" in it.explanation for it in bundle_no_h.items)
+
+        # When include_heuristic is True
+        req_h = EvidenceRetrievalRequest(
+            target_entity_id="func:snap1:src/auth.py:login",
+            snapshot_id="snap1",
+            include_heuristic=True,
+        )
+        bundle_h = retriever.retrieve_evidence(req_h)
+        assert bundle_h.include_heuristic is True
+        # Heuristic caller should be present with HEURISTIC certainty
+        caller_item = next((it for it in bundle_h.items if it.source_entity_id == "func:snap1:src/heuri.py:guessed_caller"), None)
+        assert caller_item is not None
+        assert caller_item.certainty == EvidenceCertainty.HEURISTIC
+
+    def test_validator_enforces_sha256_hash_format(self):
+        """Audit test: validator must detect non-64-character or non-hex source excerpt hashes."""
+        validator = EvidenceValidator()
+        target = CodeEntityEvidence(
+            entity_id="func:snap1:src/auth.py:login",
+            name="login",
+            entity_type="Function",
+            file_path="src/auth.py",
+            start_line=1,
+            end_line=10,
+        )
+        invalid_excerpt = SourceExcerptEvidence(
+            entity_id="func:snap1:src/auth.py:login",
+            file_path="src/auth.py",
+            start_line=1,
+            end_line=10,
+            target_start_line=1,
+            target_end_line=10,
+            total_file_lines=50,
+            content="def login(): pass",
+            source_hash="not_a_valid_sha256_hash",
+        )
+
+        warnings, missing = validator.validate_bundle(
+            snapshot_id="snap1",
+            target_entity=target,
+            requirements=[],
+            code_entities=[target],
+            relationships=[],
+            tests=[],
+            source_excerpts=[invalid_excerpt],
+            items=[],
+        )
+        assert any("invalid SHA-256 integrity digest" in w for w in warnings)
+
+    def test_validator_catches_dangling_relationship_endpoints(self):
+        """Audit test: validator must warn if relationship endpoints are missing from known entities."""
+        validator = EvidenceValidator()
+        target = CodeEntityEvidence(
+            entity_id="func:snap1:src/auth.py:login",
+            name="login",
+            entity_type="Function",
+            file_path="src/auth.py",
+            start_line=1,
+            end_line=10,
+        )
+        dangling_rel = DependencyRelationshipEvidence(
+            id="rel:calls:1",
+            source_id="func:snap1:src/auth.py:login",
+            target_id="func:snap1:src/ghost.py:missing_entity",
+            relationship_type="CALLS",
+            is_heuristic=False,
+            confidence=1.0,
+        )
+
+        warnings, missing = validator.validate_bundle(
+            snapshot_id="snap1",
+            target_entity=target,
+            requirements=[],
+            code_entities=[target],  # ghost entity missing!
+            relationships=[dangling_rel],
+            tests=[],
+            source_excerpts=[],
+            items=[],
+        )
+        assert any("not in bundle code entities" in w for w in warnings)
+
+    def test_validator_catches_missing_intermediate_entities(self):
+        """Audit test: validator must warn if intermediate path entities are missing."""
+        validator = EvidenceValidator()
+        target = CodeEntityEvidence(
+            entity_id="func:snap1:src/auth.py:login",
+            name="login",
+            entity_type="Function",
+            file_path="src/auth.py",
+            start_line=1,
+            end_line=10,
+        )
+        impact_item = EvidenceItem(
+            id="ev:impact:func:snap1:src/api.py:handler",
+            evidence_type=EvidenceType.IMPACT_TRANSITIVE,
+            source_entity_id="func:snap1:src/auth.py:login",
+            target_entity_id="func:snap1:src/api.py:handler",
+            explanation="Transitive impact via find_user",
+            rank=1,
+            metadata={"intermediate_entities": ["func:snap1:src/db.py:find_user"]},
+        )
+        handler_entity = CodeEntityEvidence(
+            entity_id="func:snap1:src/api.py:handler",
+            name="handler",
+            entity_type="Function",
+            file_path="src/api.py",
+            start_line=1,
+            end_line=10,
+        )
+
+        warnings, missing = validator.validate_bundle(
+            snapshot_id="snap1",
+            target_entity=target,
+            requirements=[],
+            code_entities=[target, handler_entity],  # db.find_user is missing!
+            relationships=[],
+            tests=[],
+            source_excerpts=[],
+            items=[impact_item],
+        )
+        assert any("is missing from code entities" in w for w in warnings)
+
