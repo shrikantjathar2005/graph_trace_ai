@@ -255,6 +255,18 @@ async function switchSnapshot(snapshotId, repoName = "") {
     liveCoverage = null;
     selectedReqTraceability = null;
     loadTraceabilityData();
+
+    // Reset Test Intelligence state for new snapshot
+    liveTests = [];
+    liveTestingCoverage = null;
+    selectedTestEntity = null;
+    selectedTestSource = null;
+    selectedTestMappings = [];
+    liveUnmappedEntities = [];
+    liveReqTests = [];
+    if (view === "tests") {
+      loadTestingData(true);
+    }
     notify(`Loaded snapshot: ${snapshotId.slice(0, 8)}... (${liveNodes.length} nodes)`);
   } catch (err) {
     console.error("Failed loading snapshot graph:", err);
@@ -1094,8 +1106,8 @@ function renderInspectorTests(n) {
 
     if (indirectTests.length > 0) {
       indirectHtml = `
-        <h4 style="margin-top:10px;">Indirectly Exercised (${indirectTests.length})</h4>
-        <p class="tiny-muted" style="margin-bottom:6px;">These tests exercise components that call or depend on this component:</p>
+        <h4 style="margin-top:10px;">Transitively Associated Tests (Upstream Callers) (${indirectTests.length})</h4>
+        <p class="tiny-muted" style="margin-bottom:6px;">These tests target upstream callers that statically depend on this component. Transitive reachability does not guarantee runtime execution or dynamic coverage.</p>
         ${indirectTests.map(t => `
           <div class="trace-inspector-card" style="border-left:3px solid #818cf8;">
             <div class="trace-inspector-card-head">

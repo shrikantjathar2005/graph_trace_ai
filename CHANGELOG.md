@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-11-10
+
+### Added
+- **Milestone 2.6: Post-Implementation Correctness Audit**:
+  - `src/testing/models.py`: Added `TestEntityRole` 5-way classification enum (`TEST_CASE`, `FIXTURE`, `SETUP_TEARDOWN`, `TEST_HELPER`, `ORDINARY_CODE`).
+  - `src/testing/test_detector.py`: Added `classify_function` and `classify_method` routines; explicitly excluded `@pytest.fixture` functions and unittest lifecycle hooks (`setUp`, `tearDown`, `setUpClass`, `tearDownClass`) from being returned as runnable test artifacts. Added support for parameterized test recognition.
+  - `src/testing/test_mapper.py`: Excluded test-to-test helper calls and calls to fixtures from creating `TESTS` mappings to production code.
+  - `src/graph/queries.py`: Multi-label query safety pattern using `coalesce(head([lbl IN labels(n) WHERE lbl IN ['Class', 'Function', 'Method', 'SourceFile', 'Module']]), labels(n)[0]) AS type` and `$entity_type IN labels(n)` across all snapshot entity queries, guaranteeing primary AST structural types are preserved when nodes have `:TestCase`.
+  - `src/testing/queries.py` & `src/testing/test_intelligence_service.py`:
+    - Concurrency-safe relationship creation using Cypher `CREATE` on `constraint_rel_tests_id` returning `DuplicateTestMappingError` (HTTP 409).
+    - Validation guards: `HeuristicPromotionError` (HTTP 400), `VerificationAttributionError` (HTTP 400), and `CrossRepositoryMappingError` (HTTP 400).
+    - Scoped requirement-test traceability queries to `s:Snapshot` and `req:Requirement {repository_id: s.repository_id}` with verified link requirements.
+    - Excluded rejected test mappings from indirect test results (`r.status <> 'rejected'`).
+  - `public/app.js`: Cleared test state on snapshot switch and renamed indirect test associations in Node Inspector to "Transitively Associated Tests (Upstream Callers)" with explicit static reachability disclaimer.
+  - `tests/`: Added unit tests for path-like test entity IDs with slashes, `/source` endpoint non-shadowing, attribution and policy enforcement, and fixture exclusions. Full test suite now at **301 passing tests** (245 unit + 56 live Neo4j integration).
+
 ## [0.11.0] - 2026-11-10
 
 ### Added

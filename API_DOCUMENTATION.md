@@ -1077,104 +1077,111 @@ Detects cyclic dependency loops (recursion, circular imports, circular inheritan
 ```
 
 ### 6.5 Get Tests Associated with a Code Entity
-* **Endpoint**: `GET /api/v1/entities/{entity_id}/tests`
+* **Endpoint**: `GET /api/v1/entities/{entity_id:path}/tests`
+* **Path Parameters**:
+  * `entity_id` *(string path)*: Target code entity ID (supports full IDs with slashes).
 * **Query Parameters**:
-  * `snapshot_id` *(optional string)*: Target snapshot ID.
-  * `max_depth` *(integer, default 3)*: Transitive search depth for indirect tests.
+  * `snapshot_id` *(optional string)*: Target snapshot ID (inferred from entity ID prefix if omitted).
+  * `max_depth` *(integer, default 3)*: Transitive search depth for upstream callers.
 * **Response `200`**:
 ```json
 {
   "entity_id": "func:snap_1:src/auth.py:login:login",
   "snapshot_id": "snap_1",
-  "associated_tests": {
-    "direct_tests": [
-      {
+  "total_tests": 1,
+  "direct_tests_count": 1,
+  "indirect_tests_count": 0,
+  "tests": [
+    {
+      "test_entity": {
         "id": "func:snap_1:tests/test_auth.py:test_login:test_login",
-        "name": "test_login",
+        "test_name": "test_login",
         "framework": "pytest",
         "file_path": "tests/test_auth.py",
         "start_line": 15,
         "end_line": 25,
-        "mapping": {
-          "id": "map_test:test_login:login:snap_1",
-          "status": "verified",
-          "mapping_method": "direct_call",
-          "evidence": "direct_call"
-        }
-      }
-    ],
-    "indirect_tests": []
-  }
+        "snapshot_id": "snap_1",
+        "discovery_method": "static_ast"
+      },
+      "mapping": {
+        "id": "map_test:test_login:login:snap_1",
+        "test_entity_id": "func:snap_1:tests/test_auth.py:test_login:test_login",
+        "code_entity_id": "func:snap_1:src/auth.py:login:login",
+        "snapshot_id": "snap_1",
+        "status": "verified",
+        "mapping_method": "direct_call",
+        "evidence": "direct_call"
+      },
+      "is_direct": true
+    }
+  ]
 }
 ```
+*Note on Terminology*: Indirect tests represent **Transitively Associated Tests (Upstream Callers)** discovered along static dependency paths. In adherence to honest software engineering standards, static reachability is never claimed as dynamic runtime coverage.
 
 ### 6.6 Get Single Test Detail & Exercised Targets
-* **Endpoint**: `GET /api/v1/tests/{test_entity_id}`
+* **Endpoint**: `GET /api/v1/tests/{test_entity_id:path}`
+* **Query Parameters**:
+  * `snapshot_id` *(string, required)*: Snapshot ID.
 * **Response `200`**:
 ```json
 {
   "test": {
     "id": "func:snap_1:tests/test_auth.py:test_login:test_login",
-    "name": "test_login",
+    "test_name": "test_login",
     "framework": "pytest",
     "file_path": "tests/test_auth.py",
     "start_line": 15,
-    "end_line": 25
+    "end_line": 25,
+    "snapshot_id": "snap_1",
+    "discovery_method": "static_ast"
   },
-  "snapshot_id": "snap_1",
-  "exercised_entities": [
+  "mappings": [
     {
-      "id": "map_test:test_login:login:snap_1",
-      "target_entity_id": "func:snap_1:src/auth.py:login:login",
-      "target_name": "login",
-      "target_type": "Function",
-      "file_path": "src/auth.py",
-      "start_line": 10,
-      "end_line": 28,
-      "status": "verified",
-      "mapping_method": "direct_call",
-      "evidence": "direct_call"
+      "test_entity": { ... },
+      "mapping": { ... },
+      "code_entity_id": "func:snap_1:src/auth.py:login:login",
+      "code_entity_name": "login",
+      "code_entity_type": "Function",
+      "code_entity_file": "src/auth.py",
+      "code_entity_start_line": 10,
+      "code_entity_end_line": 28,
+      "is_direct": true
     }
   ]
 }
 ```
 
 ### 6.7 Get Persistent Test Source Code Slice
-* **Endpoint**: `GET /api/v1/tests/{test_entity_id}/source`
+* **Endpoint**: `GET /api/v1/tests/{test_entity_id:path}/source`
 * **Query Parameters**:
-  * `snapshot_id` *(optional string)*: Snapshot ID.
+  * `snapshot_id` *(string, required)*: Snapshot ID.
   * `context_lines` *(integer, default 5)*: Context lines.
   * `max_lines` *(integer, default 300)*: Truncation limit.
-* **Response `200`**:
-```json
-{
-  "test_entity_id": "func:snap_1:tests/test_auth.py:test_login:test_login",
-  "snapshot_id": "snap_1",
-  "file_path": "tests/test_auth.py",
-  "source_code": "def test_login():\n    assert login('user', 'pass') is True\n",
-  "target_start_line": 15,
-  "target_end_line": 25,
-  "total_lines": 35,
-  "is_truncated": false,
-  "sha256_hash": "a1b2c3d4...",
-  "encoding": "utf-8"
-}
-```
+* **Response `200`**: Returns `SourceSliceResult` with line numbers, code content, SHA-256 digest, and `entity_type: "TestCase"`.
 
 ### 6.8 Create Test-to-Code Mapping
-* **Endpoint**: `POST /api/v1/tests/{test_entity_id}/mappings`
+* **Endpoint**: `POST /api/v1/tests/{test_entity_id:path}/mappings`
 * **Request Body**:
 ```json
 {
-  "target_entity_id": "func:snap_1:src/auth.py:login:login",
+  "code_entity_id": "func:snap_1:src/auth.py:login:login",
   "snapshot_id": "snap_1",
   "status": "proposed",
   "mapping_method": "manual",
   "confidence": 1.0,
-  "evidence": "Manual review of assertion"
+  "evidence": "Manual review of assertion",
+  "verified_by": null
 }
 ```
 * **Response `201`**: Test-to-code mapping object.
+* **Error Responses**:
+  * `400 Bad Request`:
+    - `VerificationAttributionError`: Mandatory `verified_by` reviewer attribution missing when creating a mapping with `status="verified"`.
+    - `HeuristicPromotionError`: Attempting to create a heuristic mapping directly with `status="verified"` without human sign-off.
+    - `CrossRepositoryMappingError`: Test and code entity belong to different repositories.
+  * `404 Not Found`: Code entity or test entity not found in snapshot.
+  * `409 Conflict`: `DuplicateTestMappingError`: Relationship mapping between test and code entity already exists.
 
 ### 6.9 Update Test Mapping Review Status
 * **Endpoint**: `PATCH /api/v1/test-mappings/{mapping_id}`
@@ -1183,14 +1190,17 @@ Detects cyclic dependency loops (recursion, circular imports, circular inheritan
 {
   "status": "verified",
   "verified_by": "qa_lead",
-  "evidence": "Audited assertion matches target"
+  "verification_notes": "Audited assertion matches target"
 }
 ```
 * **Response `200`**: Updated test mapping object.
+* **Error Responses**:
+  * `400 Bad Request`: Missing `verified_by` reviewer attribution when updating status to `verified`.
+  * `404 Not Found`: Test mapping does not exist.
 
 ### 6.10 Delete Test Mapping
 * **Endpoint**: `DELETE /api/v1/test-mappings/{mapping_id}`
-* **Response `204`**: No content.
+* **Response `200`**: `{"success": true, "message": "Test mapping deleted"}`.
 
 ---
 

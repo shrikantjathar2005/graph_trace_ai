@@ -108,7 +108,7 @@ RETURN r.id AS mapping_id,
        r.verified_by AS verified_by,
        c.id AS code_entity_id,
        c.name AS code_entity_name,
-       labels(c)[0] AS code_entity_type,
+       coalesce(head([lbl IN labels(c) WHERE lbl IN ['Class', 'Function', 'Method', 'SourceFile', 'Module']]), labels(c)[0]) AS code_entity_type,
        coalesce(c.file_path, c.path) AS code_entity_file,
        c.start_line AS code_entity_start_line,
        c.end_line AS code_entity_end_line
@@ -145,6 +145,7 @@ ORDER BY test_name ASC
 GET_INDIRECT_TESTS_FOR_ENTITY = """
 MATCH (t)-[r:TESTS]->(dep)-[:CALLS*1..3]->(c {id: $entity_id, snapshot_id: $snapshot_id})
 WHERE NOT (t)-[:TESTS]->(c)
+  AND r.status <> 'rejected'
 RETURN DISTINCT t.id AS test_id,
        coalesce(t.test_name, t.name) AS test_name,
        coalesce(t.test_framework, 'unknown') AS framework,
@@ -174,20 +175,21 @@ LIMIT 100
 CREATE_MANUAL_TEST_MAPPING = """
 MATCH (test {id: $test_entity_id, snapshot_id: $snapshot_id})
 MATCH (code {id: $code_entity_id, snapshot_id: $snapshot_id})
-MERGE (test)-[r:TESTS {id: $mapping_id}]->(code)
-ON CREATE SET
-    r.snapshot_id = $snapshot_id,
-    r.repository_id = $repository_id,
-    r.status = $status,
-    r.mapping_method = $mapping_method,
-    r.evidence = $evidence,
-    r.call_site_line = $call_site_line,
-    r.call_site_column = $call_site_column,
-    r.confidence = $confidence,
-    r.verification_notes = $verification_notes,
-    r.created_at = $created_at,
-    r.verified_at = $verified_at,
-    r.verified_by = $verified_by
+CREATE (test)-[r:TESTS {
+    id: $mapping_id,
+    snapshot_id: $snapshot_id,
+    repository_id: $repository_id,
+    status: $status,
+    mapping_method: $mapping_method,
+    evidence: $evidence,
+    call_site_line: $call_site_line,
+    call_site_column: $call_site_column,
+    confidence: $confidence,
+    verification_notes: $verification_notes,
+    created_at: $created_at,
+    verified_at: $verified_at,
+    verified_by: $verified_by
+}]->(code)
 RETURN r.id AS id, r.status AS status
 """
 
@@ -280,7 +282,7 @@ OPTIONAL MATCH (t)-[r_prop:TESTS {snapshot_id: $snapshot_id, status: 'proposed'}
 WITH c, count(r_prop) AS proposed_count
 RETURN c.id AS id,
        c.name AS name,
-       labels(c)[0] AS type,
+       coalesce(head([lbl IN labels(c) WHERE lbl IN ['Class', 'Function', 'Method', 'SourceFile', 'Module']]), labels(c)[0]) AS type,
        coalesce(c.file_path, c.path) AS file_path,
        c.start_line AS start_line,
        c.end_line AS end_line,
@@ -291,25 +293,28 @@ SKIP $offset LIMIT $limit
 """
 
 COUNT_REQUIREMENT_TEST_TRACEABILITY = """
-MATCH (req:Requirement {snapshot_id: $snapshot_id})-[:IMPLEMENTS {snapshot_id: $snapshot_id}]->(c)
-RETURN count(req) AS total
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+MATCH (req:Requirement {repository_id: s.repository_id})-[imp:IMPLEMENTS {snapshot_id: $snapshot_id}]->(c {snapshot_id: $snapshot_id})
+RETURN count(DISTINCT req) AS total
 """
 
 GET_REQUIREMENT_TEST_TRACEABILITY = """
-MATCH (req:Requirement {snapshot_id: $snapshot_id})-[imp:IMPLEMENTS {snapshot_id: $snapshot_id}]->(c)
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+MATCH (req:Requirement {repository_id: s.repository_id})-[imp:IMPLEMENTS {snapshot_id: $snapshot_id}]->(c {snapshot_id: $snapshot_id})
 OPTIONAL MATCH (t)-[test_rel:TESTS {snapshot_id: $snapshot_id}]->(c)
+WHERE test_rel IS NULL OR test_rel.status <> 'rejected'
 RETURN req.id AS requirement_id,
        req.title AS requirement_title,
        coalesce(req.external_id, req.requirement_id) AS requirement_external_id,
        c.id AS implementing_entity_id,
        c.name AS implementing_entity_name,
-       labels(c)[0] AS implementing_entity_type,
+       coalesce(head([lbl IN labels(c) WHERE lbl IN ['Class', 'Function', 'Method', 'SourceFile', 'Module']]), labels(c)[0]) AS implementing_entity_type,
        coalesce(c.file_path, c.path) AS implementing_file_path,
        t.id AS test_entity_id,
        coalesce(t.test_name, t.name) AS test_name,
        coalesce(t.file_path, t.path) AS test_file,
        test_rel.status AS test_mapping_status,
-       (test_rel.status = 'verified') AS has_verified_test
+       (imp.status = 'verified' AND test_rel.status = 'verified') AS has_verified_test
 ORDER BY requirement_external_id ASC, implementing_entity_name ASC
 SKIP $offset LIMIT $limit
 """

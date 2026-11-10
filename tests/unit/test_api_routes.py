@@ -52,10 +52,13 @@ from src.testing.models import (
 )
 from src.testing.test_intelligence_service import (
     CodeEntityNotFoundError,
+    CrossRepositoryMappingError,
     CrossSnapshotMappingError,
     DuplicateTestMappingError,
+    HeuristicPromotionError,
     TestMappingNotFoundError,
     TestNotFoundError,
+    VerificationAttributionError,
 )
 from src.services.source_store import SourceSliceResult, SourceLineItem
 from src.graph.models import (
@@ -1837,5 +1840,98 @@ def test_delete_test_mapping_success(client, mock_test_service):
     response = client.delete("/api/v1/test-mappings/map1")
     assert response.status_code == 200
     assert response.json()["success"] is True
+
+
+def test_path_like_entity_ids_and_source_not_shadowed(client, mock_test_service, mock_reader):
+    """Verify that path-like IDs with slashes route correctly and /source is not shadowed."""
+    path_test_id = "func:snap1:tests/unit/test_auth.py:test_login:test_login"
+    test_artifact = TestArtifact(
+        id=path_test_id,
+        test_name="test_login",
+        framework=TestFramework.PYTEST,
+        file_path="tests/unit/test_auth.py",
+        start_line=10,
+        end_line=20,
+        snapshot_id="snap1",
+        discovery_method=TestDiscoveryMethod.AST_PATTERN,
+    )
+    mock_test_service.get_test_detail.return_value = (test_artifact, [])
+    
+    # Detail route
+    resp_detail = client.get(f"/api/v1/tests/{path_test_id}?snapshot_id=snap1")
+    assert resp_detail.status_code == 200
+    assert resp_detail.json()["test"]["id"] == path_test_id
+    mock_test_service.get_test_detail.assert_called_with(test_entity_id=path_test_id, snapshot_id="snap1")
+
+    # Source route with the same path-like ID must NOT be shadowed by detail route
+    slice_res = SourceSliceResult(
+        snapshot_id="snap1",
+        relative_path="tests/unit/test_auth.py",
+        file_path="/data/tests/unit/test_auth.py",
+        start_line=10,
+        end_line=20,
+        target_start_line=10,
+        target_end_line=20,
+        total_file_lines=50,
+        content="def test_login(): pass\n",
+        lines=[SourceLineItem(line_number=10, content="def test_login(): pass", is_target=True)],
+        source_hash="hash123",
+        encoding="utf-8",
+    )
+    mock_test_service.get_test_source.return_value = slice_res
+    resp_source = client.get(f"/api/v1/tests/{path_test_id}/source?snapshot_id=snap1")
+    assert resp_source.status_code == 200
+    assert resp_source.json()["entity_type"] == "TestCase"
+    mock_test_service.get_test_source.assert_called_with(
+        test_entity_id=path_test_id, snapshot_id="snap1", context_lines=5, max_lines=300
+    )
+
+    # Entity tests route with path-like code entity ID
+    path_code_id = "func:snap1:src/core/security.py:verify_token:verify_token"
+    mock_reader.get_entity.return_value = MagicMock(id=path_code_id, snapshot_id="snap1")
+    mock_test_service.get_entity_tests.return_value = []
+    resp_entity_tests = client.get(f"/api/v1/entities/{path_code_id}/tests")
+    assert resp_entity_tests.status_code == 200
+    assert resp_entity_tests.json()["entity_id"] == path_code_id
+
+
+def test_create_test_mapping_attribution_and_policy_errors(client, mock_test_service):
+    # VerificationAttributionError -> 400
+    mock_test_service.create_test_mapping.side_effect = VerificationAttributionError("Attribution mandatory")
+    resp = client.post(
+        "/api/v1/tests/t1/mappings",
+        json={"code_entity_id": "c1", "snapshot_id": "snap1", "status": "verified"},
+    )
+    assert resp.status_code == 400
+    assert "Attribution mandatory" in resp.json()["detail"]
+
+    # HeuristicPromotionError -> 400
+    mock_test_service.create_test_mapping.side_effect = HeuristicPromotionError("Cannot create verified heuristic")
+    resp = client.post(
+        "/api/v1/tests/t1/mappings",
+        json={"code_entity_id": "c1", "snapshot_id": "snap1", "status": "verified", "verified_by": "alice"},
+    )
+    assert resp.status_code == 400
+    assert "Cannot create verified heuristic" in resp.json()["detail"]
+
+    # CrossRepositoryMappingError -> 400
+    mock_test_service.create_test_mapping.side_effect = CrossRepositoryMappingError("Different repositories")
+    resp = client.post(
+        "/api/v1/tests/t1/mappings",
+        json={"code_entity_id": "c1", "snapshot_id": "snap1"},
+    )
+    assert resp.status_code == 400
+    assert "Different repositories" in resp.json()["detail"]
+
+
+def test_update_test_mapping_attribution_error(client, mock_test_service):
+    mock_test_service.update_test_mapping.side_effect = VerificationAttributionError("Attribution mandatory")
+    resp = client.patch(
+        "/api/v1/test-mappings/map1",
+        json={"status": "verified"},
+    )
+    assert resp.status_code == 400
+    assert "Attribution mandatory" in resp.json()["detail"]
+
 
 

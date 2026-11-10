@@ -230,9 +230,19 @@ Unresolved call sites or external third-party imports (e.g. `jwt.decode` from an
 
 - **Relationship Property Uniqueness Support**:
   - In our verified runtime environment (**Neo4j Community Edition 2026.10.2**), relationship property uniqueness constraints **are fully supported and enforced by the database engine**.
-  - GraphTrace AI initializes 6 named relationship uniqueness constraints covering all edge types:
-    `constraint_rel_calls_id`, `constraint_rel_imports_id`, `constraint_rel_extends_id`, `constraint_rel_defines_id`, `constraint_rel_contains_id`, and `constraint_rel_contains_method_id`.
+  - GraphTrace AI initializes 8 named relationship uniqueness constraints covering all edge types:
+    `constraint_rel_calls_id`, `constraint_rel_imports_id`, `constraint_rel_extends_id`, `constraint_rel_defines_id`, `constraint_rel_contains_id`, `constraint_rel_contains_method_id`, `constraint_rel_implements_id`, and `constraint_rel_tests_id`.
   - Attempting to insert a relationship with an identical `id` property is rejected at the engine level with `Neo.ClientError.Schema.ConstraintValidationFailed`.
+  - Concurrency Safety via Cypher `CREATE`: For manual and review-driven relationships (`IMPLEMENTS`, `TESTS`), queries utilize Cypher `CREATE` rather than `MERGE`. This ensures concurrent duplicate creations fail immediately at the database constraint boundary with `DuplicateTestMappingError` or `DuplicateMappingError` (HTTP 409) rather than silently merging.
+
+- **Multi-Label Node Schema Resilience**:
+  - Code entities representing runnable test cases are assigned dual labels: `:Function:TestCase` or `:Method:TestCase`.
+  - Neo4j's `labels(n)` function does not guarantee element ordering when nodes possess multiple labels.
+  - To prevent secondary taxonomy labels (such as `:TestCase`) from overriding the primary structural AST type in API responses, Cypher queries extract the primary type deterministically:
+    ```cypher
+    coalesce(head([lbl IN labels(n) WHERE lbl IN ['Class', 'Function', 'Method', 'SourceFile', 'Module']]), labels(n)[0]) AS type
+    ```
+  - Label filtering uses membership checks (`$entity_type IN labels(n)`) rather than direct single-label equality (`labels(n)[0] = $entity_type`).
 
 - **Separation of Database-Level and Application-Level Guarantees**:
   - **Database-Level Guarantees**:

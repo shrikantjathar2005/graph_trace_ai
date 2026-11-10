@@ -21,7 +21,9 @@ from src.parsers.models import ParsedFileResult
 from src.resolution.models import ExtractedRelationship
 from src.services.source_store import SourceStore, SourceSliceResult
 from src.testing.models import (
+    CrossRepositoryMappingError,
     ForwardTestTraceabilityItem,
+    HeuristicPromotionError,
     ImpactedTestItem,
     RequirementTestTraceabilityItem,
     TestArtifact,
@@ -33,6 +35,7 @@ from src.testing.models import (
     TestToCodeMapping,
     TestTraceabilityItem,
     UnmappedCodeEntity,
+    VerificationAttributionError,
 )
 from src.testing.test_detector import TestDetector, is_test_file
 from src.testing.test_mapper import TestMapper, generate_test_mapping_id
@@ -137,6 +140,18 @@ class TestIntelligenceService:
             ]
             self.repository.execute_write(queries.BATCH_TAG_TEST_NODES, {"batch": batch_data})
 
+        # Collect all entity IDs defined in test files
+        test_file_entity_ids: Set[str] = set()
+        if files_to_scan:
+            for pf in files_to_scan:
+                if is_test_file(pf.relative_path):
+                    for fn in pf.functions:
+                        test_file_entity_ids.add(fn.entity_id)
+                    for cl in pf.classes:
+                        test_file_entity_ids.add(cl.entity_id)
+                    for m in pf.methods:
+                        test_file_entity_ids.add(m.entity_id)
+
         # 2. Derive proposed mappings
         proposed_mappings: List[TestToCodeMapping] = []
         if relationships and discovered_tests:
@@ -144,6 +159,7 @@ class TestIntelligenceService:
                 tests=discovered_tests,
                 relationships=relationships,
                 snapshot_id=snapshot_id,
+                test_file_entity_ids=test_file_entity_ids,
             )
         else:
             # Query CALLS edges from test entities already in Neo4j
@@ -519,8 +535,19 @@ class TestIntelligenceService:
     ) -> TestToCodeMapping:
         """
         Create a new test mapping between a test and a code entity.
-        Validates snapshot isolation and prevents duplicate mappings.
+        Validates snapshot isolation, cross-repository boundaries, reviewer attribution,
+        and prevents duplicate mappings.
         """
+        if mapping_method == TestMappingMethod.HEURISTIC and status == TestMappingStatus.VERIFIED:
+            raise HeuristicPromotionError(
+                "Heuristic test mappings cannot be automatically created as verified; explicit human review is required."
+            )
+
+        if status == TestMappingStatus.VERIFIED and (not verified_by or not verified_by.strip()):
+            raise VerificationAttributionError(
+                "Reviewer attribution ('verified_by') is mandatory when creating a verified test mapping."
+            )
+
         # Validate test entity
         test_node = self.graph_reader.get_entity(test_entity_id)
         if not test_node:
@@ -539,6 +566,16 @@ class TestIntelligenceService:
                 f"Code entity '{code_entity_id}' snapshot '{code_node.snapshot_id}' does not match '{snapshot_id}'."
             )
 
+        # Cross-repository check
+        test_snap = self.graph_reader.get_snapshot(test_node.snapshot_id) if test_node.snapshot_id else None
+        code_snap = self.graph_reader.get_snapshot(code_node.snapshot_id) if code_node.snapshot_id else None
+        if test_snap and code_snap and test_snap.repository_id and code_snap.repository_id:
+            if test_snap.repository_id != code_snap.repository_id:
+                raise CrossRepositoryMappingError(
+                    f"Test entity '{test_entity_id}' belongs to repository '{test_snap.repository_id}', "
+                    f"while code entity '{code_entity_id}' belongs to repository '{code_snap.repository_id}'."
+                )
+
         mapping_id = generate_test_mapping_id(test_entity_id, code_entity_id, snapshot_id)
 
         # Check existing mapping
@@ -556,26 +593,34 @@ class TestIntelligenceService:
         snapshot = self.graph_reader.get_snapshot(snapshot_id)
         repo_id = snapshot.repository_id if snapshot else None
 
-        self.repository.execute_write(
-            queries.CREATE_MANUAL_TEST_MAPPING,
-            {
-                "mapping_id": mapping_id,
-                "test_entity_id": test_entity_id,
-                "code_entity_id": code_entity_id,
-                "snapshot_id": snapshot_id,
-                "repository_id": repo_id,
-                "status": status.value,
-                "mapping_method": mapping_method.value,
-                "evidence": evidence or f"Manual test mapping verified by {verified_by or 'developer'}",
-                "call_site_line": None,
-                "call_site_column": None,
-                "confidence": confidence,
-                "verification_notes": verification_notes,
-                "created_at": now_iso,
-                "verified_at": verified_at,
-                "verified_by": verified_by,
-            },
-        )
+        try:
+            self.repository.execute_write(
+                queries.CREATE_MANUAL_TEST_MAPPING,
+                {
+                    "mapping_id": mapping_id,
+                    "test_entity_id": test_entity_id,
+                    "code_entity_id": code_entity_id,
+                    "snapshot_id": snapshot_id,
+                    "repository_id": repo_id,
+                    "status": status.value,
+                    "mapping_method": mapping_method.value,
+                    "evidence": evidence or f"Manual test mapping verified by {verified_by or 'developer'}",
+                    "call_site_line": None,
+                    "call_site_column": None,
+                    "confidence": confidence,
+                    "verification_notes": verification_notes,
+                    "created_at": now_iso,
+                    "verified_at": verified_at,
+                    "verified_by": verified_by,
+                },
+            )
+        except Exception as exc:
+            err_msg = str(exc).lower()
+            if "constraint" in err_msg or "already exists" in err_msg or "unique" in err_msg:
+                raise DuplicateTestMappingError(
+                    f"Test mapping already exists between '{test_entity_id}' and '{code_entity_id}'."
+                ) from exc
+            raise
 
         return TestToCodeMapping(
             id=mapping_id,
@@ -603,6 +648,11 @@ class TestIntelligenceService:
         """
         Update the verification lifecycle status of a test mapping.
         """
+        if status == TestMappingStatus.VERIFIED and (not verified_by or not verified_by.strip()):
+            raise VerificationAttributionError(
+                "Reviewer attribution ('verified_by') is mandatory when verifying a test mapping."
+            )
+
         existing = self.repository.execute_read(
             queries.GET_TEST_MAPPING_BY_ID,
             {"mapping_id": mapping_id},

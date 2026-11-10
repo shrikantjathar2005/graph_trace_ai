@@ -130,7 +130,7 @@ MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
 MATCH (n)
 WHERE (n:Class OR n:Function OR n:Method) AND n.snapshot_id = s.id
 RETURN n.id AS id,
-       labels(n)[0] AS label,
+       coalesce(head([lbl IN labels(n) WHERE lbl IN ['Class', 'Function', 'Method', 'SourceFile', 'Module']]), labels(n)[0]) AS label,
        n.name AS name,
        n.qualified_name AS qualified_name,
        n.file_path AS file_path,
@@ -194,7 +194,7 @@ MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
 CALL (s) {
     MATCH (n)
     WHERE n.snapshot_id = s.id
-    RETURN labels(n)[0] AS node_type, count(n) AS node_count
+    RETURN coalesce(head([lbl IN labels(n) WHERE lbl IN ['Class', 'Function', 'Method', 'SourceFile', 'Module']]), labels(n)[0]) AS node_type, count(n) AS node_count
 }
 RETURN collect({type: node_type, count: node_count}) AS nodes
 """
@@ -240,13 +240,13 @@ MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
 MATCH (n)
 WHERE (n:SourceFile OR n:Module OR n:Class OR n:Function OR n:Method)
   AND n.snapshot_id = s.id
-  AND ($entity_type IS NULL OR labels(n)[0] = $entity_type)
+  AND ($entity_type IS NULL OR $entity_type IN labels(n))
   AND ($file_path IS NULL OR coalesce(n.file_path, n.path) CONTAINS $file_path)
   AND ($query IS NULL OR toLower(coalesce(n.name, n.path, '')) CONTAINS toLower($query) OR toLower(coalesce(n.qualified_name, '')) CONTAINS toLower($query))
 RETURN n.id AS id,
        coalesce(n.name, n.path, n.id) AS name,
        n.qualified_name AS qualified_name,
-       labels(n)[0] AS type,
+       coalesce(head([lbl IN labels(n) WHERE lbl IN ['Class', 'Function', 'Method', 'SourceFile', 'Module']]), labels(n)[0]) AS type,
        coalesce(n.file_path, n.path) AS file_path,
        n.start_line AS start_line,
        n.end_line AS end_line,
@@ -263,7 +263,7 @@ MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
 MATCH (n)
 WHERE (n:SourceFile OR n:Module OR n:Class OR n:Function OR n:Method)
   AND n.snapshot_id = s.id
-  AND ($entity_type IS NULL OR labels(n)[0] = $entity_type)
+  AND ($entity_type IS NULL OR $entity_type IN labels(n))
   AND ($file_path IS NULL OR coalesce(n.file_path, n.path) CONTAINS $file_path)
   AND ($query IS NULL OR toLower(coalesce(n.name, n.path, '')) CONTAINS toLower($query) OR toLower(coalesce(n.qualified_name, '')) CONTAINS toLower($query))
 RETURN count(n) AS total
@@ -296,7 +296,7 @@ RETURN size(nodes) AS node_count,
            id: node.id,
            name: coalesce(node.name, node.path, node.id),
            qualified_name: node.qualified_name,
-           type: labels(node)[0],
+           type: coalesce(head([lbl IN labels(node) WHERE lbl IN ['Class', 'Function', 'Method', 'SourceFile', 'Module']]), labels(node)[0]),
            file_path: coalesce(node.file_path, node.path),
            start_line: node.start_line,
            end_line: node.end_line,

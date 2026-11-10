@@ -21,6 +21,7 @@ from src.parsers.models import (
 from src.testing.models import (
     TestArtifact,
     TestDiscoveryMethod,
+    TestEntityRole,
     TestFramework,
 )
 
@@ -109,14 +110,13 @@ class TestDetector:
 
         # 1. Scan standalone or nested functions
         for func in parsed_file.functions:
-            test_info = self._classify_function(
+            framework, disc_method, role = self.classify_function(
                 func=func,
-                is_test_file=is_conventional_test_file,
+                file_path=file_path,
                 has_pytest_import=has_pytest_import,
                 has_unittest_import=has_unittest_import,
             )
-            if test_info is not None:
-                framework, disc_method = test_info
+            if role == TestEntityRole.TEST_CASE:
                 discovered.append(
                     TestArtifact(
                         id=func.entity_id,
@@ -128,6 +128,7 @@ class TestDetector:
                         snapshot_id=snapshot_id,
                         discovery_method=disc_method,
                         class_name=None,
+                        role=role,
                         is_nested=func.is_nested,
                         docstring=func.docstring,
                         decorators=func.decorators,
@@ -140,16 +141,15 @@ class TestDetector:
             enclosing_class = enclosing_class_info[0] if enclosing_class_info else None
             class_framework = enclosing_class_info[1] if enclosing_class_info else None
 
-            test_info = self._classify_method(
+            framework, disc_method, role = self.classify_method(
                 method=method,
                 enclosing_class=enclosing_class,
+                file_path=file_path,
                 class_framework=class_framework,
-                is_test_file=is_conventional_test_file,
                 has_pytest_import=has_pytest_import,
                 has_unittest_import=has_unittest_import,
             )
-            if test_info is not None:
-                framework, disc_method = test_info
+            if role == TestEntityRole.TEST_CASE:
                 discovered.append(
                     TestArtifact(
                         id=method.entity_id,
@@ -161,6 +161,7 @@ class TestDetector:
                         snapshot_id=snapshot_id,
                         discovery_method=disc_method,
                         class_name=method.class_name,
+                        role=role,
                         is_nested=False,
                         docstring=method.docstring,
                         decorators=method.decorators,
@@ -197,75 +198,118 @@ class TestDetector:
 
         return None
 
-    def _classify_function(
+    def classify_function(
         self,
         func: ExtractedFunction,
-        is_test_file: bool,
-        has_pytest_import: bool,
-        has_unittest_import: bool,
-    ) -> Optional[Tuple[TestFramework, TestDiscoveryMethod]]:
+        file_path: str,
+        has_pytest_import: bool = False,
+        has_unittest_import: bool = False,
+    ) -> Tuple[TestFramework, TestDiscoveryMethod, TestEntityRole]:
         """
-        Classify a function as a test or non-test helper.
+        Classify a function into its testing framework, discovery technique, and entity role.
+        Explicitly distinguishes test cases, fixtures, helpers, and ordinary production code.
         """
-        # Pytest decorators like @pytest.mark.parametrize, etc.
-        has_pytest_decorator = any(
-            d.startswith("@pytest.") or "pytest.mark" in d for d in func.decorators
+        is_conventional_test = is_test_file(file_path)
+
+        # Check for fixture decorator (@pytest.fixture, @fixture)
+        is_fixture = any(
+            d.startswith("@pytest.fixture") or d == "@fixture" or "pytest.fixture" in d
+            for d in func.decorators
         )
+        if is_fixture:
+            return TestFramework.PYTEST, TestDiscoveryMethod.AST_PATTERN, TestEntityRole.FIXTURE
 
-        # Standard naming convention: test_*
-        if func.name.startswith("test_") or func.name == "test":
+        # If not in a test file, it's ordinary production code (even if test framework is imported)
+        if not is_conventional_test:
+            return TestFramework.UNKNOWN, TestDiscoveryMethod.HEURISTIC, TestEntityRole.ORDINARY_CODE
+
+        # In conventional test files:
+        # Standard test function naming convention: test_* or test
+        is_test_name = func.name.startswith("test_") or func.name == "test"
+        if is_test_name:
+            has_pytest_decorator = any(
+                d.startswith("@pytest.") or "pytest.mark" in d for d in func.decorators
+            )
             if has_pytest_decorator or has_pytest_import:
-                return TestFramework.PYTEST, TestDiscoveryMethod.AST_PATTERN
+                return TestFramework.PYTEST, TestDiscoveryMethod.AST_PATTERN, TestEntityRole.TEST_CASE
             if has_unittest_import:
-                return TestFramework.UNITTEST, TestDiscoveryMethod.AST_PATTERN
-            if is_test_file:
-                # Conventional test function in a test file
-                return TestFramework.PYTEST, TestDiscoveryMethod.CONVENTION
-            return TestFramework.UNKNOWN, TestDiscoveryMethod.HEURISTIC
+                return TestFramework.UNITTEST, TestDiscoveryMethod.AST_PATTERN, TestEntityRole.TEST_CASE
+            return TestFramework.PYTEST, TestDiscoveryMethod.CONVENTION, TestEntityRole.TEST_CASE
 
-        # Non-test_* function with explicit pytest mark
-        if has_pytest_decorator:
-            return TestFramework.PYTEST, TestDiscoveryMethod.AST_PATTERN
+        # Non-test_* function inside test file (helpers, mock factories, etc.)
+        framework = (
+            TestFramework.PYTEST
+            if has_pytest_import
+            else (TestFramework.UNITTEST if has_unittest_import else TestFramework.UNKNOWN)
+        )
+        return framework, TestDiscoveryMethod.HEURISTIC, TestEntityRole.TEST_HELPER
 
-        # Helper functions in test files (e.g. create_dummy_user) are NOT tests
-        return None
-
-    def _classify_method(
+    def classify_method(
         self,
         method: ExtractedMethod,
         enclosing_class: Optional[ExtractedClass],
-        class_framework: Optional[TestFramework],
-        is_test_file: bool,
-        has_pytest_import: bool,
-        has_unittest_import: bool,
-    ) -> Optional[Tuple[TestFramework, TestDiscoveryMethod]]:
+        file_path: str,
+        class_framework: Optional[TestFramework] = None,
+        has_pytest_import: bool = False,
+        has_unittest_import: bool = False,
+    ) -> Tuple[TestFramework, TestDiscoveryMethod, TestEntityRole]:
         """
-        Classify a class method as a test or non-test helper.
+        Classify a class method into its testing framework, discovery technique, and entity role.
+        Explicitly distinguishes test cases, fixtures, setup/teardown methods, and test helpers.
         """
-        has_pytest_decorator = any(
-            d.startswith("@pytest.") or "pytest.mark" in d for d in method.decorators
+        is_conventional_test = is_test_file(file_path)
+        is_unittest_class = (
+            enclosing_class is not None and (
+                class_framework == TestFramework.UNITTEST
+                or any(
+                    parent in self.UNITTEST_BASE_CLASSES or parent.endswith("TestCase")
+                    for parent in enclosing_class.parent_classes
+                )
+            )
+        )
+        is_pytest_class = (
+            enclosing_class is not None and (
+                class_framework == TestFramework.PYTEST
+                or enclosing_class.name.startswith("Test")
+            )
         )
 
-        # 1. Unittest lifecycle methods inside TestCase classes
-        if enclosing_class and class_framework == TestFramework.UNITTEST:
-            if method.name in self.UNITTEST_LIFECYCLE_METHODS:
-                return TestFramework.UNITTEST, TestDiscoveryMethod.AST_PATTERN
+        # 1. Check for fixture decorator
+        is_fixture = any(
+            d.startswith("@pytest.fixture") or d == "@fixture" or "pytest.fixture" in d
+            for d in method.decorators
+        )
+        if is_fixture:
+            return TestFramework.PYTEST, TestDiscoveryMethod.AST_PATTERN, TestEntityRole.FIXTURE
 
-        # 2. Test method named test_*
-        if method.name.startswith("test_") or method.name == "test":
-            if class_framework == TestFramework.UNITTEST or has_unittest_import:
-                return TestFramework.UNITTEST, TestDiscoveryMethod.AST_PATTERN
-            if class_framework == TestFramework.PYTEST or has_pytest_decorator or has_pytest_import:
-                return TestFramework.PYTEST, TestDiscoveryMethod.AST_PATTERN
-            if enclosing_class and enclosing_class.name.startswith("Test"):
-                return TestFramework.PYTEST, TestDiscoveryMethod.CONVENTION
-            if is_test_file:
-                return TestFramework.PYTEST, TestDiscoveryMethod.CONVENTION
-            return TestFramework.UNKNOWN, TestDiscoveryMethod.HEURISTIC
+        # 2. Check for unittest lifecycle hooks (setUp, tearDown, setUpClass, tearDownClass)
+        if is_unittest_class and method.name in self.UNITTEST_LIFECYCLE_METHODS:
+            return TestFramework.UNITTEST, TestDiscoveryMethod.AST_PATTERN, TestEntityRole.SETUP_TEARDOWN
 
-        # 3. Explicit pytest mark decorator on method
-        if has_pytest_decorator:
-            return TestFramework.PYTEST, TestDiscoveryMethod.AST_PATTERN
+        # 3. If not in a test class and not in a test file, it's an ordinary production method
+        if not is_unittest_class and not is_pytest_class and not is_conventional_test:
+            return TestFramework.UNKNOWN, TestDiscoveryMethod.HEURISTIC, TestEntityRole.ORDINARY_CODE
 
-        # Non-test methods (e.g. helper methods, __init__) are NOT tests
-        return None
+        # 4. Check for test naming convention: test_* or test
+        is_test_name = method.name.startswith("test_") or method.name == "test"
+        if is_test_name:
+            if is_unittest_class:
+                return TestFramework.UNITTEST, TestDiscoveryMethod.AST_PATTERN, TestEntityRole.TEST_CASE
+            if is_pytest_class:
+                return TestFramework.PYTEST, TestDiscoveryMethod.AST_PATTERN, TestEntityRole.TEST_CASE
+            if is_conventional_test:
+                fw = (
+                    TestFramework.PYTEST
+                    if (has_pytest_import or not has_unittest_import)
+                    else TestFramework.UNITTEST
+                )
+                return fw, TestDiscoveryMethod.CONVENTION, TestEntityRole.TEST_CASE
+            return TestFramework.UNKNOWN, TestDiscoveryMethod.HEURISTIC, TestEntityRole.TEST_CASE
+
+        # 5. Non-test method inside test class or test file (e.g. helper methods, __init__)
+        framework = (
+            TestFramework.UNITTEST
+            if is_unittest_class
+            else (TestFramework.PYTEST if is_pytest_class else TestFramework.UNKNOWN)
+        )
+        return framework, TestDiscoveryMethod.HEURISTIC, TestEntityRole.TEST_HELPER

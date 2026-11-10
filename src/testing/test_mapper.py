@@ -11,6 +11,7 @@ from typing import Dict, List, Optional, Set, Tuple
 from datetime import datetime, timezone
 
 from src.resolution.models import ExtractedRelationship, RelationshipType
+from src.testing.test_detector import is_test_file
 from src.testing.models import (
     TestArtifact,
     TestMappingMethod,
@@ -44,21 +45,25 @@ class TestMapper:
         relationships: List[ExtractedRelationship],
         snapshot_id: str,
         repository_id: Optional[str] = None,
+        test_file_entity_ids: Optional[Set[str]] = None,
     ) -> List[TestToCodeMapping]:
         """
         Derive proposed TESTS mappings from direct CALLS edges originating in test entities.
+        Filters out internal test calls and calls to test helpers/fixtures.
 
         Args:
             tests: Discovered test entities in the snapshot.
             relationships: Resolved relationships in the snapshot (from RelationshipBuilder).
             snapshot_id: Target repository snapshot ID.
             repository_id: Optional repository identifier.
+            test_file_entity_ids: Optional set of all entity IDs defined in test files.
 
         Returns:
             List of proposed, deduplicated TestToCodeMapping records.
         """
         test_ids: Set[str] = {t.id for t in tests}
         test_map: Dict[str, TestArtifact] = {t.id: t for t in tests}
+        extra_test_ids: Set[str] = set(test_file_entity_ids or set())
         now_iso = datetime.now(timezone.utc).isoformat()
 
         mappings_by_key: Dict[str, TestToCodeMapping] = {}
@@ -76,8 +81,14 @@ class TestMapper:
             if not target_id:
                 continue
 
-            # Avoid self-testing or test calling another test
-            if target_id in test_ids:
+            # Avoid self-testing or test calling another test or test helper
+            if target_id in test_ids or target_id in extra_test_ids:
+                continue
+
+            # Ensure target is not inside a test file (e.g. test helpers, fixtures)
+            # Entity ID formats: func:<snap>:<rel_path>:... or class:<snap>:<rel_path>:...
+            parts = target_id.split(":")
+            if len(parts) >= 3 and is_test_file(parts[2]):
                 continue
 
             # Ensure same snapshot

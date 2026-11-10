@@ -14,14 +14,19 @@ from unittest.mock import MagicMock
 from src.parsers.python.parser import PythonAstParser
 from src.resolution.models import ExtractedRelationship, RelationshipType, ResolutionStatus
 from src.testing.models import (
+    CrossRepositoryMappingError,
+    ForwardTestTraceabilityItem,
+    HeuristicPromotionError,
     TestArtifact,
     TestCoverageMetrics,
     TestDiscoveryMethod,
+    TestEntityRole,
     TestFramework,
     TestMappingMethod,
     TestMappingStatus,
     TestToCodeMapping,
     UnmappedCodeEntity,
+    VerificationAttributionError,
 )
 from src.testing.test_detector import TestDetector, is_test_file
 from src.testing.test_mapper import TestMapper, generate_test_mapping_id
@@ -143,12 +148,88 @@ class TestAuthService(unittest.TestCase):
 
         test_names = [t.test_name for t in tests]
         assert "TestAuthService.test_token_validation" in test_names
-        assert "TestAuthService.setUp" in test_names
-        assert "TestAuthService.tearDown" in test_names
+        # Lifecycle hooks (setUp, tearDown) must NOT be counted as runnable tests!
+        assert "TestAuthService.setUp" not in test_names
+        assert "TestAuthService.tearDown" not in test_names
         assert "TestAuthService.helper_parse" not in test_names
 
         for t in tests:
             assert t.framework == TestFramework.UNITTEST
+            assert t.role == TestEntityRole.TEST_CASE
+
+        # Verify explicit classification of lifecycle hooks and helpers
+        cls = parsed.classes[0]
+        methods_by_name = {m.name: m for m in parsed.methods}
+        _, _, setup_role = self.detector.classify_method(methods_by_name["setUp"], cls, "tests/test_auth.py")
+        assert setup_role == TestEntityRole.SETUP_TEARDOWN
+
+        _, _, teardown_role = self.detector.classify_method(methods_by_name["tearDown"], cls, "tests/test_auth.py")
+        assert teardown_role == TestEntityRole.SETUP_TEARDOWN
+
+        _, _, helper_role = self.detector.classify_method(methods_by_name["helper_parse"], cls, "tests/test_auth.py")
+        assert helper_role == TestEntityRole.TEST_HELPER
+
+    def test_fixture_exclusion(self):
+        """Fixtures must not be classified as runnable test cases."""
+        code = """
+import pytest
+
+@pytest.fixture
+def auth_token():
+    return "secret"
+
+@pytest.fixture(scope="module")
+def database_connection():
+    return {"status": "connected"}
+
+def test_authenticated_call(auth_token):
+    assert len(auth_token) > 0
+"""
+        parsed = self._parse_code(code, "tests/test_fixtures.py")
+        tests = self.detector.detect_tests_in_file(parsed, snapshot_id="snap_test")
+
+        test_names = [t.test_name for t in tests]
+        assert test_names == ["test_authenticated_call"]
+
+        # Directly verify classify_function on fixture
+        funcs_by_name = {f.name: f for f in parsed.functions}
+        _, _, fix_role = self.detector.classify_function(funcs_by_name["auth_token"], "tests/test_fixtures.py", has_pytest_import=True)
+        assert fix_role == TestEntityRole.FIXTURE
+
+    def test_parameterized_test_classification(self):
+        """Parameterized test functions must be recognized as TEST_CASE."""
+        code = """
+import pytest
+
+@pytest.mark.parametrize("val,expected", [(1, 2), (2, 4)])
+def test_doubling(val, expected):
+    assert val * 2 == expected
+"""
+        parsed = self._parse_code(code, "tests/test_param.py")
+        tests = self.detector.detect_tests_in_file(parsed, snapshot_id="snap_test")
+        assert len(tests) == 1
+        assert tests[0].test_name == "test_doubling"
+        assert tests[0].role == TestEntityRole.TEST_CASE
+        assert tests[0].framework == TestFramework.PYTEST
+
+    def test_ordinary_code_with_test_name_in_production_file(self):
+        """Functions starting with test_ in non-test files are ordinary code, not test cases."""
+        code = """
+def test_connection():
+    # Production health check function in src/db.py
+    return True
+
+def test_password_strength(password):
+    return len(password) >= 8
+"""
+        parsed = self._parse_code(code, "src/db.py")
+        tests = self.detector.detect_tests_in_file(parsed, snapshot_id="snap_test")
+        # Must detect zero tests in production files
+        assert len(tests) == 0
+
+        funcs_by_name = {f.name: f for f in parsed.functions}
+        _, _, role = self.detector.classify_function(funcs_by_name["test_connection"], "src/db.py")
+        assert role == TestEntityRole.ORDINARY_CODE
 
     def test_false_positive_exclusion_in_test_directory(self):
         code = """
@@ -340,6 +421,23 @@ class TestIntelligenceServiceLifecycle:
                 test_entity_id="func:snap_A:test.py:test_foo",
                 code_entity_id="func:snap_B:app.py:foo",
                 snapshot_id="snap_A",
+                status=TestMappingStatus.PROPOSED,
+            )
+
+    def test_cross_repository_mapping_rejection(self):
+        mock_repo = MagicMock()
+        mock_reader = MagicMock()
+        mock_reader.get_entity.side_effect = lambda eid: MagicMock(id=eid, snapshot_id="snap_A" if "test" in eid else "snap_B")
+        mock_reader.get_snapshot.side_effect = lambda sid: MagicMock(repository_id="repo_1" if sid == "snap_A" else "repo_2")
+
+        svc = TestIntelligenceService(repository=mock_repo, graph_reader=mock_reader)
+
+        with pytest.raises(CrossSnapshotMappingError):
+            svc.create_test_mapping(
+                test_entity_id="test_foo",
+                code_entity_id="code_foo",
+                snapshot_id="snap_A",
+                status=TestMappingStatus.PROPOSED,
             )
 
     def test_duplicate_mapping_rejection(self):
@@ -357,7 +455,126 @@ class TestIntelligenceServiceLifecycle:
                 test_entity_id="t1",
                 code_entity_id="c1",
                 snapshot_id="snap1",
+                status=TestMappingStatus.PROPOSED,
             )
+
+    def test_heuristic_promotion_guard(self):
+        """Heuristic mappings cannot be created as VERIFIED without human review."""
+        mock_repo = MagicMock()
+        mock_reader = MagicMock()
+        mock_reader.get_entity.return_value = MagicMock(id="e1", snapshot_id="snap1")
+        mock_reader.get_snapshot.return_value = MagicMock(repository_id="repo1")
+
+        svc = TestIntelligenceService(repository=mock_repo, graph_reader=mock_reader)
+
+        with pytest.raises(HeuristicPromotionError):
+            svc.create_test_mapping(
+                test_entity_id="t1",
+                code_entity_id="c1",
+                snapshot_id="snap1",
+                status=TestMappingStatus.VERIFIED,
+                mapping_method=TestMappingMethod.HEURISTIC,
+                verified_by="lead_dev",
+            )
+
+    def test_verification_attribution_mandatory(self):
+        """Promoting a mapping to VERIFIED mandates a non-empty reviewer attribution."""
+        mock_repo = MagicMock()
+        mock_reader = MagicMock()
+        mock_reader.get_entity.return_value = MagicMock(id="e1", snapshot_id="snap1")
+        mock_reader.get_snapshot.return_value = MagicMock(repository_id="repo1")
+
+        svc = TestIntelligenceService(repository=mock_repo, graph_reader=mock_reader)
+
+        # 1. Rejection on creation
+        with pytest.raises(VerificationAttributionError):
+            svc.create_test_mapping(
+                test_entity_id="t1",
+                code_entity_id="c1",
+                snapshot_id="snap1",
+                status=TestMappingStatus.VERIFIED,
+                verified_by="",
+            )
+
+        # 2. Rejection on update
+        mock_repo.execute_read.return_value = [{"id": "m1"}]
+        with pytest.raises(VerificationAttributionError):
+            svc.update_test_mapping(
+                mapping_id="m1",
+                status=TestMappingStatus.VERIFIED,
+                verified_by="   ",
+            )
+
+    def test_direct_and_transitive_association_distinction(self):
+        """
+        Verify synthetic call graph:
+        test_checkout() -> checkout_service() -> payment_processor()
+        Distinguishes direct static association from transitive dependency association.
+        """
+        mock_repo = MagicMock()
+        mock_reader = MagicMock()
+
+        # Mock direct records: test_checkout() directly calls checkout_service()
+        mock_repo.execute_read.side_effect = [
+            [
+                {
+                    "test_id": "test_checkout",
+                    "test_name": "test_checkout",
+                    "framework": "pytest",
+                    "file_path": "tests/test_shop.py",
+                    "start_line": 10,
+                    "end_line": 20,
+                    "snapshot_id": "snap1",
+                    "discovery_method": "ast_pattern",
+                    "class_name": None,
+                    "mapping_id": "map_direct",
+                    "status": "verified",
+                    "mapping_method": "direct_call",
+                    "evidence": "Direct call from test_checkout",
+                    "confidence": 1.0,
+                    "created_at": "2026-11-10T00:00:00Z",
+                }
+            ],
+            [],  # Indirect records for checkout_service: empty
+        ]
+
+        svc = TestIntelligenceService(repository=mock_repo, graph_reader=mock_reader)
+        results = svc.get_entity_tests("checkout_service", "snap1")
+
+        assert len(results) == 1
+        assert results[0].is_direct is True
+        assert results[0].test_entity.id == "test_checkout"
+        assert results[0].mapping.status == TestMappingStatus.VERIFIED
+
+        # Now test payment_processor (transitive association only):
+        mock_repo.execute_read.side_effect = [
+            [],  # Direct records: empty
+            [    # Indirect records: test_checkout reached via checkout_service
+                {
+                    "test_id": "test_checkout",
+                    "test_name": "test_checkout",
+                    "framework": "pytest",
+                    "file_path": "tests/test_shop.py",
+                    "start_line": 10,
+                    "end_line": 20,
+                    "snapshot_id": "snap1",
+                    "discovery_method": "ast_pattern",
+                    "class_name": None,
+                    "mapping_id": "map_indirect",
+                    "status": "verified",
+                    "mapping_method": "heuristic",
+                    "evidence": "Caller: checkout_service",
+                    "confidence": 0.5,
+                    "created_at": "2026-11-10T00:00:00Z",
+                }
+            ],
+        ]
+
+        trans_results = svc.get_entity_tests("payment_processor", "snap1")
+        assert len(trans_results) == 1
+        assert trans_results[0].is_direct is False
+        assert trans_results[0].test_entity.id == "test_checkout"
+        assert "Indirect test coverage via dependency caller" in trans_results[0].mapping.evidence
 
     def test_update_mapping_status_transitions(self):
         mock_repo = MagicMock()

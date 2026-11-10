@@ -2,14 +2,51 @@
 
 ## Project Status
 
-Current Milestone: M2.5 — Requirement-to-Code Traceability Final Live Database Verification  
-Status: Completed (260 tests collected, 260 passed, 0 skipped, 0 failures, 0 warnings)  
+Current Milestone: M2.6 — Test Intelligence & Test-to-Code Traceability Correctness Audit  
+Status: Completed (301 tests collected, 301 passed, 0 skipped, 0 failures, 0 warnings)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 10 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 023 — Milestone 2.6 Post-Implementation Correctness Audit
+Date: 10 November 2026  
+Status: Completed  
+Objective:
+Audit the completed Test Intelligence & Test-to-Code Traceability Engine (M2.6) across static test discovery, relationship accuracy, coverage definitions, test identity, snapshot isolation, concurrency safety, and the distinction between static association and runtime execution.
+
+Audit Findings & Enhancements Completed:
+1. Static Test Detection Hardening (`src/testing/models.py`, `src/testing/test_detector.py`):
+   - Defined `TestEntityRole` enum with 5 distinct roles: `TEST_CASE`, `FIXTURE`, `SETUP_TEARDOWN`, `TEST_HELPER`, `ORDINARY_CODE`.
+   - Excluded pytest fixtures (`@pytest.fixture`) and unittest lifecycle fixtures (`setUp`, `tearDown`, `setUpClass`, `tearDownClass`) from being returned as runnable test cases in `detect_tests_in_file`.
+   - Parameterized tests recognized as `TEST_CASE`. Functions in production files classified as `ORDINARY_CODE`.
+   - Non-test functions inside test files classified as `TEST_HELPER`.
+2. Test-to-Code Mapping Hardening (`src/testing/test_mapper.py`):
+   - Added `test_file_entity_ids` check and `is_test_file` path check in `map_direct_calls` to prevent test-to-test helper calls or calls to fixtures from creating `TESTS` mappings to production code.
+3. Multi-Label Node Schema Resilience (`src/graph/queries.py`):
+   - Replaced fragile `labels(n)[0]` with `coalesce(head([lbl IN labels(n) WHERE lbl IN ['Class', 'Function', 'Method', 'SourceFile', 'Module']]), labels(n)[0]) AS type` in `GET_CLASSES_AND_FUNCTIONS_BY_SNAPSHOT`, `COUNT_NODES_AND_RELATIONSHIPS_BY_SNAPSHOT`, `SEARCH_ENTITIES_BY_SNAPSHOT`, `COUNT_ENTITIES_BY_SNAPSHOT`, and `GET_SNAPSHOT_GRAPH`.
+   - Replaced `labels(n)[0] = $entity_type` with `$entity_type IN labels(n)`.
+   - Prevents secondary `:TestCase` labels from overriding the primary AST entity type (`Function`, `Method`) in API responses and entity lookups.
+4. Concurrency Safety & Relationship Creation (`src/testing/queries.py`, `src/testing/test_intelligence_service.py`):
+   - Replaced `MERGE` with Cypher `CREATE` in `CREATE_MANUAL_TEST_MAPPING` so concurrent duplicate attempts hit `constraint_rel_tests_id` and fail fast with `DuplicateTestMappingError` (HTTP 409).
+   - Added validation guards: `HeuristicPromotionError` (HTTP 400) when creating heuristic mappings directly as `VERIFIED`, `VerificationAttributionError` (HTTP 400) when transitioning or creating `VERIFIED` mappings without `verified_by`, and `CrossRepositoryMappingError` (HTTP 400) when entities belong to different repositories.
+5. Dual Requirement-to-Test Traceability Query Scoping (`src/testing/queries.py`):
+   - Updated `COUNT_REQUIREMENT_TEST_TRACEABILITY` and `GET_REQUIREMENT_TEST_TRACEABILITY` to match `s:Snapshot` and `req:Requirement {repository_id: s.repository_id}` rather than non-existent `req.snapshot_id`, and require `(imp.status = 'verified' AND test_rel.status = 'verified')` for `has_verified_test`.
+   - Updated `GET_INDIRECT_TESTS_FOR_ENTITY` to filter out rejected mappings (`AND r.status <> 'rejected'`).
+6. API Route Path Handling & Error Codes (`src/api/routes/testing.py`, `tests/unit/test_api_routes.py`):
+   - Added HTTP 400 mappings for `CrossRepositoryMappingError`, `HeuristicPromotionError`, and `VerificationAttributionError`.
+   - Verified that greedy path converter `{test_entity_id:path}` correctly handles slashes (e.g. `func:snap1:tests/unit/test_auth.py:test_login:test_login`) without shadowing `/tests/{test_entity_id:path}/source`.
+7. Frontend State Management & Honest Terminology (`public/app.js`):
+   - Updated `switchSnapshot` to reset `liveTests`, `liveTestingCoverage`, `selectedTestEntity`, `selectedTestSource`, `selectedTestMappings`, `liveUnmappedEntities`, and `liveReqTests`.
+   - Renamed indirect test associations in Node Inspector to "Transitively Associated Tests (Upstream Callers)" with explicit static reachability disclaimers.
+8. Comprehensive Automated Testing:
+   - Expanded unit tests from 20 to 245 tests, including fixture exclusions, lifecycle hook exclusions, parameterized tests, cross-repo rejection, reviewer attribution requirements, path-like IDs, and coverage calculation.
+   - Live Neo4j integration test suite: 56 passing tests across all modules.
+   - Total test suite: **301 passed, 0 failures, 0 warnings** in 12.50s.
+
+---
 
 ### Entry 022 — Milestone 2.6 Test Intelligence and Test-to-Code Traceability Engine
 Date: 10 November 2026  

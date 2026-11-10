@@ -41,9 +41,12 @@ from src.services.source_store import (
     SourceStoreError,
 )
 from src.testing.models import (
+    CrossRepositoryMappingError,
+    HeuristicPromotionError,
     TestFramework,
     TestMappingMethod,
     TestMappingStatus,
+    VerificationAttributionError,
 )
 from src.testing.test_intelligence_service import (
     CodeEntityNotFoundError,
@@ -504,7 +507,7 @@ def create_test_mapping(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     except CodeEntityNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
-    except CrossSnapshotMappingError as e:
+    except (CrossSnapshotMappingError, CrossRepositoryMappingError, HeuristicPromotionError, VerificationAttributionError) as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
     except DuplicateTestMappingError as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
@@ -560,6 +563,8 @@ def update_test_mapping(
         )
     except TestMappingNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    except VerificationAttributionError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
     return TestMappingResponse(
         id=mapping.id,
@@ -597,5 +602,7 @@ def delete_test_mapping(
         deleted = test_service.delete_test_mapping(mapping_id=mapping_id)
     except TestMappingNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    except VerificationAttributionError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
     return {"success": deleted, "mapping_id": mapping_id}

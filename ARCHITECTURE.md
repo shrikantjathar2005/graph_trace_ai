@@ -198,21 +198,31 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
 - Deterministic static AST test intelligence engine connecting test functions and methods to the production code entities they exercise without executing uploaded code.
 - **Pure Static AST Test Detection (`TestDetector`)**:
   - Strictly static AST heuristic and convention analysis (zero dynamic execution of uploaded code, fixtures, or scripts).
-  - Identifies **pytest** conventions: functions matching `test_*`, classes matching `Test*` without `__init__`, methods matching `test_*` inside test classes, test decorators (`@pytest.mark.*`), and test imports (`import pytest`).
-  - Identifies **unittest** conventions: classes inheriting from `unittest.TestCase` or `TestCase`, methods matching `test_*`, and lifecycle fixtures (`setUp`, `tearDown`, `setUpClass`, `tearDownClass`).
-  - Excludes non-test utility functions (e.g., `helper_*`, `mock_*`, `setup_*`) from being misclassified as runnable test cases.
-  - Multi-label node model: Adds `:TestCase` label to existing `:Function` / `:Method` AST nodes, and persists framework metadata (`pytest`, `unittest`) and discovery method (`static_ast`).
+  - 5-Way Classification Role (`TestEntityRole`):
+    1. `TEST_CASE`: Runnable test functions/methods (`test_*` functions, `Test*` methods, `@pytest.mark.parametrize` tests).
+    2. `FIXTURE`: Test fixture functions (`@pytest.fixture`), explicitly excluded from runnable test counts.
+    3. `SETUP_TEARDOWN`: Unittest lifecycle hooks (`setUp`, `tearDown`, `setUpClass`, `tearDownClass`), excluded from runnable test counts.
+    4. `TEST_HELPER`: Non-test helper functions inside test files (e.g. `mock_*`, `build_*`, `create_*`), excluded from runnable test counts.
+    5. `ORDINARY_CODE`: Functions and methods inside non-test production files, regardless of imports.
+  - Multi-label node model: Adds `:TestCase` label to existing `:Function` / `:Method` AST nodes, persisting framework metadata (`pytest`, `unittest`) and discovery method (`static_ast`).
+  - Graph Query Resilience: Graph reader queries preserve the primary structural AST label via `coalesce(head([lbl IN labels(n) WHERE lbl IN ['Class', 'Function', 'Method', 'SourceFile', 'Module']]), labels(n)[0]) AS type` and `$entity_type IN labels(n)`, ensuring `:TestCase` multi-label addition never shadows or breaks AST entity inspection.
 - **Semantic Edge Direction & Mapping Invariants (`TestMapper`)**:
   - `(TestEntity)-[:TESTS {id, snapshot_id, status, mapping_method, confidence, evidence, created_at, updated_at, verified_by, verified_at}]->(CodeEntity)`.
   - Maps direct AST call sites originating from test functions to production targets resolved in the knowledge graph.
-  - Guards against unresolved calls (`target_id is None`) and ignores test-to-test helper calls.
+  - Excludes calls to fixtures, test lifecycle methods, or test-to-test helper calls from creating `TESTS` edges to production code.
   - Generates deterministic mapping IDs: `map_test:{clean_test_id}:{clean_target_id}:{snapshot_id}`.
-  - Business-level uniqueness enforced via Neo4j constraint `constraint_rel_tests_id` (`r.id IS UNIQUE`). Duplicate mapping creations fail fast with `DuplicateMappingError` (HTTP 409).
-- **Human Verification Semantics**:
+  - Concurrency Safety via Cypher `CREATE`: Uses Cypher `CREATE` rather than `MERGE`, ensuring concurrent duplicate mapping insertions trigger the database constraint `constraint_rel_tests_id` (`r.id IS UNIQUE`) and fail fast with `DuplicateTestMappingError` (HTTP 409).
+- **Human Verification Semantics & Policy Enforcement**:
   - `PROPOSED`: Statically discovered test mapping pending human review.
   - `VERIFIED`: Formally approved test-to-code mapping validated with explicit reviewer attribution (`verified_by`).
   - `REJECTED`: Declared non-exercising or obsolete test mapping; excluded from verified coverage and active forward trace.
-  - Transition to `VERIFIED` strictly requires non-empty `verified_by` reviewer attribution.
+  - Mandatory Reviewer Attribution: Transition to or creation of `VERIFIED` mappings strictly requires non-empty `verified_by`, failing with `VerificationAttributionError` (HTTP 400).
+  - Heuristic Promotion Guard: Attempting to create a heuristic mapping directly with `VERIFIED` status is rejected with `HeuristicPromotionError` (HTTP 400) to require human validation.
+  - Cross-Repository Boundary: Attempting to map entities across different repositories fails with `CrossRepositoryMappingError` (HTTP 400).
+- **Direct vs. Transitive Test Association**:
+  - Direct tests: Direct AST call targets (`(t)-[:TESTS]->(c)`).
+  - Transitively associated tests: Discovered via upstream callers in the dependency graph (`(t)-[:TESTS]->(caller)-[:CALLS*1..K]->(c)`).
+  - Honest UX terminology: Labeled as "Transitively Associated Tests (Upstream Callers)" with an explicit static disclaimer that static reachability does not guarantee runtime execution or dynamic coverage.
 - **Persistent Test Source Slices (`SourceStore` Integration)**:
   - Retrieves exact test function implementation slices directly from disk-backed `SourceStore` with line coordinates, total lines, truncation protection, and SHA-256 integrity digests.
 - **Auditable Verified Test-Mapping Coverage**:

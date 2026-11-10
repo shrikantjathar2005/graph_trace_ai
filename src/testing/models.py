@@ -49,6 +49,37 @@ class TestMappingMethod(str, Enum):
 TestMappingMethod.__test__ = False
 
 
+class TestEntityRole(str, Enum):
+    """
+    Specific role of an analyzed function or method.
+
+    Explicitly distinguishes independently runnable test cases from
+    fixtures, setup/teardown methods, test helpers, and ordinary production code.
+    """
+    TEST_CASE = "test_case"
+    FIXTURE = "fixture"
+    SETUP_TEARDOWN = "setup_teardown"
+    TEST_HELPER = "test_helper"
+    ORDINARY_CODE = "ordinary_code"
+
+TestEntityRole.__test__ = False
+
+
+class HeuristicPromotionError(ValueError):
+    """Raised when attempting to automatically promote heuristic mappings to verified without human attribution."""
+    pass
+
+
+class VerificationAttributionError(ValueError):
+    """Raised when attempting to promote a mapping to verified without required reviewer attribution."""
+    pass
+
+
+class CrossRepositoryMappingError(ValueError):
+    """Raised when attempting to create a mapping between entities belonging to different repositories."""
+    pass
+
+
 class TestArtifact(BaseModel):
     """
     Structured test function or method discovered via static analysis.
@@ -63,6 +94,7 @@ class TestArtifact(BaseModel):
         snapshot_id: Repository snapshot identifier.
         discovery_method: Method used to discover this test (ast_pattern, convention).
         class_name: Optional enclosing test class name (e.g. TestCalculator).
+        role: Specific testing role (TEST_CASE, FIXTURE, SETUP_TEARDOWN, TEST_HELPER, ORDINARY_CODE).
         is_nested: True if the test function is nested inside another function.
         docstring: Optional docstring attached to the test.
         decorators: Tuple of decorator expressions applied to the test.
@@ -80,6 +112,7 @@ class TestArtifact(BaseModel):
     snapshot_id: str
     discovery_method: TestDiscoveryMethod = TestDiscoveryMethod.AST_PATTERN
     class_name: Optional[str] = None
+    role: TestEntityRole = TestEntityRole.TEST_CASE
     is_nested: bool = False
     docstring: Optional[str] = None
     decorators: Tuple[str, ...] = ()
