@@ -1004,23 +1004,43 @@ Detects cyclic dependency loops (recursion, circular imports, circular inheritan
 
 ### 6.2 Get Verified Test-Mapping Coverage Metrics
 * **Endpoint**: `GET /api/v1/snapshots/{snapshot_id}/testing/coverage`
-* **Formula**:
-  $$\text{verified\_coverage\_percentage} = \left(\frac{\text{verified\_tested\_code\_entities}}{\text{total\_eligible\_code\_entities}}\right) \times 100.0$$
+* **Coverage Formula & Eligibility Rules**:
+  $$\text{verified\_test\_mapping\_coverage\_percentage} = \left(\frac{\text{code\_entities\_with\_verified\_tests}}{\text{total\_eligible\_code\_entities}}\right) \times 100.0$$
+  - **Denominator Eligibility (`total_eligible_code_entities`)**:
+    - **Eligible Labels**: Distinct nodes labeled `:Function`, `:Method`, or `:Class`.
+    - **Exclusions**:
+      - Test artifacts: Any node labeled `:TestCase` is strictly excluded.
+      - Test files: Any entity whose file path matches test directories/files (`tests/`, `test/`, `test_*.py`, `*_test.py`, `conftest.py`) is strictly excluded.
+      - Organizational entities: `:Module` and `:SourceFile` container nodes are excluded.
+      - Fixtures and test helpers: Excluded by test file path pattern and `:TestCase` taxonomy.
+    - **Uniqueness**: Each eligible code entity is counted exactly once (`count(n)`).
+    - **Snapshot Isolation**: Scoped strictly to `(s:Snapshot {id: $snapshot_id, status: 'completed'})`. Incomplete snapshots are rejected with HTTP 400.
+  - **Numerator Criteria (`code_entities_with_verified_tests`)**:
+    - Distinct eligible code entities with at least one `VERIFIED` direct incoming `TESTS` relationship (`(t)-[:TESTS {status: 'verified'}]->(c)`).
+    - **Exclusions**:
+      - `PROPOSED` mappings are strictly excluded.
+      - `REJECTED` mappings are strictly excluded.
+      - Transitive static reachability (`(t)-[:TESTS]->()-[:CALLS*]->(c)`) does NOT count as a verified direct test mapping.
+    - **Uniqueness**: Each verified code entity is counted exactly once (`count(DISTINCT c)`), regardless of how many tests exercise it.
+  - **Unmapped Gap Entities (`unmapped_eligible_code_entities`)**:
+    - Disjoint partition: $\text{unmapped} = \text{total\_eligible} - \text{verified\_entities}$.
 * **Response `200`**:
 ```json
 {
   "snapshot_id": "snap_1",
-  "total_tests": 12,
-  "pytest_count": 8,
-  "unittest_count": 4,
-  "total_eligible_code_entities": 25,
-  "verified_tested_code_entities": 18,
-  "unmapped_code_entities_count": 7,
-  "verified_coverage_percentage": 72.0,
-  "total_mappings_count": 22,
-  "verified_mappings_count": 18,
+  "repository_id": "repo_1",
+  "discovered_tests_count": 12,
   "proposed_mappings_count": 4,
-  "rejected_mappings_count": 0
+  "verified_mappings_count": 18,
+  "rejected_mappings_count": 0,
+  "total_eligible_code_entities": 25,
+  "code_entities_with_verified_tests": 18,
+  "code_entities_with_proposed_tests": 4,
+  "unmapped_eligible_code_entities": 7,
+  "total_requirements": 5,
+  "requirements_with_verified_tests": 4,
+  "verified_test_mapping_coverage_percentage": 72.0,
+  "explanation": "Verified test-mapping coverage: 72.0% (18/25 eligible production entities verified)."
 }
 ```
 

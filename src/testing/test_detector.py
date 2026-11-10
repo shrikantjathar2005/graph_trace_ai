@@ -38,7 +38,7 @@ def is_test_file(relative_path: str) -> bool:
 
     Criteria:
         1. Any directory segment matches 'test', 'tests', or 'testing'.
-        2. Filename starts with 'test_' or ends with '_test.py'.
+        2. Filename starts with 'test_', ends with '_test.py', or is 'conftest.py'.
     """
     posix = PurePosixPath(relative_path)
     parts = [p.lower() for p in posix.parts[:-1]]
@@ -47,7 +47,7 @@ def is_test_file(relative_path: str) -> bool:
     if any(p in TEST_DIR_PATTERNS for p in parts):
         return True
 
-    if filename.startswith(TEST_FILE_PREFIX) or filename.endswith(TEST_FILE_SUFFIX):
+    if filename.startswith(TEST_FILE_PREFIX) or filename.endswith(TEST_FILE_SUFFIX) or filename == "conftest.py":
         return True
 
     return False
@@ -99,10 +99,17 @@ class TestDetector:
 
         # Map class names to class metadata for inheritance checks
         class_map: Dict[str, ExtractedClass] = {c.name: c for c in parsed_file.classes}
+        classes_with_init: Set[str] = {m.class_name for m in parsed_file.methods if m.name == "__init__"}
         test_classes: Dict[str, Tuple[ExtractedClass, TestFramework]] = {}
 
         for cls in parsed_file.classes:
-            framework = self._classify_class(cls, has_unittest_import, has_pytest_import)
+            framework = self._classify_class(
+                cls=cls,
+                has_unittest_import=has_unittest_import,
+                has_pytest_import=has_pytest_import,
+                is_test_file=is_conventional_test_file,
+                has_init_method=(cls.name in classes_with_init),
+            )
             if framework is not None:
                 test_classes[cls.name] = (cls, framework)
 
@@ -137,9 +144,13 @@ class TestDetector:
 
         # 2. Scan methods inside classes
         for method in parsed_file.methods:
-            enclosing_class_info = test_classes.get(method.class_name)
-            enclosing_class = enclosing_class_info[0] if enclosing_class_info else None
-            class_framework = enclosing_class_info[1] if enclosing_class_info else None
+            enclosing_class = class_map.get(method.class_name)
+            enclosing_test_info = test_classes.get(method.class_name)
+            class_framework = (
+                enclosing_test_info[1]
+                if enclosing_test_info
+                else (TestFramework.UNKNOWN if enclosing_class is not None else None)
+            )
 
             framework, disc_method, role = self.classify_method(
                 method=method,
@@ -175,6 +186,8 @@ class TestDetector:
         cls: ExtractedClass,
         has_unittest_import: bool,
         has_pytest_import: bool,
+        is_test_file: bool = True,
+        has_init_method: bool = False,
     ) -> Optional[TestFramework]:
         """
         Determine if an extracted class is a test class and which framework it targets.
@@ -184,16 +197,20 @@ class TestDetector:
             if parent in self.UNITTEST_BASE_CLASSES or parent.endswith("TestCase"):
                 return TestFramework.UNITTEST
 
-        # Pytest: class named Test* (conventionally without __init__)
-        if cls.name.startswith("Test"):
+        # If not in a test file, non-TestCase classes are never test classes
+        if not is_test_file:
+            return None
+
+        # Pytest: class named Test* (pytest explicitly forbids __init__ constructor)
+        if cls.name.startswith("Test") and not has_init_method:
             if has_pytest_import:
                 return TestFramework.PYTEST
             if has_unittest_import:
                 return TestFramework.UNITTEST
             return TestFramework.PYTEST
 
-        # Decorator-based check (e.g. @pytest.mark...)
-        if any("pytest" in d for d in cls.decorators):
+        # Decorator-based check (e.g. @pytest.mark...) inside test files
+        if any("pytest" in d for d in cls.decorators) and not has_init_method:
             return TestFramework.PYTEST
 
         return None
@@ -258,21 +275,21 @@ class TestDetector:
         Explicitly distinguishes test cases, fixtures, setup/teardown methods, and test helpers.
         """
         is_conventional_test = is_test_file(file_path)
-        is_unittest_class = (
-            enclosing_class is not None and (
-                class_framework == TestFramework.UNITTEST
-                or any(
+        if class_framework is not None:
+            is_unittest_class = (class_framework == TestFramework.UNITTEST)
+            is_pytest_class = (class_framework == TestFramework.PYTEST)
+        else:
+            is_unittest_class = (
+                enclosing_class is not None and any(
                     parent in self.UNITTEST_BASE_CLASSES or parent.endswith("TestCase")
                     for parent in enclosing_class.parent_classes
                 )
             )
-        )
-        is_pytest_class = (
-            enclosing_class is not None and (
-                class_framework == TestFramework.PYTEST
-                or enclosing_class.name.startswith("Test")
+            is_pytest_class = (
+                is_conventional_test
+                and enclosing_class is not None
+                and enclosing_class.name.startswith("Test")
             )
-        )
 
         # 1. Check for fixture decorator
         is_fixture = any(
@@ -292,7 +309,7 @@ class TestDetector:
 
         # 4. Check for test naming convention: test_* or test
         is_test_name = method.name.startswith("test_") or method.name == "test"
-        if is_test_name:
+        if is_test_name and (is_unittest_class or is_pytest_class or (is_conventional_test and enclosing_class is None)):
             if is_unittest_class:
                 return TestFramework.UNITTEST, TestDiscoveryMethod.AST_PATTERN, TestEntityRole.TEST_CASE
             if is_pytest_class:

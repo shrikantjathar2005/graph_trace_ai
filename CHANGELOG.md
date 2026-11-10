@@ -20,10 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `src/testing/queries.py` & `src/testing/test_intelligence_service.py`:
     - Concurrency-safe relationship creation using Cypher `CREATE` on `constraint_rel_tests_id` returning `DuplicateTestMappingError` (HTTP 409).
     - Validation guards: `HeuristicPromotionError` (HTTP 400), `VerificationAttributionError` (HTTP 400), and `CrossRepositoryMappingError` (HTTP 400).
-    - Scoped requirement-test traceability queries to `s:Snapshot` and `req:Requirement {repository_id: s.repository_id}` with verified link requirements.
+    - Scoped requirement-test traceability and coverage queries to completed snapshots `(s:Snapshot {id: $snapshot_id, status: 'completed'})` with verified link requirements.
     - Excluded rejected test mappings from indirect test results (`r.status <> 'rejected'`).
-  - `public/app.js`: Cleared test state on snapshot switch and renamed indirect test associations in Node Inspector to "Transitively Associated Tests (Upstream Callers)" with explicit static reachability disclaimer.
-  - `tests/`: Added unit tests for path-like test entity IDs with slashes, `/source` endpoint non-shadowing, attribution and policy enforcement, and fixture exclusions. Full test suite now at **301 passing tests** (245 unit + 56 live Neo4j integration).
+  - `public/app.js`: Cleared test state on snapshot switch and updated metrics banner to state exact formula and eligibility rules. Renamed indirect test associations in Node Inspector to "Transitively Associated Tests (Upstream Callers)" with explicit static reachability disclaimer.
+  - `tests/`: Added unit tests for path-like test entity IDs with slashes, incomplete snapshot rejection (HTTP 400), `/source` endpoint non-shadowing, attribution and policy enforcement, parameterized helper exclusion, and `__init__` constructor rejection. Full test suite now at **304 passing tests** (248 unit + 56 live Neo4j integration).
 
 ## [0.11.0] - 2026-11-10
 

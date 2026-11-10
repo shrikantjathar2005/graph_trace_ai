@@ -2,8 +2,8 @@
 
 ## Project Status
 
-Current Milestone: M2.6 — Test Intelligence & Test-to-Code Traceability Correctness Audit  
-Status: Completed (301 tests collected, 301 passed, 0 skipped, 0 failures, 0 warnings)  
+Current Milestone: M2.6 — Test Intelligence & Test-to-Code Traceability Final Metric Verification  
+Status: Completed (304 tests collected, 304 passed, 0 skipped, 0 failures, 0 warnings)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 10 November 2026  
 
@@ -41,10 +41,12 @@ Audit Findings & Enhancements Completed:
 7. Frontend State Management & Honest Terminology (`public/app.js`):
    - Updated `switchSnapshot` to reset `liveTests`, `liveTestingCoverage`, `selectedTestEntity`, `selectedTestSource`, `selectedTestMappings`, `liveUnmappedEntities`, and `liveReqTests`.
    - Renamed indirect test associations in Node Inspector to "Transitively Associated Tests (Upstream Callers)" with explicit static reachability disclaimers.
-8. Comprehensive Automated Testing:
-   - Expanded unit tests from 20 to 245 tests, including fixture exclusions, lifecycle hook exclusions, parameterized tests, cross-repo rejection, reviewer attribution requirements, path-like IDs, and coverage calculation.
+8. Comprehensive Automated Testing & Metric Scoping:
+   - Hardened `TestDetector` to strictly reject `Test*` classes with `__init__` constructor per pytest collection conventions, and confirmed `@pytest.mark.parametrize` on helpers does not produce test cases.
+   - Enforced snapshot isolation across all coverage Cypher queries by scoping to `(s:Snapshot {id: $snapshot_id, status: 'completed'})`.
+   - Expanded unit tests to 248 tests, covering incomplete snapshot rejection, fixture exclusions, lifecycle hook exclusions, parameterized helper non-collection, `__init__` constructor rejection, cross-repo rejection, reviewer attribution, path-like IDs, and coverage calculation.
    - Live Neo4j integration test suite: 56 passing tests across all modules.
-   - Total test suite: **301 passed, 0 failures, 0 warnings** in 12.50s.
+   - Total test suite: **304 passed, 0 failures, 0 warnings** in 9.06s.
 
 ---
 

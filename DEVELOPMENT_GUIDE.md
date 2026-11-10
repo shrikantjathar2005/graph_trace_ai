@@ -510,11 +510,11 @@ GraphTrace AI provides a deterministic, zero-execution Test Intelligence engine 
 * Terminology standard: Labeled as "Transitively Associated Tests (Upstream Callers)". The system explicitly reminds developers that static reachability does not guarantee runtime execution or dynamic coverage.
 
 ### Auditable Coverage Metrics
-$$\text{Verified Test-Mapping Coverage \%} = \left(\frac{\text{verified\_tested\_code\_entities}}{\text{total\_eligible\_code\_entities}}\right) \times 100.0$$
+$$\text{Verified Test-Mapping Coverage \%} = \left(\frac{\text{code\_entities\_with\_verified\_tests}}{\text{total\_eligible\_code\_entities}}\right) \times 100.0$$
 
-* `total_eligible_code_entities`: Total production functions, methods, and classes in the snapshot excluding test files.
-* `verified_tested_code_entities`: Distinct eligible production entities with at least one `VERIFIED` incoming `TESTS` relationship.
-* `unmapped_code_entities_count`: Count of eligible production entities with 0 verified test mappings.
+* `total_eligible_code_entities`: Total distinct production functions, methods, and classes in the completed snapshot (strictly excludes test files, fixtures, test helpers, modules, and non-completed snapshots).
+* `code_entities_with_verified_tests`: Distinct eligible production entities with at least one `VERIFIED` direct incoming `TESTS` relationship. (Proposed mappings, rejected mappings, and transitive reachability are excluded).
+* `unmapped_eligible_code_entities`: Count of eligible production entities with 0 verified test mappings ($\text{total\_eligible} - \text{verified\_entities}$).
 * **Academic Terminology Policy**: Metrics are strictly reported as "Verified test-mapping coverage". GraphTrace AI never claims dynamic runtime execution, line, or branch coverage.
 
 ### Python SDK Usage Example

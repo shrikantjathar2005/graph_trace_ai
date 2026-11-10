@@ -1610,6 +1610,23 @@ def test_get_testing_coverage_success(client, mock_reader, mock_test_service):
     assert "Verified test-mapping coverage" in data["explanation"]
 
 
+def test_testing_endpoints_reject_incomplete_snapshot_400(client, mock_reader):
+    mock_reader.get_snapshot.return_value = MagicMock(id="snap_staging", status="staging")
+
+    resp_cov = client.get("/api/v1/snapshots/snap_staging/testing/coverage")
+    assert resp_cov.status_code == 400
+    assert "staging" in resp_cov.json()["detail"]
+
+    resp_tests = client.get("/api/v1/snapshots/snap_staging/tests")
+    assert resp_tests.status_code == 400
+
+    resp_unmapped = client.get("/api/v1/snapshots/snap_staging/testing/unmapped")
+    assert resp_unmapped.status_code == 400
+
+    resp_reqs = client.get("/api/v1/snapshots/snap_staging/testing/requirements")
+    assert resp_reqs.status_code == 400
+
+
 def test_get_unmapped_code_entities_success(client, mock_reader, mock_test_service):
     mock_reader.get_snapshot.return_value = MagicMock(id="snap1", status="completed")
     unmapped_item = UnmappedCodeEntity(

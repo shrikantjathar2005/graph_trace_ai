@@ -215,6 +215,15 @@ def test_doubling(val, expected):
     def test_ordinary_code_with_test_name_in_production_file(self):
         """Functions starting with test_ in non-test files are ordinary code, not test cases."""
         code = """
+import pytest
+
+class TestimonialsService:
+    def __init__(self):
+        self.active = True
+
+    def test_connection(self):
+        return self.active
+
 def test_connection():
     # Production health check function in src/db.py
     return True
@@ -228,8 +237,72 @@ def test_password_strength(password):
         assert len(tests) == 0
 
         funcs_by_name = {f.name: f for f in parsed.functions}
-        _, _, role = self.detector.classify_function(funcs_by_name["test_connection"], "src/db.py")
+        _, _, role = self.detector.classify_function(funcs_by_name["test_connection"], "src/db.py", has_pytest_import=True)
         assert role == TestEntityRole.ORDINARY_CODE
+
+        methods_by_name = {m.name: m for m in parsed.methods}
+        classes_by_name = {c.name: c for c in parsed.classes}
+        _, _, meth_role = self.detector.classify_method(
+            methods_by_name["test_connection"],
+            classes_by_name["TestimonialsService"],
+            "src/db.py",
+            has_pytest_import=True,
+        )
+        assert meth_role == TestEntityRole.ORDINARY_CODE
+
+    def test_parametrize_on_helper_does_not_turn_into_test_case(self):
+        """@pytest.mark.parametrize on a helper function or method must not make it a TEST_CASE."""
+        code = """
+import pytest
+
+@pytest.mark.parametrize("payload", [{"a": 1}, {"b": 2}])
+def helper_build_payload(payload):
+    return payload
+
+class TestPayloadSuite:
+    @pytest.mark.parametrize("data", [1, 2])
+    def helper_format_data(self, data):
+        return f"data:{data}"
+
+    def test_valid_payload(self):
+        assert True
+"""
+        parsed = self._parse_code(code, "tests/test_payloads.py")
+        tests = self.detector.detect_tests_in_file(parsed, snapshot_id="snap_test")
+
+        # Only test_valid_payload should be collected as TEST_CASE
+        assert len(tests) == 1
+        assert tests[0].test_name == "TestPayloadSuite.test_valid_payload"
+
+        funcs_by_name = {f.name: f for f in parsed.functions}
+        _, _, func_role = self.detector.classify_function(funcs_by_name["helper_build_payload"], "tests/test_payloads.py", has_pytest_import=True)
+        assert func_role == TestEntityRole.TEST_HELPER
+
+        methods_by_name = {m.name: m for m in parsed.methods}
+        classes_by_name = {c.name: c for c in parsed.classes}
+        _, _, meth_role = self.detector.classify_method(
+            methods_by_name["helper_format_data"],
+            classes_by_name["TestPayloadSuite"],
+            "tests/test_payloads.py",
+            class_framework=TestFramework.PYTEST,
+            has_pytest_import=True,
+        )
+        assert meth_role == TestEntityRole.TEST_HELPER
+
+    def test_pytest_class_with_init_constructor_excluded(self):
+        """Pytest collection rules explicitly reject Test* classes with __init__ constructor."""
+        code = """
+class TestWithConstructor:
+    def __init__(self, arg):
+        self.arg = arg
+
+    def test_method_inside_invalid_class(self):
+        pass
+"""
+        parsed = self._parse_code(code, "tests/test_invalid.py")
+        tests = self.detector.detect_tests_in_file(parsed, snapshot_id="snap_test")
+        # Must not collect methods from Test* class that has __init__
+        assert len(tests) == 0
 
     def test_false_positive_exclusion_in_test_directory(self):
         code = """

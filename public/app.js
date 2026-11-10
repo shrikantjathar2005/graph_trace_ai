@@ -2037,7 +2037,7 @@ function testsPage() {
       </div>
     </div>
     <div style="margin:-8px 0 16px;font-size:10px;color:var(--muted);font-style:italic;">
-      Auditable metric: Verified test-mapping coverage = (verified tested code entities / eligible production code entities). Strictly static AST call-target analysis; never claims dynamic runtime execution, line, or branch coverage.
+      Auditable metric: Verified test-mapping coverage = (distinct eligible code entities with ≥1 verified direct TESTS mapping / total eligible production functions, methods, and classes) × 100%. Denominator strictly excludes test files, fixtures, test helpers, modules, and non-completed snapshots. Transitive callers and proposed mappings are excluded from the verified numerator.
     </div>
   `;
 

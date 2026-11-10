@@ -89,6 +89,12 @@ def list_snapshot_tests(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Snapshot '{snapshot_id}' not found.",
         )
+    status_val = snapshot.status.value if hasattr(snapshot.status, "value") else str(snapshot.status)
+    if status_val.lower() != "completed":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Snapshot '{snapshot_id}' is in '{status_val}' state. Testing queries require a completed snapshot.",
+        )
 
     tests, _ = test_service.list_snapshot_tests(
         snapshot_id=snapshot_id,
@@ -135,6 +141,12 @@ def get_snapshot_testing_coverage(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Snapshot '{snapshot_id}' not found.",
         )
+    status_val = snapshot.status.value if hasattr(snapshot.status, "value") else str(snapshot.status)
+    if status_val.lower() != "completed":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Snapshot '{snapshot_id}' is in '{status_val}' state. Testing queries require a completed snapshot.",
+        )
 
     metrics = test_service.get_coverage_metrics(snapshot_id=snapshot_id)
     return TestCoverageMetricsResponse(
@@ -176,6 +188,12 @@ def get_unmapped_code_entities(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Snapshot '{snapshot_id}' not found.",
+        )
+    status_val = snapshot.status.value if hasattr(snapshot.status, "value") else str(snapshot.status)
+    if status_val.lower() != "completed":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Snapshot '{snapshot_id}' is in '{status_val}' state. Testing queries require a completed snapshot.",
         )
 
     unmapped, _ = test_service.get_unmapped_code_entities(
@@ -220,6 +238,12 @@ def get_requirement_test_traceability(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Snapshot '{snapshot_id}' not found.",
+        )
+    status_val = snapshot.status.value if hasattr(snapshot.status, "value") else str(snapshot.status)
+    if status_val.lower() != "completed":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Snapshot '{snapshot_id}' is in '{status_val}' state. Testing queries require a completed snapshot.",
         )
 
     items, _ = test_service.get_requirement_test_traceability(

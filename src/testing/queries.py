@@ -51,14 +51,16 @@ RETURN t.id AS test_id,
 """
 
 COUNT_DISCOVERED_TESTS = """
-MATCH (t {snapshot_id: $snapshot_id})
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+MATCH (t {snapshot_id: s.id})
 WHERE (t:TestCase OR t.is_test = true)
   AND ($framework IS NULL OR t.test_framework = $framework)
 RETURN count(t) AS total
 """
 
 GET_DISCOVERED_TESTS = """
-MATCH (t {snapshot_id: $snapshot_id})
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+MATCH (t {snapshot_id: s.id})
 WHERE (t:TestCase OR t.is_test = true)
   AND ($framework IS NULL OR t.test_framework = $framework)
 RETURN t.id AS id,
@@ -116,7 +118,8 @@ ORDER BY c.name ASC
 """
 
 GET_DIRECT_TESTS_FOR_ENTITY = """
-MATCH (t)-[r:TESTS]->(c {id: $entity_id, snapshot_id: $snapshot_id})
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+MATCH (t)-[r:TESTS {snapshot_id: s.id}]->(c {id: $entity_id, snapshot_id: s.id})
 RETURN t.id AS test_id,
        coalesce(t.test_name, t.name) AS test_name,
        coalesce(t.test_framework, 'unknown') AS framework,
@@ -143,8 +146,9 @@ ORDER BY test_name ASC
 """
 
 GET_INDIRECT_TESTS_FOR_ENTITY = """
-MATCH (t)-[r:TESTS]->(dep)-[:CALLS*1..3]->(c {id: $entity_id, snapshot_id: $snapshot_id})
-WHERE NOT (t)-[:TESTS]->(c)
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+MATCH (t)-[r:TESTS {snapshot_id: s.id}]->(dep {snapshot_id: s.id})-[:CALLS*1..3 {snapshot_id: s.id}]->(c {id: $entity_id, snapshot_id: s.id})
+WHERE NOT (t)-[:TESTS {snapshot_id: s.id}]->(c)
   AND r.status <> 'rejected'
 RETURN DISTINCT t.id AS test_id,
        coalesce(t.test_name, t.name) AS test_name,
@@ -236,49 +240,57 @@ RETURN count(r) AS deleted_count
 """
 
 GET_ELIGIBLE_CODE_ENTITIES_COUNT = """
-MATCH (n {snapshot_id: $snapshot_id})
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+MATCH (n {snapshot_id: s.id})
 WHERE (n:Function OR n:Method OR n:Class)
   AND NOT n:TestCase
-  AND NOT (coalesce(n.file_path, n.path) =~ '(?i).*(tests?/|test_|_test\\.py).*')
+  AND NOT (coalesce(n.file_path, n.path) =~ '(?i).*(tests?/|test_|_test\\.py|conftest\\.py).*')
 RETURN count(n) AS total
 """
 
 GET_VERIFIED_CODE_ENTITIES_COUNT = """
-MATCH (t)-[r:TESTS {snapshot_id: $snapshot_id, status: 'verified'}]->(c)
-WHERE NOT c:TestCase
-  AND NOT (coalesce(c.file_path, c.path) =~ '(?i).*(tests?/|test_|_test\\.py).*')
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+MATCH (t)-[r:TESTS {snapshot_id: s.id, status: 'verified'}]->(c {snapshot_id: s.id})
+WHERE (c:Function OR c:Method OR c:Class)
+  AND NOT c:TestCase
+  AND NOT (coalesce(c.file_path, c.path) =~ '(?i).*(tests?/|test_|_test\\.py|conftest\\.py).*')
 RETURN count(DISTINCT c) AS total
 """
 
 GET_PROPOSED_CODE_ENTITIES_COUNT = """
-MATCH (t)-[r:TESTS {snapshot_id: $snapshot_id, status: 'proposed'}]->(c)
-WHERE NOT c:TestCase
-  AND NOT (coalesce(c.file_path, c.path) =~ '(?i).*(tests?/|test_|_test\\.py).*')
-  AND NOT (()-[:TESTS {snapshot_id: $snapshot_id, status: 'verified'}]->(c))
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+MATCH (t)-[r:TESTS {snapshot_id: s.id, status: 'proposed'}]->(c {snapshot_id: s.id})
+WHERE (c:Function OR c:Method OR c:Class)
+  AND NOT c:TestCase
+  AND NOT (coalesce(c.file_path, c.path) =~ '(?i).*(tests?/|test_|_test\\.py|conftest\\.py).*')
+  AND NOT (()-[:TESTS {snapshot_id: s.id, status: 'verified'}]->(c))
 RETURN count(DISTINCT c) AS total
 """
 
 GET_MAPPING_COUNTS_BY_STATUS = """
-MATCH ()-[r:TESTS {snapshot_id: $snapshot_id}]->()
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+MATCH ()-[r:TESTS {snapshot_id: s.id}]->()
 RETURN r.status AS status, count(r) AS count
 """
 
 COUNT_UNMAPPED_CODE_ENTITIES = """
-MATCH (c {snapshot_id: $snapshot_id})
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+MATCH (c {snapshot_id: s.id})
 WHERE (c:Function OR c:Method OR c:Class)
   AND NOT c:TestCase
-  AND NOT (coalesce(c.file_path, c.path) =~ '(?i).*(tests?/|test_|_test\\.py).*')
-  AND NOT (()-[:TESTS {snapshot_id: $snapshot_id, status: 'verified'}]->(c))
+  AND NOT (coalesce(c.file_path, c.path) =~ '(?i).*(tests?/|test_|_test\\.py|conftest\\.py).*')
+  AND NOT (()-[:TESTS {snapshot_id: s.id, status: 'verified'}]->(c))
 RETURN count(c) AS total
 """
 
 GET_UNMAPPED_CODE_ENTITIES = """
-MATCH (c {snapshot_id: $snapshot_id})
+MATCH (s:Snapshot {id: $snapshot_id, status: 'completed'})
+MATCH (c {snapshot_id: s.id})
 WHERE (c:Function OR c:Method OR c:Class)
   AND NOT c:TestCase
-  AND NOT (coalesce(c.file_path, c.path) =~ '(?i).*(tests?/|test_|_test\\.py).*')
-  AND NOT (()-[:TESTS {snapshot_id: $snapshot_id, status: 'verified'}]->(c))
-OPTIONAL MATCH (t)-[r_prop:TESTS {snapshot_id: $snapshot_id, status: 'proposed'}]->(c)
+  AND NOT (coalesce(c.file_path, c.path) =~ '(?i).*(tests?/|test_|_test\\.py|conftest\\.py).*')
+  AND NOT (()-[:TESTS {snapshot_id: s.id, status: 'verified'}]->(c))
+OPTIONAL MATCH (t)-[r_prop:TESTS {snapshot_id: s.id, status: 'proposed'}]->(c)
 WITH c, count(r_prop) AS proposed_count
 RETURN c.id AS id,
        c.name AS name,
