@@ -619,6 +619,20 @@ curl -X POST http://127.0.0.1:8000/api/v1/evidence/retrieve \
   }'
 ```
 
+### 14.5 Evidence Explorer User Interface (Milestone 3.2)
+- Accessible through the dedicated `Evidence explorer` sidebar link (`data-view="evidence"`) and the Node Inspector "Evidence" tab.
+- **7 Structured Evidence Panels**:
+  1. **Target**: Entity name, type, qualified symbol key, file path, source coordinates, repository, snapshot, and docstring.
+  2. **Requirements**: Direct verified mappings, direct proposed mappings, and transitive requirement associations with distance and intermediate path display.
+  3. **Dependencies & Callers**: Outgoing calls/imports and incoming callers with line numbers, relationship types, and certainty badges.
+  4. **Change Impact**: Direct dependents (depth 1), transitive dependents (depth $\ge 2$), and representative dependency paths.
+  5. **Testing**: Direct verified test mappings, proposed test mappings, transitively associated tests, and coverage gap alerts.
+  6. **Source Evidence**: Persistent source slices, line numbers, truncation flags, and 64-character SHA-256 cryptographic digests.
+  7. **Evidence Details / All Items**: Prioritized ranking (`#1` to `#N`) with distinct certainty badges and human review status.
+- **Certainty vs. Verification**: Distinct badges clearly distinguish Deterministic AST extraction, Human Verification, Heuristic inference, and Unresolved symbols.
+- **Truncation & Validation Alerts**: Prominently displays truncation indicators (`is_truncated`, `truncation_reasons`), invariant warnings, and explicit missing evidence dimensions.
+- **Interactive Navigation**: Every evidence item allows one-click navigation to select the node in the Knowledge Graph or open its persistent source code slice in the code inspector.
+
 
 
 

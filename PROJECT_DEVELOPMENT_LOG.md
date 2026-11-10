@@ -2,14 +2,51 @@
 
 ## Project Status
 
-Current Milestone: M3.1 — Deterministic Evidence Retrieval Engine (Audited & Verified)  
+Current Milestone: M3.2 — Evidence Explorer User Interface  
 Status: Completed (332 tests collected, 332 passed, 0 skipped, 0 failures, 0 warnings)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
-Last Updated: 10 November 2026  
+Last Updated: 11 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 026 — Milestone 3.2 Evidence Explorer User Interface
+Date: 11 November 2026  
+Status: Completed  
+Objective:
+Build a dedicated Evidence Explorer in the frontend (`public/`) that allows developers to inspect the multi-dimensional, deterministic `EvidenceBundle` produced by Milestone 3.1 without executing code or calling external paid APIs.
+
+Implementation Summary:
+1. Navigation & Entry Points:
+   - Added dedicated `Evidence explorer` navigation button (`data-view="evidence"`) under `TRACE` in `public/index.html`.
+   - Added "Evidence" tab to the Node Inspector (`public/app.js` -> `inspector(n)` and `inspectorContent(n)`) displaying top-ranked items, certainty pills, truncation alerts, and quick launch button.
+   - Added `🔍 Evidence Explorer` action button in the Node Inspector footer.
+2. 7 Structured Evidence Panels (`evidencePage`):
+   - **Section A: Target Component**: Name, type, qualified symbol key, file coordinates, repository and snapshot metadata, docstring, and quick graph/source navigation buttons.
+   - **Section B: Requirements**: Segregates Direct Verified implementations (with reviewer attribution and notes), Direct Proposed implementations (pending review), and Transitive requirement associations with dependency path visualization (`path_via`).
+   - **Section C: Dependencies & Callers**: Outgoing calls/imports and incoming callers with line numbers, relationship types, certainty badges, and node navigation buttons.
+   - **Section D: Change Impact Blast Radius**: Direct dependents (depth 1), transitive dependents (depth $\ge 2$), intermediate path entities, and representative path display.
+   - **Section E: Testing**: Direct verified test cases with framework badges (`pytest`/`unittest`), proposed test mappings, transitively associated tests via upstream callers, and prominent coverage gap alerts when no verified tests exist.
+   - **Section F: Source Evidence**: Persistent source code slices from `SourceStore`, line coordinate boundaries, truncation indicators, and 64-character SHA-256 cryptographic integrity digests.
+   - **Section G: Prioritized Evidence Items**: Complete monotonic ranking hierarchy (Tiers 1–11) with `#1` to `#N` badges, 13-member taxonomy tags, certainty badges, human verification status, and retrieval explanations.
+3. Certainty Visualization & Verification Decoupling:
+   - Designed distinct CSS badges in `public/styles.css`: `Deterministic` (blue), `Human Verified` (green), `Heuristic` (amber), and `Unresolved` (purple).
+   - Strictly decoupled relationship certainty from human verification status, preventing misleading equivalences.
+4. Truncation, Invariant Warnings & Missing Evidence Alerts:
+   - Rendered prominent truncation warning banner detailing exact reasons from `bundle.truncation_reasons`.
+   - Rendered invariant warning banner for `bundle.warnings`.
+   - Rendered explicit missing evidence dimensions banner for `bundle.missing_evidence`.
+   - Displayed heuristic inclusion flag (`bundle.include_heuristic`).
+5. Interactive Navigation & State Isolation:
+   - Reset old results immediately upon snapshot switch or target component selection change, preventing stale data display.
+   - Enabled one-click navigation to select nodes in the Knowledge Graph or view source code with line highlighting while preserving repository/snapshot context.
+6. Testing & Boundary Documentation:
+   - Extended `tests/integration/test_frontend_integration.py` to verify static template elements, stylesheet rules, API client functions, and end-to-end evidence retrieval workflow.
+   - Accurately documented testing boundary: HTTP-level TestClient verification; browser JavaScript execution is not performed because headless browser automation frameworks (Playwright/Selenium) are not installed in the zero-cost venv.
+   - Full test suite verified: **332 passed out of 332 tests** against live Neo4j.
+
+---
 
 ### Entry 025 — Milestone 3.1 Post-Implementation Correctness Audit
 Date: 10 November 2026  

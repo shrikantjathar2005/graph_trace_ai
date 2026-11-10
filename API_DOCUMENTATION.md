@@ -1285,9 +1285,9 @@ All gathered evidence items are deterministically sorted by `EvidenceRanker` usi
   - Sub-collections (`requirements`, `tests`, `dependency_relationships`, `source_excerpts`) contain only items that survived ranking truncation.
   - The returned bundle explicitly indicates `is_truncated: true` and includes detailed `truncation_reasons`.
 
-#### Frontend Client Integration
+#### Frontend Client & Evidence Explorer Integration
 - `public/api.js` provides `window.GraphTraceAPI.retrieveEvidence(payload)` for executing evidence retrieval calls from the browser.
-- A dedicated visual evidence explorer page/modal is slated for Milestone 3.2 alongside local LLM explanation generation.
+- The dedicated **Evidence Explorer** view (`public/app.js` -> `evidencePage()`) and Node Inspector "Evidence" tab render the returned bundle into 7 inspectable panels with distinct certainty badges, truncation indicators, and bidirectional graph/source navigation (Milestone 3.2).
 
 #### Example Request
 ```json

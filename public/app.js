@@ -84,6 +84,17 @@ let liveReqTestsLoading = false;
 let selectedEntityTests = null;
 let selectedEntityTestsLoading = false;
 
+// Milestone 3.2: Evidence Explorer State
+let evidenceBundle = null;
+let evidenceLoading = false;
+let evidenceError = null;
+let evidenceTargetId = null;
+let activeEvidenceSection = "all"; // "all" | "target" | "requirements" | "dependencies" | "impact" | "testing" | "source"
+let evidenceDepth = 3;
+let evidenceMaxItems = 100;
+let evidenceIncludeHeuristic = false;
+let evidenceIncludeSource = true;
+
 // Fallback Sample Nodes & Edges (preserved from UI mock when in offline/sample mode)
 const SAMPLE_NODES = [
   { id: "endpoint", name: "POST /api/login", type: "API endpoint", kind: "code", symbol: "↗", path: "src/api/auth.py", line: "Lines 10-25", x: 75, y: 175, desc: "HTTP entry point for a client sign-in request.", why: "Start here to trace external requests into application logic.", in: [], out: [["ROUTES TO", "controller"]], sample: "POST /api/login" },
@@ -267,6 +278,15 @@ async function switchSnapshot(snapshotId, repoName = "") {
     if (view === "tests") {
       loadTestingData(true);
     }
+
+    // Reset Evidence Explorer state for new snapshot
+    evidenceBundle = null;
+    evidenceLoading = false;
+    evidenceError = null;
+    evidenceTargetId = null;
+    if (view === "evidence" && selected) {
+      loadEvidenceBundle(selected);
+    }
     notify(`Loaded snapshot: ${snapshotId.slice(0, 8)}... (${liveNodes.length} nodes)`);
   } catch (err) {
     console.error("Failed loading snapshot graph:", err);
@@ -370,7 +390,7 @@ async function fetchEntityInspectorData(entityId) {
       if (tab === "code") {
         renderInspectorSource();
       }
-      if (tab === "requirements" || tab === "tests") {
+      if (tab === "requirements" || tab === "tests" || tab === "evidence") {
         const insp = $(".inspector");
         if (insp) {
           const n = getNode(selected);
@@ -941,6 +961,9 @@ function inspectorContent(n) {
   if (tab === "tests") {
     return renderInspectorTests(n);
   }
+  if (tab === "evidence") {
+    return renderInspectorEvidence(n);
+  }
 
   // Overview Tab
   const details = selectedEntityDetails;
@@ -1157,13 +1180,14 @@ function inspector(n) {
         <div class="inspector-path">${esc(n.path || "Source artifact")}</div>
       </div>
       <div class="inspector-tabs">
-        ${[["overview", "Overview"], ["code", "Code"], ["dependencies", "Links"], ["impact", "Impact"], ["requirements", "Requirements"], ["tests", "Tests"]].map(t =>
+        ${[["overview", "Overview"], ["code", "Code"], ["dependencies", "Links"], ["impact", "Impact"], ["requirements", "Requirements"], ["tests", "Tests"], ["evidence", "Evidence"]].map(t =>
           `<button type="button" data-tab="${t[0]}" class="${tab === t[0] ? "active" : ""}">${t[1]}</button>`
         ).join("")}
       </div>
       <div class="inspector-content">${inspectorContent(n)}</div>
       <div class="inspector-actions">
-        ${btn("⚡ Analyze Impact", "run-entity-impact", "button button-dark button-small")}
+        ${btn("🔍 Evidence Explorer", "open-evidence-explorer", "button button-dark button-small")}
+        ${btn("⚡ Analyze Impact", "run-entity-impact", "button button-outline button-small")}
         ${btn("⌘ Edit code", "edit-code", "button button-outline button-small")}
         ${btn("Trace callers", "trace-callers", "button button-outline button-small")}
         ${btn("Trace callees", "trace-callees", "button button-outline button-small")}
@@ -2504,6 +2528,831 @@ function wireTesting() {
   }
 }
 
+// -------------------------------------------------------------
+// Milestone 3.2: Evidence Explorer User Interface
+// -------------------------------------------------------------
+function renderCertaintyBadge(certainty) {
+  const c = (certainty || "deterministic").toLowerCase();
+  if (c === "human_verified") {
+    return `<span class="certainty-badge certainty-human-verified" title="Human verified provenance">Human Verified</span>`;
+  }
+  if (c === "heuristic") {
+    return `<span class="certainty-badge certainty-heuristic" title="Inferred via heuristic conventions">Heuristic</span>`;
+  }
+  if (c === "unresolved") {
+    return `<span class="certainty-badge certainty-unresolved" title="External or unresolved symbol">Unresolved</span>`;
+  }
+  return `<span class="certainty-badge certainty-deterministic" title="Syntactically extracted deterministic relationship">Deterministic</span>`;
+}
+
+function renderVerificationBadge(status) {
+  const s = (status || "not_applicable").toLowerCase();
+  if (s === "verified") {
+    return `<span class="trace-status-badge trace-status-verified" title="Human verified">Verified</span>`;
+  }
+  if (s === "proposed") {
+    return `<span class="trace-status-badge trace-status-proposed" title="Proposed mapping pending review">Proposed</span>`;
+  }
+  if (s === "rejected") {
+    return `<span class="trace-status-badge trace-status-rejected" title="Rejected mapping">Rejected</span>`;
+  }
+  return `<span class="tiny-muted" style="font-size:9px;font-family:var(--mono-font);">N/A</span>`;
+}
+
+function renderAssociationType(isDirect, distance = 0) {
+  if (isDirect) {
+    return `<span class="pill" style="font-size:9px;background:rgba(16,185,129,0.15);color:#059669;border-color:rgba(16,185,129,0.3)">Direct</span>`;
+  }
+  return `<span class="pill" style="font-size:9px;background:rgba(147,51,234,0.15);color:#7c3aed;border-color:rgba(147,51,234,0.3)">Transitive (${distance} hops)</span>`;
+}
+
+function renderRequirementCard(r) {
+  return `
+    <div class="evidence-item-card" style="margin-bottom:0;">
+      <div class="evidence-item-head">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span class="trace-req-key">${esc(r.external_id || r.requirement_id)}</span>
+          <span class="tag">${esc(r.priority || "MEDIUM")}</span>
+          ${renderVerificationBadge(r.mapping_status)}
+          ${renderAssociationType(r.is_direct, r.distance)}
+        </div>
+        <span class="tiny-muted" style="font-size:9px;">Method: ${esc(r.mapping_method)}</span>
+      </div>
+      <strong style="font-size:12px;display:block;margin:4px 0 2px;">${esc(r.title)}</strong>
+      ${r.description ? `<p style="margin:2px 0 6px;font-size:11px;color:var(--ink-soft);">${esc(r.description)}</p>` : ""}
+      ${r.evidence_notes ? `<div class="tiny-muted" style="font-style:italic;margin-top:4px;">Evidence: "${esc(r.evidence_notes)}"</div>` : ""}
+      ${r.path_via && r.path_via.length > 0 ? `
+        <div class="tiny-muted" style="margin-top:6px;font-family:var(--mono-font);font-size:9px;">
+          Dependency Path: ${r.path_via.map(mid => esc(mid.split(":").pop())).join(" → ")}
+        </div>
+      ` : ""}
+    </div>
+  `;
+}
+
+function renderTestEvidenceCard(t) {
+  return `
+    <div class="evidence-item-card" style="margin-bottom:0;">
+      <div class="evidence-item-head">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span class="pill" style="font-size:9px;">${esc(t.framework)}</span>
+          <strong>${esc(t.test_name)}</strong>
+          ${renderVerificationBadge(t.mapping_status)}
+          ${renderAssociationType(t.is_direct, 0)}
+        </div>
+        <div style="display:flex;gap:4px;">
+          <button class="button button-outline button-small" style="font-size:10px;padding:2px 8px;" data-select-node="${t.test_entity_id}">Inspect Test ↗</button>
+          <button class="button button-outline button-small" style="font-size:10px;padding:2px 8px;" data-view-source-id="${t.test_entity_id}">Test Source ↗</button>
+        </div>
+      </div>
+      <div class="tiny-muted" style="font-family:var(--mono-font);font-size:9px;margin:3px 0 4px;">
+        ${esc(t.file_path)}:${t.start_line}-${t.end_line} · Technique: ${esc(t.mapping_method)}
+      </div>
+      ${t.evidence_notes ? `<div class="tiny-muted" style="font-style:italic;">Evidence: "${esc(t.evidence_notes)}"</div>` : ""}
+    </div>
+  `;
+}
+
+function renderEvidenceTargetSection(target, bundle) {
+  if (!target) {
+    return `<div class="source-unavailable">Target entity metadata could not be resolved.</div>`;
+  }
+  return `
+    <div class="panel" style="padding:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="pill" style="font-size:12px;">${esc(target.entity_type)}</span>
+          <h3 style="margin:0;font-size:16px;">${esc(target.name)}</h3>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button class="button button-outline button-small" data-select-node="${target.entity_id}">Inspect in Knowledge Graph ↗</button>
+          <button class="button button-outline button-small" data-view-source-id="${target.entity_id}">View Source Slices ↗</button>
+        </div>
+      </div>
+      <div class="evidence-target-grid">
+        <div class="evidence-target-cell">
+          <div class="evidence-target-cell-lbl">Internal Entity ID</div>
+          <div class="evidence-target-cell-val">${esc(target.entity_id)}</div>
+        </div>
+        <div class="evidence-target-cell">
+          <div class="evidence-target-cell-lbl">Qualified Symbol Key</div>
+          <div class="evidence-target-cell-val">${esc(target.symbol_key || target.name)}</div>
+        </div>
+        <div class="evidence-target-cell">
+          <div class="evidence-target-cell-lbl">Source File & Coordinates</div>
+          <div class="evidence-target-cell-val">${esc(target.file_path)}:${target.start_line}-${target.end_line}</div>
+        </div>
+        <div class="evidence-target-cell">
+          <div class="evidence-target-cell-lbl">Snapshot & Repository</div>
+          <div class="evidence-target-cell-val">${esc(bundle.snapshot_id.slice(0, 12))}… (${esc(bundle.repository_id)})</div>
+        </div>
+      </div>
+      ${target.docstring ? `
+        <div style="margin-top:12px;padding:10px 12px;background:var(--panel-soft);border-radius:6px;border:1px solid var(--line);">
+          <div class="evidence-target-cell-lbl">Docstring / Documentation</div>
+          <p style="margin:4px 0 0;font-size:11px;color:var(--ink);">${esc(target.docstring)}</p>
+        </div>
+      ` : ""}
+    </div>
+  `;
+}
+
+function renderEvidenceRequirementsSection(requirements, bundle) {
+  if (!requirements || requirements.length === 0) {
+    return `
+      <div class="panel" style="padding:16px;">
+        <div class="source-unavailable">
+          <span>ℹ️</span>
+          <div>
+            <strong>No Software Requirements Mapped</strong>
+            <p style="margin:4px 0 0;font-size:11px;">No direct or transitive requirement links are associated with this component in the active snapshot.</p>
+          </div>
+          <button class="button button-outline button-small" data-action="open-map-dialog" data-entity-id="${bundle.target_entity_id}">+ Map to Requirement</button>
+        </div>
+      </div>
+    `;
+  }
+
+  const directVerified = requirements.filter(r => r.is_direct && r.mapping_status === "verified");
+  const directProposed = requirements.filter(r => r.is_direct && r.mapping_status === "proposed");
+  const transitive = requirements.filter(r => !r.is_direct);
+
+  return `
+    <div style="display:flex;flex-direction:column;gap:14px;">
+      ${directVerified.length > 0 ? `
+        <div class="panel" style="padding:16px;">
+          <h4 style="margin-top:0;display:flex;align-items:center;gap:6px;">
+            <span>✓ Direct Verified Implementation Requirements</span>
+            <span class="pill" style="font-size:10px;">${directVerified.length}</span>
+          </h4>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${directVerified.map(r => renderRequirementCard(r)).join("")}
+          </div>
+        </div>
+      ` : ""}
+
+      ${directProposed.length > 0 ? `
+        <div class="panel" style="padding:16px;">
+          <h4 style="margin-top:0;display:flex;align-items:center;gap:6px;">
+            <span>⏳ Direct Proposed Requirements (Pending Review)</span>
+            <span class="pill" style="font-size:10px;">${directProposed.length}</span>
+          </h4>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${directProposed.map(r => renderRequirementCard(r)).join("")}
+          </div>
+        </div>
+      ` : ""}
+
+      ${transitive.length > 0 ? `
+        <div class="panel" style="padding:16px;">
+          <h4 style="margin-top:0;display:flex;align-items:center;gap:6px;">
+            <span>⤷ Transitively Associated Requirements</span>
+            <span class="pill" style="font-size:10px;">${transitive.length}</span>
+          </h4>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${transitive.map(r => renderRequirementCard(r)).join("")}
+          </div>
+        </div>
+      ` : ""}
+    </div>
+  `;
+}
+
+function renderEvidenceDependenciesSection(relationships, codeEntities, targetId) {
+  if (!relationships || relationships.length === 0) {
+    return `<div class="panel" style="padding:16px;"><div class="source-unavailable">No outgoing dependencies or incoming callers recorded.</div></div>`;
+  }
+
+  const entityMap = new Map((codeEntities || []).map(e => [e.entity_id, e]));
+  const outgoing = relationships.filter(r => r.source_id === targetId);
+  const incoming = relationships.filter(r => r.target_id === targetId);
+
+  return `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(320px, 1fr));gap:16px;">
+      <div class="panel" style="padding:16px;">
+        <h4 style="margin-top:0;">Outgoing Dependencies (${outgoing.length})</h4>
+        <p class="tiny-muted" style="margin-bottom:10px;">Functions, classes, or modules invoked or extended by target.</p>
+        ${outgoing.length === 0 ? `<div class="tiny-muted">No outgoing calls or imports.</div>` : `
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${outgoing.map(rel => {
+              const targetEnt = entityMap.get(rel.target_id);
+              const targetName = targetEnt ? targetEnt.name : rel.target_id.split(":").pop();
+              return `
+                <div class="test-mapping-row" style="background:var(--panel-soft);border-radius:6px;padding:10px 12px;">
+                  <div>
+                    <div style="display:flex;align-items:center;gap:6px;">
+                      <span class="pill" style="font-size:9px;">${esc(rel.relationship_type)}</span>
+                      <strong>${esc(targetName)}</strong>
+                      ${renderCertaintyBadge(rel.certainty)}
+                    </div>
+                    <div class="tiny-muted" style="font-family:var(--mono-font);font-size:9px;margin-top:3px;">
+                      ${esc(targetEnt ? targetEnt.file_path : "external")}${rel.call_line ? ` (line ${rel.call_line})` : ""}
+                    </div>
+                  </div>
+                  <button class="button button-outline button-small" style="font-size:10px;padding:3px 8px;" data-select-node="${rel.target_id}">Inspect ↗</button>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        `}
+      </div>
+
+      <div class="panel" style="padding:16px;">
+        <h4 style="margin-top:0;">Incoming Callers (${incoming.length})</h4>
+        <p class="tiny-muted" style="margin-bottom:10px;">Functions or methods directly invoking target.</p>
+        ${incoming.length === 0 ? `<div class="tiny-muted">No incoming callers discovered.</div>` : `
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${incoming.map(rel => {
+              const callerEnt = entityMap.get(rel.source_id);
+              const callerName = callerEnt ? callerEnt.name : rel.source_id.split(":").pop();
+              return `
+                <div class="test-mapping-row" style="background:var(--panel-soft);border-radius:6px;padding:10px 12px;">
+                  <div>
+                    <div style="display:flex;align-items:center;gap:6px;">
+                      <span class="pill" style="font-size:9px;">${esc(rel.relationship_type)}</span>
+                      <strong>${esc(callerName)}</strong>
+                      ${renderCertaintyBadge(rel.certainty)}
+                    </div>
+                    <div class="tiny-muted" style="font-family:var(--mono-font);font-size:9px;margin-top:3px;">
+                      ${esc(callerEnt ? callerEnt.file_path : "unknown")}${rel.call_line ? ` (line ${rel.call_line})` : ""}
+                    </div>
+                  </div>
+                  <button class="button button-outline button-small" style="font-size:10px;padding:3px 8px;" data-select-node="${rel.source_id}">Inspect ↗</button>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+}
+
+function renderEvidenceImpactSection(summary, items, codeEntities) {
+  const entityMap = new Map((codeEntities || []).map(e => [e.entity_id, e]));
+  const impactItems = (items || []).filter(it => it.evidence_type === "impact_direct" || it.evidence_type === "impact_transitive");
+
+  const directImpact = impactItems.filter(it => it.evidence_type === "impact_direct");
+  const transitiveImpact = impactItems.filter(it => it.evidence_type === "impact_transitive");
+
+  return `
+    <div class="panel" style="padding:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:14px;">
+        <div>
+          <h4 style="margin:0;">Change Impact Blast Radius</h4>
+          <p class="tiny-muted" style="margin:2px 0 0;">Components affected if this component is altered (max depth reached: ${summary.max_depth_reached || 0}).</p>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <span class="pill">Total: ${summary.total_impacted || impactItems.length}</span>
+          <span class="pill">Direct: ${summary.direct_impacted_count || directImpact.length}</span>
+          <span class="pill">Transitive: ${summary.transitive_impacted_count || transitiveImpact.length}</span>
+        </div>
+      </div>
+
+      ${impactItems.length === 0 ? `
+        <div class="source-unavailable">No dependent entities in blast radius. This component is an entry point or leaf in the graph.</div>
+      ` : `
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          ${impactItems.map(it => {
+            const ent = entityMap.get(it.source_entity_id);
+            const isDirect = it.evidence_type === "impact_direct";
+            const depth = it.metadata && it.metadata.depth ? it.metadata.depth : (isDirect ? 1 : 2);
+            const intermediates = (it.metadata && it.metadata.intermediate_entities) || [];
+            return `
+              <div class="evidence-item-card" style="margin-bottom:0;">
+                <div class="evidence-item-head">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span class="pill" style="font-size:9px;">${isDirect ? "Direct (Depth 1)" : `Transitive (Depth ${depth})`}</span>
+                    <strong>${esc(ent ? ent.name : it.source_entity_id.split(":").pop())}</strong>
+                    ${renderCertaintyBadge(it.certainty)}
+                  </div>
+                  <div style="display:flex;gap:4px;">
+                    <button class="button button-outline button-small" style="font-size:10px;padding:2px 8px;" data-select-node="${it.source_entity_id}">Inspect ↗</button>
+                    <button class="button button-outline button-small" style="font-size:10px;padding:2px 8px;" data-view-source-id="${it.source_entity_id}">Source ↗</button>
+                  </div>
+                </div>
+                <div class="evidence-item-explanation">${esc(it.explanation)}</div>
+                ${intermediates.length > 0 ? `
+                  <div style="margin-top:6px;font-size:10px;color:var(--muted);font-family:var(--mono-font);">
+                    Via: ${intermediates.map(mid => {
+                      const mEnt = entityMap.get(mid);
+                      return esc(mEnt ? mEnt.name : mid.split(":").pop());
+                    }).join(" → ")}
+                  </div>
+                ` : ""}
+              </div>
+            `;
+          }).join("")}
+        </div>
+      `}
+    </div>
+  `;
+}
+
+function renderEvidenceTestingSection(tests, bundle) {
+  if (!tests || tests.length === 0) {
+    return `
+      <div class="panel" style="padding:16px;">
+        <div class="evidence-alert-box evidence-alert-warning" style="margin-bottom:12px;">
+          <strong>⚠️ Coverage Gap Identified:</strong> No direct or transitive test cases were discovered exercising this component in snapshot <code>${esc(bundle.snapshot_id.slice(0, 10))}…</code>.
+        </div>
+        <p class="tiny-muted">Authoring an automated test function or verifying proposed test links will increase your test-to-code traceability coverage.</p>
+      </div>
+    `;
+  }
+
+  const directVerified = tests.filter(t => t.is_direct && t.mapping_status === "verified");
+  const directProposed = tests.filter(t => t.is_direct && t.mapping_status === "proposed");
+  const transitive = tests.filter(t => !t.is_direct);
+
+  return `
+    <div style="display:flex;flex-direction:column;gap:14px;">
+      ${directVerified.length > 0 ? `
+        <div class="panel" style="padding:16px;">
+          <h4 style="margin-top:0;display:flex;align-items:center;gap:6px;">
+            <span>✓ Direct Verified Test Cases</span>
+            <span class="pill" style="font-size:10px;">${directVerified.length}</span>
+          </h4>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${directVerified.map(t => renderTestEvidenceCard(t)).join("")}
+          </div>
+        </div>
+      ` : `
+        <div class="evidence-alert-box evidence-alert-warning">
+          <strong>⚠️ Missing Verified Direct Tests:</strong> While test calls or upstream callers may exist, no direct test mapping has been explicitly verified for this component.
+        </div>
+      `}
+
+      ${directProposed.length > 0 ? `
+        <div class="panel" style="padding:16px;">
+          <h4 style="margin-top:0;display:flex;align-items:center;gap:6px;">
+            <span>⏳ Proposed Direct Tests (Pending Review)</span>
+            <span class="pill" style="font-size:10px;">${directProposed.length}</span>
+          </h4>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${directProposed.map(t => renderTestEvidenceCard(t)).join("")}
+          </div>
+        </div>
+      ` : ""}
+
+      ${transitive.length > 0 ? `
+        <div class="panel" style="padding:16px;">
+          <h4 style="margin-top:0;display:flex;align-items:center;gap:6px;">
+            <span>⤷ Transitively Associated Tests (Upstream Callers)</span>
+            <span class="pill" style="font-size:10px;">${transitive.length}</span>
+          </h4>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${transitive.map(t => renderTestEvidenceCard(t)).join("")}
+          </div>
+        </div>
+      ` : ""}
+    </div>
+  `;
+}
+
+function renderEvidenceSourceSection(sourceExcerpts) {
+  if (!sourceExcerpts || sourceExcerpts.length === 0) {
+    return `<div class="panel" style="padding:16px;"><div class="source-unavailable">No persistent source code excerpts retrieved for this bundle.</div></div>`;
+  }
+
+  return `
+    <div style="display:flex;flex-direction:column;gap:14px;">
+      ${sourceExcerpts.map(src => `
+        <div class="evidence-source-card">
+          <div class="evidence-source-meta">
+            <div>
+              <strong style="font-size:12px;">${esc(src.file_path)}</strong>
+              <span class="tiny-muted" style="margin-left:6px;">Lines ${src.start_line}–${src.end_line} (target: ${src.target_start_line}–${src.target_end_line}, total lines: ${src.total_file_lines})</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              ${src.is_truncated ? `<span class="pill" style="color:#d97706;border-color:rgba(245,158,11,0.3);">Truncated by line cap</span>` : ""}
+              <span class="evidence-hash-pill" title="Cryptographic SHA-256 integrity digest">SHA-256: ${esc(src.source_hash.slice(0, 16))}…</span>
+            </div>
+          </div>
+          <div class="test-source-box" style="max-height:360px;margin-bottom:8px;">
+            <pre style="margin:0;"><code>${esc(src.content)}</code></pre>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;font-size:10px;color:var(--muted);">
+            <span>Full Hash: <code>${esc(src.source_hash)}</code></span>
+            <span>Encoding: ${esc(src.encoding || "utf-8")}</span>
+          </div>
+        </div>
+      `).join("")}
+    </div>
+  `;
+}
+
+function renderEvidenceAllItemsSection(items, bundle) {
+  if (!items || items.length === 0) {
+    return `<div class="panel" style="padding:16px;"><div class="source-unavailable">No ranked evidence items available.</div></div>`;
+  }
+
+  return `
+    <div class="panel" style="padding:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+        <h4 style="margin:0;">Prioritized Evidence Items (${items.length} items)</h4>
+        <span class="tiny-muted">Ranked deterministically across monotonic tiers 1–11</span>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        ${items.map(it => `
+          <div class="evidence-item-card">
+            <div class="evidence-item-head">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="evidence-rank-badge">#${it.rank}</span>
+                <span class="pill" style="font-size:9px;font-weight:700;">${esc(it.evidence_type)}</span>
+                ${renderCertaintyBadge(it.certainty)}
+                ${renderVerificationBadge(it.verification_status)}
+              </div>
+              <div style="display:flex;gap:4px;">
+                ${it.source_entity_id ? `
+                  <button class="button button-outline button-small" style="font-size:10px;padding:2px 8px;" data-select-node="${it.source_entity_id}">Inspect Entity ↗</button>
+                ` : ""}
+                ${it.file_path ? `
+                  <button class="button button-outline button-small" style="font-size:10px;padding:2px 8px;" data-view-source-id="${it.source_entity_id}">View Source ↗</button>
+                ` : ""}
+              </div>
+            </div>
+            <div class="evidence-item-explanation">${esc(it.explanation)}</div>
+            <div class="evidence-meta-row">
+              <div class="tiny-muted" style="font-family:var(--mono-font);font-size:9px;">
+                ID: ${esc(it.id)}
+              </div>
+              <div class="tiny-muted" style="font-family:var(--mono-font);font-size:9px;">
+                ${it.file_path ? `${esc(it.file_path)}${it.start_line ? `:${it.start_line}-${it.end_line}` : ""}` : "Graph Traversal"}
+              </div>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    </div>
+  `;
+}
+
+function generateEvidenceResultsHTML(bundle) {
+  const stats = bundle.statistics || {};
+  const items = bundle.items || [];
+  const reqs = bundle.requirements || [];
+  const deps = bundle.dependency_relationships || [];
+  const tests = bundle.tests || [];
+  const excerpts = bundle.source_excerpts || [];
+  const impactSummary = bundle.impact_summary || {};
+  const impactTotal = impactSummary.total_impacted || 0;
+
+  return `
+    <div style="display:flex;flex-direction:column;gap:14px;">
+      <!-- Alerts & Notices -->
+      ${bundle.is_truncated ? `
+        <div class="evidence-alert-box evidence-alert-warning">
+          <strong>⚠️ Evidence Bundle Truncated:</strong> Total gathered facts exceeded <code>max_evidence_items=${items.length}</code> limit.
+          ${(bundle.truncation_reasons || []).map(r => `<div>• ${esc(r)}</div>`).join("")}
+        </div>
+      ` : ""}
+
+      ${bundle.warnings && bundle.warnings.length > 0 ? `
+        <div class="evidence-alert-box evidence-alert-danger">
+          <strong>⚠️ Validation Invariant Warnings:</strong>
+          ${bundle.warnings.map(w => `<div>• ${esc(w)}</div>`).join("")}
+        </div>
+      ` : ""}
+
+      ${bundle.missing_evidence && bundle.missing_evidence.length > 0 ? `
+        <div class="evidence-alert-box evidence-alert-info">
+          <strong>ℹ️ Missing Evidence Dimensions:</strong>
+          ${bundle.missing_evidence.map(m => `<div>• ${esc(m)}</div>`).join("")}
+        </div>
+      ` : ""}
+
+      <!-- KPI Summary Bar -->
+      <div class="evidence-metrics-bar">
+        <div class="evidence-metric-card">
+          <div class="evidence-metric-val">${stats.total_items || items.length}</div>
+          <div class="evidence-metric-lbl">Total Items</div>
+        </div>
+        <div class="evidence-metric-card">
+          <div class="evidence-metric-val" style="color:#2563eb;">${stats.deterministic_count || 0}</div>
+          <div class="evidence-metric-lbl">Deterministic</div>
+        </div>
+        <div class="evidence-metric-card">
+          <div class="evidence-metric-val" style="color:#059669;">${stats.human_verified_count || 0}</div>
+          <div class="evidence-metric-lbl">Human Verified</div>
+        </div>
+        <div class="evidence-metric-card">
+          <div class="evidence-metric-val" style="color:#d97706;">${stats.heuristic_count || 0}</div>
+          <div class="evidence-metric-lbl">Heuristic (${bundle.include_heuristic ? "Included" : "Excluded"})</div>
+        </div>
+        <div class="evidence-metric-card">
+          <div class="evidence-metric-val">${stats.requirements_count || reqs.length}</div>
+          <div class="evidence-metric-lbl">Requirements</div>
+        </div>
+        <div class="evidence-metric-card">
+          <div class="evidence-metric-val">${stats.tests_count || tests.length}</div>
+          <div class="evidence-metric-lbl">Test Cases</div>
+        </div>
+        <div class="evidence-metric-card">
+          <div class="evidence-metric-val">${stats.dependencies_count || deps.length}</div>
+          <div class="evidence-metric-lbl">Dependencies</div>
+        </div>
+        <div class="evidence-metric-card">
+          <div class="evidence-metric-val">${stats.retrieval_duration_ms ? stats.retrieval_duration_ms.toFixed(1) + " ms" : "—"}</div>
+          <div class="evidence-metric-lbl">Retrieval Latency</div>
+        </div>
+      </div>
+
+      <!-- Section Navigation Tabs -->
+      <div class="evidence-tabs-nav">
+        <button type="button" class="evidence-tab-btn ${activeEvidenceSection === "all" ? "active" : ""}" data-action="switch-evidence-section" data-section="all">
+          All Ranked Items (${items.length})
+        </button>
+        <button type="button" class="evidence-tab-btn ${activeEvidenceSection === "target" ? "active" : ""}" data-action="switch-evidence-section" data-section="target">
+          Target Entity
+        </button>
+        <button type="button" class="evidence-tab-btn ${activeEvidenceSection === "requirements" ? "active" : ""}" data-action="switch-evidence-section" data-section="requirements">
+          Requirements (${reqs.length})
+        </button>
+        <button type="button" class="evidence-tab-btn ${activeEvidenceSection === "dependencies" ? "active" : ""}" data-action="switch-evidence-section" data-section="dependencies">
+          Dependencies & Callers (${deps.length})
+        </button>
+        <button type="button" class="evidence-tab-btn ${activeEvidenceSection === "impact" ? "active" : ""}" data-action="switch-evidence-section" data-section="impact">
+          Change Impact (${impactTotal})
+        </button>
+        <button type="button" class="evidence-tab-btn ${activeEvidenceSection === "testing" ? "active" : ""}" data-action="switch-evidence-section" data-section="testing">
+          Testing (${tests.length})
+        </button>
+        <button type="button" class="evidence-tab-btn ${activeEvidenceSection === "source" ? "active" : ""}" data-action="switch-evidence-section" data-section="source">
+          Source Evidence (${excerpts.length})
+        </button>
+      </div>
+
+      <!-- Active Section View -->
+      <div>
+        ${activeEvidenceSection === "target" ? renderEvidenceTargetSection(bundle.target_entity, bundle) :
+          activeEvidenceSection === "requirements" ? renderEvidenceRequirementsSection(reqs, bundle) :
+          activeEvidenceSection === "dependencies" ? renderEvidenceDependenciesSection(deps, bundle.code_entities, bundle.target_entity_id) :
+          activeEvidenceSection === "impact" ? renderEvidenceImpactSection(impactSummary, items, bundle.code_entities) :
+          activeEvidenceSection === "testing" ? renderEvidenceTestingSection(tests, bundle) :
+          activeEvidenceSection === "source" ? renderEvidenceSourceSection(excerpts) :
+          renderEvidenceAllItemsSection(items, bundle)}
+      </div>
+    </div>
+  `;
+}
+
+function renderInspectorEvidence(n) {
+  const isReal = isLiveMode();
+  if (!isReal) {
+    return `
+      <h4>Deterministic Evidence</h4>
+      <div class="callout-info">
+        <b>Live Neo4j Required:</b> Evidence retrieval connects requirements, AST dependencies, change blast radius, test associations, and persistent source excerpts from live indexed snapshots.
+      </div>
+    `;
+  }
+
+  if (evidenceLoading) {
+    return `
+      <h4>Deterministic Evidence</h4>
+      <div class="source-loading"><span class="spinner"></span> Assembling evidence bundle...</div>
+    `;
+  }
+
+  if (evidenceError) {
+    return `
+      <h4>Deterministic Evidence</h4>
+      <div class="source-unavailable">
+        <span>⚠️ ${esc(evidenceError)}</span>
+        <div style="margin-top:8px;">
+          <button class="button button-outline button-small" data-action="open-evidence-explorer">Open Evidence Explorer ↗</button>
+        </div>
+      </div>
+    `;
+  }
+
+  if (evidenceBundle && evidenceTargetId === n.id) {
+    const stats = evidenceBundle.statistics || {};
+    const topItems = (evidenceBundle.items || []).slice(0, 3);
+    return `
+      <h4>Deterministic Evidence (${stats.total_items || 0} items)</h4>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 10px;">
+        <span class="pill">Deterministic: ${stats.deterministic_count || 0}</span>
+        <span class="pill">Verified Reqs: ${stats.requirements_count || 0}</span>
+        <span class="pill">Tests: ${stats.tests_count || 0}</span>
+      </div>
+      ${evidenceBundle.is_truncated ? `
+        <div class="evidence-alert-box evidence-alert-warning" style="margin-bottom:8px;padding:6px 8px;font-size:10px;">
+          ⚠️ Truncated at max limit (${evidenceBundle.items.length} items retained).
+        </div>
+      ` : ""}
+      <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;">
+        ${topItems.map(it => `
+          <div class="evidence-item-card" style="padding:8px 10px;margin-bottom:0;">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span class="evidence-rank-badge">#${it.rank}</span>
+              ${renderCertaintyBadge(it.certainty)}
+              <span class="pill" style="font-size:9px;">${esc(it.evidence_type)}</span>
+            </div>
+            <p style="font-size:10px;margin:4px 0 0;color:var(--ink);">${esc(it.explanation)}</p>
+          </div>
+        `).join("")}
+      </div>
+      <button class="button button-dark button-small" style="width:100%;" data-action="open-evidence-explorer">Open Full Evidence Explorer →</button>
+    `;
+  }
+
+  return `
+    <h4>Deterministic Evidence</h4>
+    <p class="tiny-muted" style="margin-bottom:12px;">Retrieve full evidence bundle across requirements, dependencies, blast radius, tests, and source excerpts for <b>${esc(n.name)}</b>.</p>
+    <button class="button button-dark button-small" style="width:100%;" data-action="open-evidence-explorer">🔍 Launch Evidence Explorer →</button>
+  `;
+}
+
+async function loadEvidenceBundle(entityId, options = {}) {
+  if (!isLiveMode() || !activeSnapshotId) {
+    evidenceBundle = null;
+    evidenceLoading = false;
+    evidenceError = "Evidence retrieval requires a live indexed snapshot.";
+    if (view === "evidence") render("evidence");
+    return;
+  }
+
+  const targetId = entityId || selected;
+  evidenceTargetId = targetId;
+  evidenceLoading = true;
+  evidenceError = null;
+
+  if (view === "evidence") {
+    render("evidence");
+  } else if (tab === "evidence") {
+    const insp = $(".inspector");
+    if (insp) {
+      insp.outerHTML = inspector(getNode(selected));
+      attach();
+    }
+  }
+
+  const depth = options.depth || evidenceDepth;
+  const maxItems = options.maxItems || evidenceMaxItems;
+  const includeHeuristic = options.includeHeuristic !== undefined ? options.includeHeuristic : evidenceIncludeHeuristic;
+  const includeSource = options.includeSource !== undefined ? options.includeSource : evidenceIncludeSource;
+
+  try {
+    const payload = {
+      target_entity_id: targetId,
+      snapshot_id: activeSnapshotId,
+      include_heuristic: includeHeuristic,
+      include_source_excerpts: includeSource,
+      max_depth: depth,
+      max_evidence_items: maxItems,
+    };
+    const bundle = await window.GraphTraceAPI.retrieveEvidence(payload);
+    evidenceBundle = bundle;
+    evidenceLoading = false;
+    evidenceError = null;
+  } catch (err) {
+    console.error("Evidence retrieval failed:", err);
+    evidenceBundle = null;
+    evidenceLoading = false;
+    evidenceError = err.message || "Failed to retrieve evidence bundle from backend.";
+  }
+
+  if (view === "evidence") {
+    render("evidence");
+  } else if (tab === "evidence") {
+    const insp = $(".inspector");
+    if (insp) {
+      insp.outerHTML = inspector(getNode(selected));
+      attach();
+    }
+  }
+}
+
+function evidencePage() {
+  const nodes = getActiveNodes();
+  const node = getNode(selected);
+  const eligibleNodes = nodes.filter(n => ["Function", "Method", "Class", "SourceFile", "Module"].includes(n.type));
+  const optionsNodes = eligibleNodes.length ? eligibleNodes : nodes;
+
+  const header = hdr("EVIDENCE-FIRST REASONING", "Deterministic Evidence Explorer", "Inspect multi-source factual evidence connecting requirements, AST dependencies, blast radius, test suites, and source excerpts for downstream LLM explainability.",
+    `<button class="button button-outline button-small" data-action="goto-graph">Open Knowledge Graph ↗</button>`
+  );
+
+  const controls = `
+    <div class="evidence-page-layout">
+      <section class="panel" style="margin-bottom:14px;">
+        <div class="panel-head">
+          <div>
+            <h2>Configure Evidence Retrieval</h2>
+            <p>Assemble deterministic facts from live Neo4j for a focal component.</p>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;">
+            <div style="flex:2;min-width:220px;">
+              <label class="select-label" for="page-evidence-target">Target Component</label>
+              <select id="page-evidence-target" class="filter-select" style="width:100%;">
+                ${optionsNodes.slice(0, 500).map(n => `<option value="${n.id}" ${n.id === selected ? "selected" : ""}>${esc(n.name)} (${esc(n.type)}) - ${esc(n.path || "")}</option>`).join("")}
+              </select>
+            </div>
+            <div style="flex:1;min-width:100px;">
+              <label class="select-label" for="page-evidence-depth">Max Depth</label>
+              <select id="page-evidence-depth" class="filter-select" style="width:100%;">
+                <option value="1" ${evidenceDepth === 1 ? "selected" : ""}>1 Hop</option>
+                <option value="2" ${evidenceDepth === 2 ? "selected" : ""}>2 Hops</option>
+                <option value="3" ${evidenceDepth === 3 ? "selected" : ""}>3 Hops (Standard)</option>
+                <option value="5" ${evidenceDepth === 5 ? "selected" : ""}>5 Hops (Deep)</option>
+              </select>
+            </div>
+            <div style="flex:1;min-width:110px;">
+              <label class="select-label" for="page-evidence-max-items">Max Items</label>
+              <select id="page-evidence-max-items" class="filter-select" style="width:100%;">
+                <option value="25" ${evidenceMaxItems === 25 ? "selected" : ""}>25 Items</option>
+                <option value="50" ${evidenceMaxItems === 50 ? "selected" : ""}>50 Items</option>
+                <option value="100" ${evidenceMaxItems === 100 ? "selected" : ""}>100 Items</option>
+                <option value="200" ${evidenceMaxItems === 200 ? "selected" : ""}>200 Items</option>
+                <option value="300" ${evidenceMaxItems === 300 ? "selected" : ""}>300 Items</option>
+              </select>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;padding-bottom:8px;">
+              <input type="checkbox" id="page-evidence-heuristic" ${evidenceIncludeHeuristic ? "checked" : ""}>
+              <label for="page-evidence-heuristic" style="font-size:11px;cursor:pointer;">Include Heuristic</label>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;padding-bottom:8px;">
+              <input type="checkbox" id="page-evidence-source" ${evidenceIncludeSource ? "checked" : ""}>
+              <label for="page-evidence-source" style="font-size:11px;cursor:pointer;">Source Slices</label>
+            </div>
+            <div>
+              <button class="button button-dark button-small" data-action="retrieve-evidence">🔍 Retrieve Evidence →</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div id="page-evidence-results-mount">
+        ${!isLiveMode() || !activeSnapshotId ? `
+          <div class="panel">
+            <div class="panel-body">
+              <div class="callout-info">
+                <b>Live Neo4j Required:</b> Evidence Explorer requires an indexed repository snapshot.
+                Upload a codebase ZIP archive or switch to a live snapshot to inspect multi-dimensional graph evidence.
+              </div>
+            </div>
+          </div>
+        ` : evidenceLoading ? `
+          <div class="panel">
+            <div class="panel-body">
+              <div class="source-loading">
+                <span class="spinner"></span>
+                Assembling multi-source deterministic evidence bundle for <b>${esc(node ? node.name : selected)}</b> from live Neo4j graph...
+              </div>
+            </div>
+          </div>
+        ` : evidenceError ? `
+          <div class="panel">
+            <div class="panel-body">
+              <div class="source-unavailable">
+                <span>⚠️ ${esc(evidenceError)}</span>
+                <div style="margin-top:10px;">
+                  <button class="button button-outline button-small" data-action="retrieve-evidence">Retry Retrieval</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ` : evidenceBundle ? generateEvidenceResultsHTML(evidenceBundle) : `
+          <div class="panel">
+            <div class="panel-body">
+              <div style="text-align:center;padding:24px;">
+                <h3 style="margin-bottom:8px;">Ready to Explore Evidence</h3>
+                <p class="tiny-muted" style="margin-bottom:16px;">Target component: <b>${esc(node ? node.name : selected)}</b> in snapshot <code>${esc(activeSnapshotId.slice(0, 10))}…</code>. Click below to gather cross-cutting facts.</p>
+                <button class="button button-dark button-small" data-action="retrieve-evidence">🔍 Retrieve Evidence Bundle</button>
+              </div>
+            </div>
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+
+  return header + controls;
+}
+
+function wireEvidence() {
+  const targetSelect = $("#page-evidence-target");
+  if (targetSelect) {
+    targetSelect.addEventListener("change", () => {
+      selected = targetSelect.value;
+      evidenceTargetId = selected;
+      evidenceBundle = null;
+      evidenceError = null;
+      render("evidence");
+      loadEvidenceBundle(selected);
+    });
+  }
+
+  // Auto-load if in live mode with snapshot and target, and nothing has loaded yet
+  if (isLiveMode() && activeSnapshotId && selected && !evidenceBundle && !evidenceLoading && !evidenceError) {
+    loadEvidenceBundle(selected);
+  }
+}
+
 function assistantPage() {
   return hdr("INTELLIGENCE", "Ask Codebase Questions", "Deterministic AST symbol and graph lookup. (Generative GraphRAG scheduled for Milestone 3)", '<span class="pill">AST / GRAPH LOOKUP</span>') +
     `<div class="assistant-workspace">
@@ -2959,6 +3808,12 @@ function drawMiniGraph() {
 // Interactive Operations: Upload, Repositories, Traversal
 // -------------------------------------------------------------
 function selectNode(id) {
+  if (selected !== id) {
+    evidenceBundle = null;
+    evidenceError = null;
+    evidenceLoading = false;
+    evidenceTargetId = id;
+  }
   selected = id;
   if (!tab) tab = "overview";
   fetchEntityInspectorData(id).then(() => {
@@ -2970,6 +3825,9 @@ function selectNode(id) {
         insp.outerHTML = inspector(n);
         attach();
       }
+    } else if (view === "evidence") {
+      render("evidence");
+      loadEvidenceBundle(id);
     } else {
       go("graph");
     }
@@ -3308,6 +4166,14 @@ function attach() {
       fetchEntityImpactData(selected);
     }
   }
+  if (tab === "evidence") {
+    if (!evidenceBundle && !evidenceLoading && isLiveMode() && activeSnapshotId && selected) {
+      loadEvidenceBundle(selected);
+    }
+  }
+  if (view === "evidence") {
+    wireEvidence();
+  }
   if (view === "impact") {
     const mount = $("#page-impact-results-mount");
     if (mount) wireImpactEvents(mount);
@@ -3381,6 +4247,30 @@ function action(a, b) {
   else if (a === "run-page-impact" || a === "run-impact") {
     runPageImpactAnalysis();
   }
+  else if (a === "open-evidence-explorer" || a === "goto-evidence") {
+    go("evidence");
+    if (!evidenceBundle && !evidenceLoading && selected && isLiveMode()) {
+      loadEvidenceBundle(selected);
+    }
+  }
+  else if (a === "retrieve-evidence") {
+    const targetSelect = $("#page-evidence-target");
+    const targetId = targetSelect ? targetSelect.value : selected;
+    const depth = parseInt($("#page-evidence-depth") ? $("#page-evidence-depth").value : "3", 10);
+    const maxItems = parseInt($("#page-evidence-max-items") ? $("#page-evidence-max-items").value : "100", 10);
+    const includeHeuristic = $("#page-evidence-heuristic") ? $("#page-evidence-heuristic").checked : false;
+    const includeSource = $("#page-evidence-source") ? $("#page-evidence-source").checked : true;
+    evidenceDepth = depth;
+    evidenceMaxItems = maxItems;
+    evidenceIncludeHeuristic = includeHeuristic;
+    evidenceIncludeSource = includeSource;
+    selected = targetId;
+    loadEvidenceBundle(targetId, { depth, maxItems, includeHeuristic, includeSource });
+  }
+  else if (a === "switch-evidence-section") {
+    activeEvidenceSection = (b && b.dataset.section) || "all";
+    render("evidence");
+  }
   else if (a === "trace-callers") {
     if (!activeSnapshotId) { notify("Select an active snapshot first."); return; }
     window.GraphTraceAPI.getEntityCallers(selected).then(callers => {
@@ -3446,6 +4336,7 @@ function render(v) {
     traceability: traceabilityPage,
     impact: impactPage,
     tests: testsPage,
+    evidence: evidencePage,
     assistant: assistantPage,
     setup: setupPage,
     code: codePage,
@@ -3458,6 +4349,7 @@ function render(v) {
   if (v === "overview") requestAnimationFrame(drawMiniGraph);
   if (v === "traceability") wireTraceability();
   if (v === "tests") wireTesting();
+  if (v === "evidence") wireEvidence();
   if (v === "code") {
     const ed = $("#code-editor");
     if (ed) {
@@ -3578,7 +4470,7 @@ window.addEventListener("resize", () => {
 setupUploadListeners();
 loadLatestOrSampleRepository();
 
-const validViews = ["overview", "graph", "architecture", "impact", "tests", "assistant", "setup", "code", "tours"];
+const validViews = ["overview", "graph", "architecture", "impact", "tests", "assistant", "setup", "code", "tours", "traceability", "evidence"];
 const hashView = (location.hash || "").replace("#workspace-", "");
 if (validViews.includes(hashView)) go(hashView);
 
@@ -3588,6 +4480,8 @@ window.GraphTraceApp = {
   switchSnapshot,
   getActiveNodes,
   getActiveEdges,
+  loadEvidenceBundle,
+  getEvidenceState: () => ({ evidenceBundle, evidenceLoading, evidenceError, evidenceTargetId, activeEvidenceSection }),
   getState: () => ({ activeRepoId, activeSnapshotId, activeRepoName, backendAvailable, backendStatus })
 };
 

@@ -9,6 +9,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-11-11
+
+### Added
+- **Milestone 3.2: Evidence Explorer User Interface**:
+  - `public/index.html`:
+    - Added dedicated `Evidence explorer` sidebar link (`data-view="evidence"`) under `TRACE`.
+  - `public/styles.css`:
+    - Added styling for Evidence Explorer layout, metrics bar, alert banners, subnav tabs, item cards, target grid, and persistent source excerpts.
+    - Designed distinct certainty badges: `.certainty-deterministic`, `.certainty-human-verified`, `.certainty-heuristic`, and `.certainty-unresolved`.
+  - `public/app.js`:
+    - Implemented `evidencePage()` full workspace view with 7 structured evidence sections:
+      - Section A: Target Component (coordinates, symbol key, repository, snapshot).
+      - Section B: Requirements (direct verified, proposed, transitive associations with dependency path visualization).
+      - Section C: Dependencies & Callers (outgoing calls/imports and incoming callers with line coordinates).
+      - Section D: Change Impact (direct and transitive blast radius with representative path display).
+      - Section E: Testing (direct verified tests with framework badges, proposed tests, transitive tests, coverage gap warnings).
+      - Section F: Source Evidence (persistent source slices, line numbers, truncation indicators, and 64-char SHA-256 digests).
+      - Section G: Prioritized Evidence Items (complete 11-tier monotonic ranking with rank pills `#1` to `#N`).
+    - Added "Evidence" tab and "🔍 Evidence Explorer" button to the Node Inspector (`inspector(n)` and `inspectorContent(n)`).
+    - Implemented `loadEvidenceBundle(entityId, options)` orchestrating `POST /api/v1/evidence/retrieve`.
+    - Implemented API state rendering: loading, successful, empty, truncated, backend unavailable, snapshot mismatch, and validation failure.
+    - Immediate reset of stale evidence upon snapshot switch or target component change.
+    - Direct navigation to Knowledge Graph nodes (`data-select-node`) and source code slices (`data-view-source-id`).
+  - `tests/integration/test_frontend_integration.py`:
+    - Added tests for `index.html` Evidence explorer button, `styles.css` certainty badges, `api.js` `retrieveEvidence` export, and `app.js` Evidence Explorer functions.
+    - Added end-to-end evidence retrieval workflow test simulating Evidence Explorer API interactions against live Neo4j.
+
 ## [0.12.1] - 2026-11-10
 
 ### Fixed & Enhanced

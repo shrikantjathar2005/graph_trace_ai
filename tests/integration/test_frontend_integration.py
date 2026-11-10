@@ -57,12 +57,18 @@ class TestStaticAssetsServing:
         assert "GraphTrace" in response.text
         assert '<script defer src="/api.js"></script>' in response.text
         assert '<script defer src="/app.js"></script>' in response.text
+        assert 'data-view="evidence"' in response.text
+        assert "Evidence explorer" in response.text
 
     def test_serve_styles_css(self, app_client: TestClient):
         response = app_client.get("/styles.css")
         assert response.status_code == 200
         assert "text/css" in response.headers["content-type"]
         assert "--primary" in response.text or "body" in response.text
+        assert ".certainty-badge" in response.text
+        assert ".certainty-deterministic" in response.text
+        assert ".evidence-metrics-bar" in response.text
+        assert ".evidence-tabs-nav" in response.text
 
     def test_serve_api_client_js(self, app_client: TestClient):
         response = app_client.get("/api.js")
@@ -70,6 +76,7 @@ class TestStaticAssetsServing:
         assert "javascript" in response.headers["content-type"]
         assert "GraphTraceAPI" in response.text
         assert "getSnapshotEntitySource" in response.text
+        assert "retrieveEvidence" in response.text
 
     def test_serve_app_js(self, app_client: TestClient):
         response = app_client.get("/app.js")
@@ -77,6 +84,10 @@ class TestStaticAssetsServing:
         assert "javascript" in response.headers["content-type"]
         assert "GraphTraceApp" in response.text
         assert "renderInspectorSource" in response.text
+        assert "evidencePage" in response.text
+        assert "loadEvidenceBundle" in response.text
+        assert "generateEvidenceResultsHTML" in response.text
+        assert "renderCertaintyBadge" in response.text
 
 
 class TestAPIRouteCoexistence:
@@ -200,3 +211,46 @@ class TestFrontendAPIWorkflowEmulation:
         assert "class AuthService:" in source_data["content"]
         assert len(source_data["lines"]) > 0
         assert any(l["is_target"] for l in source_data["lines"])
+
+        # 9. Evidence retrieval (simulates Evidence Explorer workflow)
+        evidence_resp = app_client.post(
+            "/api/v1/evidence/retrieve",
+            json={
+                "target_entity_id": auth_node_id,
+                "snapshot_id": snap_id,
+                "max_depth": 3,
+                "max_evidence_items": 50,
+                "include_heuristic": False,
+                "include_source_excerpts": True,
+            },
+        )
+        assert evidence_resp.status_code == 200
+        bundle = evidence_resp.json()
+        assert bundle["target_entity_id"] == auth_node_id
+        assert bundle["snapshot_id"] == snap_id
+        assert bundle["target_entity"]["name"] == "AuthService"
+        assert "items" in bundle
+        assert "statistics" in bundle
+        assert "requirements" in bundle
+        assert "dependency_relationships" in bundle
+        assert "impact_summary" in bundle
+        assert "tests" in bundle
+        assert "source_excerpts" in bundle
+        assert bundle["is_truncated"] is False
+        assert bundle["include_heuristic"] is False
+
+        # Verify target source excerpt is present
+        assert len(bundle["source_excerpts"]) > 0
+        target_excerpt = bundle["source_excerpts"][0]
+        assert "class AuthService:" in target_excerpt["content"]
+        assert len(target_excerpt["source_hash"]) == 64
+
+        # Verify non-existent entity returns 404
+        missing_resp = app_client.post(
+            "/api/v1/evidence/retrieve",
+            json={
+                "target_entity_id": f"class:{snap_id}:service/ghost.py:Missing",
+                "snapshot_id": snap_id,
+            },
+        )
+        assert missing_resp.status_code == 404

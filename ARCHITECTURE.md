@@ -268,7 +268,7 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
     - Missing evidence dimension reporting (explicitly records unmapped requirements, missing tests, or unretrieved source).
 - **REST API Route & Frontend Client**:
   - `POST /api/v1/evidence/retrieve`: Accepts `EvidenceRetrievalRequest` and returns fully validated `EvidenceBundle`.
-  - Frontend Client: `public/api.js` exposes `window.GraphTraceAPI.retrieveEvidence(payload)`; dedicated visual evidence explorer page/modal scheduled for Milestone 3.2.
+  - Frontend Client & Explorer: `public/api.js` exposes `window.GraphTraceAPI.retrieveEvidence(payload)`; dedicated **Evidence Explorer** view (`evidencePage`) and Node Inspector "Evidence" tab provide interactive inspection of the multi-source factual bundle (Milestone 3.2).
 
 ### 2.12 Integration Layer (`src/integrations`)
 - Encapsulates third-party infrastructure:
@@ -290,7 +290,8 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
   - Implements `window.GraphTraceApp` orchestrating repository upload modal, repository/snapshot selector, active snapshot synchronization, and entity inspection.
   - Requirement Traceability Matrix view (`traceabilityPage`) displaying coverage progress bar, metric counters, requirement catalog table, trace drilldown panel, and modal controls.
   - Test Intelligence Explorer view (`testsPage`) displaying auditable test-mapping metrics bar, framework filters (pytest, unittest), two-column test catalog and source slice inspector with exercised entities table, unmapped production code gap analysis tab, and requirement-to-test traceability matrix.
-  - Node Inspector "Requirements" and "Tests" tabs displaying direct implementation mappings, associated tests with framework badges and verification controls, and transitive dependency propagation.
+  - Dedicated **Evidence Explorer** view (`evidencePage`) displaying factual evidence bundles across 7 organized panels (Target Entity, Requirements, Dependencies & Callers, Change Impact Blast Radius, Testing, Source Evidence, and All Prioritized Items) with distinct epistemic certainty visualization, truncation and missing evidence alerts, and bidirectional graph/source navigation (Milestone 3.2).
+  - Node Inspector "Requirements", "Tests", and "Evidence" tabs displaying direct implementation mappings, associated tests with framework badges and verification controls, transitive dependency propagation, and quick evidence summaries with one-click launch into Evidence Explorer.
   - Interactive HTML5 2D Canvas rendering dual-mode 2D force-directed layout and pseudo-3D mathematical perspective projection without external 3D libraries (Three.js/WebGL).
   - Honest UX labeling: clearly distinguishes deterministic AST/Neo4j graph intelligence from upcoming Milestone 3 features (GraphRAG LLM synthesis).
 
