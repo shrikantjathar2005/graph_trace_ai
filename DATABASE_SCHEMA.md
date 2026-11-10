@@ -302,3 +302,18 @@ To eliminate duplicate cyclical representations of the same loop (e.g. $A \to B 
 Object-oriented inheritance trees are traversed symmetrically via `EXTENDS` edges:
 - **Ancestors**: Outgoing traversal `(target_cls)-[:EXTENDS*1..K]->(anc:Class)` ordered by distance ascending.
 - **Descendants**: Incoming traversal `(desc:Class)-[:EXTENDS*1..K]->(target_cls)` ordered by distance ascending.
+
+---
+
+## 7. Evidence Retrieval Schema Compatibility (Milestone 3.1)
+
+The **Deterministic Evidence Retrieval Engine** (`src/evidence/`) reuses existing Neo4j node labels, relationship types, and constraints with **zero schema modifications or migrations**:
+
+- **Target and Related Code Entities**: Fetched from existing `:Function`, `:Method`, `:Class`, and `:SourceFile` nodes via `GraphReader.get_entity()`.
+- **AST Dependencies & Call Sites**: Read directly from existing `:CALLS`, `:IMPORTS`, and `:EXTENDS` edges via `GraphReader.find_outgoing_dependencies()` and `find_incoming_callers()`.
+- **Requirements Traceability**: Read directly from existing `:Requirement` nodes and `[:IMPLEMENTS]` relationships via `TraceabilityService.get_reverse_traceability()`, isolating verified from proposed links and rejecting `REJECTED` mappings.
+- **Change Impact Blast Radius**: Computed on the fly across existing dependency edges via `ImpactAnalyzer.analyze_impact()`.
+- **Test Intelligence**: Read directly from existing `:TestCase` nodes and `[:TESTS]` relationships via `TestIntelligenceService.get_entity_tests()`.
+- **Source Code Verification**: Reuses persistent disk-backed `SourceStore` and cryptographic SHA-256 digests.
+
+Because the evidence layer reads exclusively from completed snapshots (`status: 'completed'`) across existing indexes and constraints, query execution achieves sub-millisecond retrieval overhead without creating synthetic graph nodes or intermediate mutation locks.

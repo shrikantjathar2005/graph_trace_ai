@@ -556,6 +556,65 @@ updated = service.update_mapping_status(
 )
 ```
 
+---
+
+## 14. Deterministic Evidence Retrieval Engine (Milestone 3.1)
+
+### 14.1 Purpose & Design Philosophy
+Milestone 3.1 introduces the deterministic evidence-retrieval layer in `src/evidence/`. It aggregates facts across disparate graph dimensions—code entities, AST dependencies, callers, change impact blast radius, requirements, test cases, and persistent source excerpts—into an immutable, self-contained `EvidenceBundle`.
+
+> [!IMPORTANT]
+> **Zero LLM Rule for Milestone 3.1**: The evidence retrieval layer is strictly deterministic. No LLM calls, embeddings, or heuristic hallucinations are permitted. The resulting `EvidenceBundle` serves as the authoritative factual context for future local open-weight LLMs (Milestone 3.2+).
+
+### 14.2 Evidence Retrieval Service Python Usage
+```python
+from src.evidence.evidence_retriever import EvidenceRetriever
+from src.evidence.models import EvidenceRetrievalRequest
+
+retriever = EvidenceRetriever(
+    repository=neo4j_repo,
+    graph_reader=graph_reader,
+    source_store=source_store,
+    impact_analyzer=impact_analyzer,
+    traceability_service=traceability_service,
+    test_intelligence_service=test_intelligence_service,
+)
+
+req = EvidenceRetrievalRequest(
+    target_entity_id="func:snap_123:auth.py:login",
+    snapshot_id="snap_123",
+    include_heuristic=False,          # Strictly deterministic provenance
+    include_source_excerpts=True,    # Retrieve verified source code slice
+    max_depth=3,                     # Bounded graph traversal (1-5)
+    max_impacted_entities=50,        # Bounded blast radius
+    max_evidence_items=100,          # Hard truncation protection
+)
+
+bundle = retriever.retrieve_evidence(req)
+print(f"Target: {bundle.target_entity.name} in {bundle.target_entity.file_path}")
+print(f"Requirements: {len(bundle.requirements)} mapped")
+print(f"Tests: {len(bundle.tests)} identified")
+print(f"Ranked Evidence Items: {len(bundle.items)}")
+print(f"Retrieval Duration: {bundle.statistics.retrieval_duration_ms:.2f} ms")
+```
+
+### 14.3 Priority Ranking & Invariant Validation
+* **`EvidenceRanker`**: Items are ordered by an 11-tier monotonic priority (`rank = 1..N`), prioritizing authoritative target entity facts, verified requirements, and verified test cases ahead of transitive propagation or heuristic links.
+* **`EvidenceValidator`**: Enforces strict snapshot isolation, verifies relationship endpoints against known entities, validates source slice bounds against file limits and verifies SHA-256 digests, ensures rejected mappings are completely omitted, and quantifies missing dimensions in `bundle.missing_evidence`.
+
+### 14.4 REST Endpoint Usage
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/evidence/retrieve \
+  -H "Content-Type: application/json" \
+  -d '{
+    "target_entity_id": "func:snap_123:auth.py:login",
+    "snapshot_id": "snap_123",
+    "max_depth": 3,
+    "include_heuristic": false
+  }'
+```
+
+
 
 
 

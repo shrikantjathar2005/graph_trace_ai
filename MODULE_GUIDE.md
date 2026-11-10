@@ -97,8 +97,11 @@ This guide explains the internal modules of GraphTrace AI, their specific respon
   - `PersistenceResult`: Verified summary of persisted nodes, edges, duration, and completion status in Neo4j.
 
 ### Module 3: Intelligence & Reasoning Engine (`Member 3`)
-* **Package**: `src/requirements`, `src/impact`, `src/traversal`, `src/testing`, `src/services/reasoning`
+* **Package**: `src/evidence`, `src/requirements`, `src/impact`, `src/traversal`, `src/testing`, `src/services/reasoning`
 * **Key Components**:
+  - `EvidenceRetriever` (`src/evidence/evidence_retriever.py`): Coordinates multi-source graph retrieval across `GraphReader`, `TraceabilityService`, `ImpactAnalyzer`, `TestIntelligenceService`, and `SourceStore`, producing immutable `EvidenceBundle` instances for downstream LLM explainability.
+  - `EvidenceRanker` (`src/evidence/evidence_ranker.py`): Enforces an auditable, monotonic 11-tier priority ranking (`rank = 1..N`) for diverse evidence types, prioritizing target entity, direct verified requirements, direct verified tests, and deterministic AST relationships before transitive or heuristic elements, with configurable truncation caps.
+  - `EvidenceValidator` (`src/evidence/evidence_validator.py`): Performs invariant verification on evidence bundles, verifying target entity existence, snapshot consistency, source slice bounds, cryptographic SHA-256 integrity, exclusion of rejected links, and explicit accounting of missing evidence dimensions.
   - `TestIntelligenceService` (`src/testing/test_intelligence_service.py`): Coordinates deterministic static AST test discovery, test-to-code mapping persistence (`(TestEntity)-[:TESTS]->(CodeEntity)`), persistent test source code slice inspection via `SourceStore`, human verification lifecycle (`PROPOSED`, `VERIFIED`, `REJECTED`), mandatory reviewer attribution enforcement, auditable verified test-mapping coverage calculation, unmapped production code discovery, and dual requirement-to-test matrix synthesis.
   - `TestDetector` (`src/testing/test_detector.py`): Pure static AST detector identifying pytest (`test_*` functions/methods, `Test*` classes, decorators, imports) and unittest (`TestCase` inheritance, `test_*` methods) conventions. Enforces 5-way classification (`TestEntityRole`: `TEST_CASE`, `FIXTURE`, `SETUP_TEARDOWN`, `TEST_HELPER`, `ORDINARY_CODE`), strictly excluding `@pytest.fixture` and unittest lifecycle hooks (`setUp`, `tearDown`, etc.) from being counted as runnable tests.
   - `TestMapper` (`src/testing/test_mapper.py`): Resolves direct AST call sites from test functions to target production entities in the knowledge graph, generating deterministic mapping IDs (`map_test:...`), filtering test-to-test helper calls and calls to fixtures, and persisting mappings via Cypher `CREATE` with unique constraint enforcement (`constraint_rel_tests_id`).
@@ -110,13 +113,14 @@ This guide explains the internal modules of GraphTrace AI, their specific respon
   1. Traceability: construct deterministic and inferred chains (`Requirement` -> `Class/Method/Function` -> `TestCase` -> `Doc`).
   2. Test Intelligence: identify test functions, map tested production entities, compute verified test-mapping coverage, and discover untested production components without executing code.
   3. Change Impact: given a modified symbol, perform reverse graph traversal to discover directly and transitively affected components with associated test coverage.
-  4. GraphRAG: assemble retrieved subgraphs into grounded prompts for the LLM.
-  5. Enforce citation rules: ensure LLM answers cite specific files and lines extracted from graph nodes.
+  4. Evidence Retrieval: assemble multi-dimensional, prioritized, verifiable `EvidenceBundle` instances connecting code, requirements, impact, tests, callers, and source slices without LLM hallucinations for downstream reasoning (Milestone 3.1).
+  5. GraphRAG: assemble retrieved subgraphs into grounded prompts for the LLM.
+  6. Enforce citation rules: ensure LLM answers cite specific files and lines extracted from graph nodes.
 
 ### Module 4: Frontend & Visualization (`Member 4`)
 * **Package**: `public/` (`public/index.html`, `public/styles.css`, `public/api.js`, `public/app.js`)
 * **Key Components**:
-  - `GraphTraceAPI` (`public/api.js`): Zero-dependency API client communicating with 32 FastAPI endpoints (`/api/v1/...`) including requirement importation, mapping creation, status updates, test listing, test details, test source slice retrieval, test-to-code mapping, unmapped entities, and coverage metrics.
+  - `GraphTraceAPI` (`public/api.js`): Zero-dependency API client communicating with 33 FastAPI endpoints (`/api/v1/...`) including evidence bundle retrieval (`retrieveEvidence`), requirement importation, mapping creation, status updates, test listing, test details, test source slice retrieval, test-to-code mapping, unmapped entities, and coverage metrics.
   - `GraphTraceApp` (`public/app.js`): Interactive application controller managing views, snapshot switching, live status indicators, modal dialogs, HTML5 2D Canvas graph rendering (2D force simulation and pseudo-3D mathematical perspective projection), persistent source code viewer with line highlighting, interactive change impact analysis with dependency path highlighting, Requirement-to-Code Traceability Matrix, and Test Intelligence Explorer.
 * **Responsibilities**:
   1. Render interactive nodes and edges with intuitive coloring by artifact type (Class, Function, Method, SourceFile, TestCase).

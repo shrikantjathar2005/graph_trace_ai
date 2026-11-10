@@ -2,14 +2,61 @@
 
 ## Project Status
 
-Current Milestone: M2.6 — Test Intelligence & Test-to-Code Traceability Final Metric Verification  
-Status: Completed (304 tests collected, 304 passed, 0 skipped, 0 failures, 0 warnings)  
+Current Milestone: M3.1 — Deterministic Evidence Retrieval Engine  
+Status: Completed (322 tests collected, 322 passed, 0 skipped, 0 failures, 0 warnings)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 10 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 024 — Milestone 3.1 Deterministic Evidence Retrieval Engine
+Date: 10 November 2026  
+Status: Completed  
+Objective:
+Build a deterministic evidence-retrieval layer in `src/evidence/` that brings together information from the software knowledge graph (requirements, code structure, AST dependencies, change-impact blast radius, test associations, and persistent source excerpts) into an immutable, self-contained, auditable `EvidenceBundle`. Strictly enforce zero LLM hallucinations by relying exclusively on authoritative graph facts and explicit human verification.
+
+Implementation Summary:
+1. Domain & Transfer Models (`src/evidence/models.py`):
+   - Defined enums: `EvidenceType` (10 classification types), `EvidenceCertainty` (`deterministic`, `human_verified`, `heuristic`), and `EvidenceVerificationStatus` (`verified`, `proposed`, `rejected`, `not_applicable`).
+   - Defined structured evidence items: `CodeEntityEvidence`, `RequirementEvidence`, `TestEvidence` (annotated with `__test__ = False` for pytest compatibility), `SourceExcerptEvidence`, `DependencyRelationshipEvidence`, `EvidenceItem`, `EvidenceStatistics`, `EvidenceRetrievalRequest`, and `EvidenceBundle`.
+   - Defined custom exceptions: `EvidenceError`, `EvidenceTargetNotFoundError`, `EvidenceSnapshotNotCompletedError`, `EvidenceValidationError`.
+2. Deterministic Priority Ranking (`src/evidence/evidence_ranker.py`):
+   - Implemented `EvidenceRanker` ordering all gathered evidence items into a monotonic 11-tier hierarchy (`rank = 1..N`):
+     - Tier 1: Target Entity (`target_entity`)
+     - Tier 2: Direct Verified Requirements (`requirement_verified`)
+     - Tier 3: Direct Verified Tests (`test_direct_verified`)
+     - Tier 4: Direct AST Dependencies (`direct_dependency`)
+     - Tier 5: Direct AST Callers (`caller`)
+     - Tier 6: Direct Change Impact Blast Radius (`impact_direct`, depth 1)
+     - Tier 7: Direct Proposed Requirements & Tests (`requirement_proposed`, `test_direct_proposed`)
+     - Tier 8: Transitive Change Impact Blast Radius (`impact_transitive`, depth $\ge 2$)
+     - Tier 9: Transitive Tests & Requirements (`test_transitive`, `requirement_transitive`)
+     - Tier 10: Persistent Source Code Excerpts (`source_excerpt`)
+     - Tier 11: Heuristic or Inferred Relationships (excluded by default unless `include_heuristic=True`)
+   - Enforced hard `max_evidence_items` truncation limits with explicit `is_truncated` and `truncation_reasons` tracking.
+3. Invariant Verification & Consistency (`src/evidence/evidence_validator.py`):
+   - Enforces target entity existence and snapshot match.
+   - Verifies snapshot ID consistency across all items, preventing cross-snapshot pollution.
+   - Verifies relationship endpoints against known entity IDs.
+   - Validates source slice line coordinates against total file lines and validates SHA-256 digests.
+   - Guarantees `REJECTED` requirement and test links are strictly omitted from active evidence collections.
+   - Records explicit missing evidence dimensions in `bundle.missing_evidence`.
+4. Multi-Source Evidence Retrieval Coordinator (`src/evidence/evidence_retriever.py`):
+   - Orchestrates `GraphReader` (target entity, direct dependencies, callers), `TraceabilityService` (reverse requirements), `ImpactAnalyzer` (change blast radius), `TestIntelligenceService` (direct and transitive tests), and `SourceStore` (persistent source slice with SHA-256 digest).
+5. REST API & Dependency Injection (`src/api/routes/evidence.py`, `src/api/dependencies.py`):
+   - Implemented `POST /api/v1/evidence/retrieve` returning `EvidenceBundle`.
+   - Translated domain errors into proper HTTP status codes: 404 for missing target or snapshot, 400 for incomplete snapshot or validation failure, 422 for boundary violations.
+6. Frontend Client Integration (`public/api.js`):
+   - Added `retrieveEvidence(payload)` method to `window.GraphTraceAPI` for UI consumption.
+7. Verification & Automated Test Suite:
+   - Created comprehensive unit test suite in `tests/unit/test_evidence.py` (9 tests).
+   - Added API route tests in `tests/unit/test_api_routes.py` (6 tests).
+   - Added live Neo4j end-to-end integration test in `tests/integration/test_evidence_live_integration.py` (3 tests).
+   - Total test suite: **322 passed, 0 failures, 0 warnings** in 12.24s against live Neo4j Community instance.
+
+---
 
 ### Entry 023 — Milestone 2.6 Post-Implementation Correctness Audit
 Date: 10 November 2026  

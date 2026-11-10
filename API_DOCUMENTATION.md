@@ -1224,7 +1224,189 @@ Detects cyclic dependency loops (recursion, circular imports, circular inheritan
 
 ---
 
-## 7. Centralized Error Responses
+## 7. Deterministic Evidence Retrieval Endpoints (Milestone 3.1)
+
+### 7.1 Retrieve Deterministic Evidence Bundle
+Retrieves an immutable, verified, multi-dimensional `EvidenceBundle` connecting code symbols, requirements, dependencies, callers, change impact blast radius, test associations, and persistent source excerpts.
+
+* **Endpoint**: `POST /api/v1/evidence/retrieve`
+* **Content-Type**: `application/json`
+* **Request Body** (`EvidenceRetrievalRequest`):
+  - `target_entity_id` *(string, required)*: Snapshot-qualified entity ID (e.g. `func:snap1:auth.py:login`).
+  - `snapshot_id` *(string, optional)*: Target completed snapshot ID (inferred from target entity ID if omitted).
+  - `repository_id` *(string, optional)*: Associated repository ID (verified if supplied).
+  - `max_depth` *(int, default 3, min 1, max 5)*: Maximum dependency and impact search depth.
+  - `max_impacted_entities` *(int, default 50, min 1, max 100)*: Maximum impacted entities to explore.
+  - `max_evidence_items` *(int, default 100, min 1, max 300)*: Hard truncation cap for total returned evidence items.
+  - `include_heuristic` *(bool, default false)*: Whether to include heuristic/inferred relationships (default strictly deterministic).
+  - `include_source_excerpts` *(bool, default true)*: Whether to retrieve persistent original source code excerpts.
+  - `max_source_lines_per_excerpt` *(int, default 100, min 10, max 200)*: Window line limit for source excerpt slicing.
+* **Status Codes**:
+  - `200 OK`: Structured `EvidenceBundle` returned.
+  - `400 Bad Request`: Snapshot is not completed, or validation failed.
+  - `404 Not Found`: Target entity or snapshot does not exist.
+  - `422 Unprocessable Content`: Request parameters violated validation bounds.
+  - `500 Internal Server Error`: Unexpected retrieval error.
+
+#### Monotonic 11-Tier Ranking Hierarchy
+All gathered evidence items are deterministically sorted by `EvidenceRanker`:
+1. **Tier 1 (`target_entity`)**: Target entity declaration and coordinates.
+2. **Tier 2 (`requirement_verified`)**: Direct human-verified software requirements.
+3. **Tier 3 (`test_direct_verified`)**: Direct human-verified test cases.
+4. **Tier 4 (`direct_dependency`)**: Direct AST outgoing calls, imports, and inheritance.
+5. **Tier 5 (`caller`)**: Direct AST incoming callers.
+6. **Tier 6 (`impact_direct`)**: Direct change impact blast radius (depth 1).
+7. **Tier 7 (`requirement_proposed`, `test_direct_proposed`)**: Proposed requirement and test links pending review.
+8. **Tier 8 (`impact_transitive`)**: Transitive change impact blast radius (depth $\ge 2$).
+9. **Tier 9 (`test_transitive`, `requirement_transitive`)**: Transitively associated tests (upstream callers) and requirements.
+10. **Tier 10 (`source_excerpt`)**: Cryptographically verified persistent source code excerpts.
+11. **Tier 11 (Heuristic / Inferred)**: Inferred mappings (omitted by default unless `include_heuristic=True`).
+
+#### Example Request
+```json
+{
+  "target_entity_id": "func:snap1:auth_service.py:authenticate_user",
+  "snapshot_id": "snap1",
+  "include_heuristic": false,
+  "include_source_excerpts": true,
+  "max_depth": 3,
+  "max_evidence_items": 50
+}
+```
+
+#### Example Response
+```json
+{
+  "request_id": "ev_req_78a1bc490f23",
+  "repository_id": "repo:auth_service",
+  "snapshot_id": "snap1",
+  "target_entity_id": "func:snap1:auth_service.py:authenticate_user",
+  "target_entity": {
+    "entity_id": "func:snap1:auth_service.py:authenticate_user",
+    "name": "authenticate_user",
+    "entity_type": "Function",
+    "file_path": "auth_service.py",
+    "start_line": 5,
+    "end_line": 15,
+    "role": "target"
+  },
+  "requirements": [
+    {
+      "requirement_id": "req:repo:auth_service:reqset_1:REQ-AUTH-01",
+      "external_id": "REQ-AUTH-01",
+      "title": "Secure User Authentication",
+      "priority": "high",
+      "status": "approved",
+      "is_direct": true,
+      "distance": 0,
+      "mapping_status": "verified",
+      "mapping_method": "manual"
+    }
+  ],
+  "code_entities": [
+    {
+      "entity_id": "func:snap1:auth_service.py:authenticate_user",
+      "name": "authenticate_user",
+      "entity_type": "Function",
+      "file_path": "auth_service.py",
+      "start_line": 5,
+      "end_line": 15,
+      "role": "target"
+    },
+    {
+      "entity_id": "func:snap1:auth_service.py:hash_password",
+      "name": "hash_password",
+      "entity_type": "Function",
+      "file_path": "auth_service.py",
+      "start_line": 1,
+      "end_line": 3,
+      "role": "callee"
+    }
+  ],
+  "dependency_relationships": [
+    {
+      "id": "rel_auth_hash",
+      "source_id": "func:snap1:auth_service.py:authenticate_user",
+      "target_id": "func:snap1:auth_service.py:hash_password",
+      "relationship_type": "CALLS",
+      "certainty": "deterministic",
+      "confidence": 1.0,
+      "call_line": 7
+    }
+  ],
+  "impact_summary": {
+    "total_impacted": 1,
+    "direct_impacted_count": 1,
+    "transitive_impacted_count": 0,
+    "max_depth_reached": 1
+  },
+  "tests": [
+    {
+      "test_entity_id": "func:snap1:tests/test_auth.py:test_login_success",
+      "test_name": "test_login_success",
+      "framework": "pytest",
+      "file_path": "tests/test_auth.py",
+      "start_line": 10,
+      "end_line": 20,
+      "mapping_status": "verified",
+      "mapping_method": "direct_call",
+      "is_direct": true
+    }
+  ],
+  "source_excerpts": [
+    {
+      "entity_id": "func:snap1:auth_service.py:authenticate_user",
+      "file_path": "auth_service.py",
+      "start_line": 2,
+      "end_line": 18,
+      "target_start_line": 5,
+      "target_end_line": 15,
+      "total_file_lines": 35,
+      "content": "def authenticate_user(username: str, pwd: str) -> bool:\n    hashed = hash_password(pwd)\n    return username == 'admin' and hashed == 'hash_secret'\n",
+      "source_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "is_truncated": false,
+      "encoding": "utf-8"
+    }
+  ],
+  "items": [
+    {
+      "id": "ev:target:func:snap1:auth_service.py:authenticate_user",
+      "evidence_type": "target_entity",
+      "source_entity_id": "func:snap1:auth_service.py:authenticate_user",
+      "file_path": "auth_service.py",
+      "start_line": 5,
+      "end_line": 15,
+      "verification_status": "not_applicable",
+      "certainty": "deterministic",
+      "confidence": 1.0,
+      "explanation": "Target Function 'authenticate_user' defined in auth_service.py:5-15.",
+      "rank": 1
+    }
+  ],
+  "statistics": {
+    "total_items": 5,
+    "deterministic_count": 4,
+    "human_verified_count": 1,
+    "heuristic_count": 0,
+    "requirements_count": 1,
+    "tests_count": 1,
+    "dependencies_count": 1,
+    "impacted_count": 1,
+    "source_excerpts_count": 1,
+    "total_source_lines": 17,
+    "retrieval_duration_ms": 1.45
+  },
+  "warnings": [],
+  "missing_evidence": [],
+  "is_truncated": false,
+  "truncation_reasons": [],
+  "created_at": "2026-11-10T15:00:00Z"
+}
+```
+
+---
+
+## 8. Centralized Error Responses
 
 All error responses return a uniform schema with no credential leakage:
 
@@ -1251,7 +1433,7 @@ All error responses return a uniform schema with no credential leakage:
 
 ---
 
-## 7. Frontend Static Asset Serving
+## 9. Frontend Static Asset Serving
 
 The FastAPI application mounts the `public/` directory at `/` with `html=True` as a fallback static mount, mounted strictly after the `/api/v1` routes and Swagger docs endpoints.
 

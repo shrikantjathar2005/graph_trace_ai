@@ -422,6 +422,17 @@ const GraphTraceAPI = (() => {
         method: "DELETE",
       });
     },
+
+    /**
+     * Retrieve deterministic evidence bundle for a code entity (Milestone 3.1).
+     * @param {Object} payload - { target_entity_id, snapshot_id, repository_id, max_depth, max_impacted_entities, max_evidence_items, include_heuristic }
+     */
+    retrieveEvidence: (payload) => {
+      return request("/evidence/retrieve", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    },
   };
 })();
 

@@ -9,7 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.11.1] - 2026-11-10
+## [0.12.0] - 2026-11-10
+
+### Added
+- **Milestone 3.1: Deterministic Evidence Retrieval Engine**:
+  - `src/evidence/`:
+    - `models.py`: Immutable frozen domain models defining `EvidenceType` (10 classifications), `EvidenceCertainty` (`deterministic`, `human_verified`, `heuristic`), and `EvidenceVerificationStatus` (`verified`, `proposed`, `rejected`, `not_applicable`). Structured DTOs for `CodeEntityEvidence`, `RequirementEvidence`, `TestEvidence` (annotated with `__test__ = False`), `SourceExcerptEvidence`, `DependencyRelationshipEvidence`, `EvidenceItem`, `EvidenceStatistics`, `EvidenceRetrievalRequest`, `EvidenceValidationIssue`, and `EvidenceBundle`. Domain exceptions `EvidenceError`, `EvidenceTargetNotFoundError`, `EvidenceSnapshotNotCompletedError`, `EvidenceValidationError`.
+    - `evidence_ranker.py`: Implemented deterministic priority ranking ordering gathered evidence into a monotonic 11-tier hierarchy (`rank = 1..N`) with configurable `max_evidence_items` truncation limits and reasons tracking.
+    - `evidence_validator.py`: Pre-flight and post-assembly invariant verification: enforces target entity existence, snapshot ID consistency across all items, relationship endpoint integrity, source slice coordinate bounds, SHA-256 cryptographic digest verification, complete omission of rejected mappings, and explicit missing evidence dimension reporting.
+    - `evidence_retriever.py`: Multi-source orchestrator coordinating `GraphReader` (target entity, direct dependencies, callers), `TraceabilityService` (reverse requirements), `ImpactAnalyzer` (change impact blast radius), `TestIntelligenceService` (direct and transitive tests), and `SourceStore` (persistent source code excerpts).
+  - `src/api/routes/evidence.py` & `src/api/dependencies.py`:
+    - Added `POST /api/v1/evidence/retrieve` endpoint accepting `EvidenceRetrievalRequest` and returning fully validated `EvidenceBundle`.
+    - Added `get_evidence_retriever` dependency provider.
+    - Centralized HTTP status code mapping (404 for missing target or snapshot, 400 for incomplete snapshot or validation failure, 422 for boundary violations).
+  - `public/api.js`:
+    - Added `retrieveEvidence(payload)` method to `window.GraphTraceAPI` (33 total API endpoints).
+  - `tests/`:
+    - Added unit test suite `tests/unit/test_evidence.py` (9 tests) covering full bundle assembly, target not found, snapshot missing/incomplete, heuristic exclusion, rejected link filtering, ranking hierarchy, truncation limits, and validator snapshot mismatch.
+    - Added API route tests in `tests/unit/test_api_routes.py` (6 tests).
+    - Added live Neo4j end-to-end integration test in `tests/integration/test_evidence_live_integration.py` (3 tests) validating complete multi-source evidence assembly against live Neo4j Community instance.
+    - Total test suite expanded to **322 passing tests** (263 unit tests + 59 live Neo4j integration tests, all passing, 0 failures, 0 warnings).
 
 ### Added
 - **Milestone 2.6: Post-Implementation Correctness Audit**:

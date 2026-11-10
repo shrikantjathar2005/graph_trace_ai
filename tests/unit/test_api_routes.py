@@ -21,6 +21,15 @@ from src.api.dependencies import (
     get_impact_analyzer,
     get_traceability_service,
     get_test_intelligence_service,
+    get_evidence_retriever,
+)
+from src.evidence.models import (
+    CodeEntityEvidence,
+    EvidenceBundle,
+    EvidenceSnapshotNotCompletedError,
+    EvidenceStatistics,
+    EvidenceTargetNotFoundError,
+    EvidenceValidationError,
 )
 from src.requirements.traceability_service import (
     DuplicateMappingError,
@@ -156,7 +165,22 @@ def mock_test_service():
 
 
 @pytest.fixture
-def client(mock_driver_factory, mock_reader, mock_traversal, mock_pipeline, mock_source_store, mock_impact_analyzer, mock_traceability, mock_test_service):
+def mock_evidence_retriever():
+    return MagicMock()
+
+
+@pytest.fixture
+def client(
+    mock_driver_factory,
+    mock_reader,
+    mock_traversal,
+    mock_pipeline,
+    mock_source_store,
+    mock_impact_analyzer,
+    mock_traceability,
+    mock_test_service,
+    mock_evidence_retriever,
+):
     """
     TestClient with mocked application dependencies.
     """
@@ -168,6 +192,7 @@ def client(mock_driver_factory, mock_reader, mock_traversal, mock_pipeline, mock
     app.dependency_overrides[get_impact_analyzer] = lambda: mock_impact_analyzer
     app.dependency_overrides[get_traceability_service] = lambda: mock_traceability
     app.dependency_overrides[get_test_intelligence_service] = lambda: mock_test_service
+    app.dependency_overrides[get_evidence_retriever] = lambda: mock_evidence_retriever
 
     with TestClient(app) as test_client:
         yield test_client
@@ -1949,6 +1974,143 @@ def test_update_test_mapping_attribution_error(client, mock_test_service):
     )
     assert resp.status_code == 400
     assert "Attribution mandatory" in resp.json()["detail"]
+
+
+# ==================== Milestone 3.1 Evidence Retrieval Tests ====================
+
+def test_retrieve_evidence_bundle_success(client, mock_evidence_retriever):
+    mock_bundle = EvidenceBundle(
+        request_id="ev_req_123",
+        repository_id="repo1",
+        snapshot_id="snap1",
+        target_entity_id="func:snap1:src/auth.py:login",
+        target_entity=CodeEntityEvidence(
+            entity_id="func:snap1:src/auth.py:login",
+            name="login",
+            entity_type="Function",
+            file_path="src/auth.py",
+            start_line=10,
+            end_line=25,
+            role="target",
+        ),
+        requirements=(),
+        code_entities=(),
+        dependency_relationships=(),
+        impact_summary={"total_impacted": 0},
+        tests=(),
+        source_excerpts=(),
+        items=(),
+        statistics=EvidenceStatistics(total_items=1),
+    )
+    mock_evidence_retriever.retrieve_evidence.return_value = mock_bundle
+
+    resp = client.post(
+        "/api/v1/evidence/retrieve",
+        json={
+            "target_entity_id": "func:snap1:src/auth.py:login",
+            "snapshot_id": "snap1",
+            "include_heuristic": False,
+            "include_source_excerpts": True,
+            "max_depth": 3,
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["request_id"] == "ev_req_123"
+    assert data["target_entity_id"] == "func:snap1:src/auth.py:login"
+    assert data["target_entity"]["name"] == "login"
+
+
+def test_retrieve_evidence_target_not_found(client, mock_evidence_retriever):
+    mock_evidence_retriever.retrieve_evidence.side_effect = EvidenceTargetNotFoundError(
+        "Target entity not found: non_existent"
+    )
+    resp = client.post(
+        "/api/v1/evidence/retrieve",
+        json={
+            "target_entity_id": "non_existent",
+            "snapshot_id": "snap1",
+        },
+    )
+    assert resp.status_code == 404
+    assert "Target entity not found" in resp.json()["detail"]
+
+
+def test_retrieve_evidence_snapshot_not_found(client, mock_evidence_retriever):
+    mock_evidence_retriever.retrieve_evidence.side_effect = EvidenceSnapshotNotCompletedError(
+        "Snapshot not found: snap_missing"
+    )
+    resp = client.post(
+        "/api/v1/evidence/retrieve",
+        json={
+            "target_entity_id": "func:snap:test",
+            "snapshot_id": "snap_missing",
+        },
+    )
+    assert resp.status_code == 404
+    assert "Snapshot not found" in resp.json()["detail"]
+
+
+def test_retrieve_evidence_snapshot_not_completed(client, mock_evidence_retriever):
+    mock_evidence_retriever.retrieve_evidence.side_effect = EvidenceSnapshotNotCompletedError(
+        "Snapshot snap1 is in status 'in_progress', not 'completed'"
+    )
+    resp = client.post(
+        "/api/v1/evidence/retrieve",
+        json={
+            "target_entity_id": "func:snap:test",
+            "snapshot_id": "snap1",
+        },
+    )
+    assert resp.status_code == 400
+    assert "not 'completed'" in resp.json()["detail"]
+
+
+def test_retrieve_evidence_validation_error(client, mock_evidence_retriever):
+    mock_evidence_retriever.retrieve_evidence.side_effect = EvidenceValidationError(
+        "Invalid relationship endpoint"
+    )
+    resp = client.post(
+        "/api/v1/evidence/retrieve",
+        json={
+            "target_entity_id": "func:snap:test",
+            "snapshot_id": "snap1",
+        },
+    )
+    assert resp.status_code == 400
+    assert "Invalid relationship endpoint" in resp.json()["detail"]
+
+
+def test_retrieve_evidence_invalid_parameters(client):
+    # Missing required target_entity_id
+    resp = client.post(
+        "/api/v1/evidence/retrieve",
+        json={
+            "snapshot_id": "snap1",
+        },
+    )
+    assert resp.status_code == 422
+
+    # max_depth out of allowed bounds (max is 5)
+    resp2 = client.post(
+        "/api/v1/evidence/retrieve",
+        json={
+            "target_entity_id": "func:snap:test",
+            "max_depth": 99,
+        },
+    )
+    assert resp2.status_code == 422
+
+    # extra field forbidden by model_config
+    resp3 = client.post(
+        "/api/v1/evidence/retrieve",
+        json={
+            "target_entity_id": "func:snap:test",
+            "forbidden_extra": "unexpected",
+        },
+    )
+    assert resp3.status_code == 422
+
 
 
 

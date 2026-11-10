@@ -139,3 +139,26 @@ def get_test_intelligence_service(
         graph_reader=graph_reader,
     )
 
+
+def get_evidence_retriever(
+    repository: Neo4jRepository = Depends(get_neo4j_repository),
+    graph_reader: GraphReader = Depends(get_graph_reader),
+    source_store: SourceStore = Depends(get_source_store),
+    impact_analyzer: ImpactAnalyzer = Depends(get_impact_analyzer),
+    traceability_service: TraceabilityService = Depends(get_traceability_service),
+    test_intelligence_service=Depends(get_test_intelligence_service),
+):
+    """
+    Dependency provider for Deterministic Evidence Retrieval Engine (Milestone 3.1).
+    """
+    from src.evidence.evidence_retriever import EvidenceRetriever
+    return EvidenceRetriever(
+        repository=repository,
+        graph_reader=graph_reader,
+        source_store=source_store,
+        impact_analyzer=impact_analyzer,
+        traceability_service=traceability_service,
+        test_intelligence_service=test_intelligence_service,
+    )
+
+

@@ -237,22 +237,50 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
 - **Change Impact Analysis Integration**:
   - Integrates with Milestone 2.4 change impact analysis: annotates impacted entities in reverse dependency trees with associated test coverage (`associated_tests`, `has_verified_test`, and `test_status_summary`).
 
-### 2.11 Integration Layer (`src/integrations`)
+### 2.11 Deterministic Evidence Retrieval Engine (`src/evidence`)
+- **Core Purpose**:
+  - Serves as the authoritative, deterministic evidence-gathering layer bridging the software knowledge graph and future local LLM reasoning (Milestone 3.2+).
+  - Collects, cross-references, validates, ranks, and serializes all relevant graph facts into an immutable, self-contained `EvidenceBundle`.
+  - Strictly deterministic and verifiable: enforces zero LLM hallucinations by gathering only actual graph facts, AST relationships, human-verified requirement links, test associations, and persistent source excerpts.
+- **Architectural Components**:
+  - `EvidenceRetriever` (`src/evidence/evidence_retriever.py`): Orchestrates multi-source graph retrieval across `GraphReader`, `TraceabilityService`, `ImpactAnalyzer`, `TestIntelligenceService`, and `SourceStore`.
+  - `EvidenceRanker` (`src/evidence/evidence_ranker.py`): Ranks disparate evidence types into an auditable, monotonic 11-tier priority order (`rank = 1..N`) with configurable truncation limits:
+    - Tier 1: Target Entity (`target_entity`)
+    - Tier 2: Direct Verified Requirements (`requirement_verified`)
+    - Tier 3: Direct Verified Tests (`test_direct_verified`)
+    - Tier 4: Direct Dependencies (`direct_dependency`)
+    - Tier 5: Direct Callers (`caller`)
+    - Tier 6: Direct Change Impact Blast Radius (`impact_direct`, depth 1)
+    - Tier 7: Direct Proposed Requirements & Tests (`requirement_proposed`, `test_direct_proposed`)
+    - Tier 8: Transitive Change Impact Blast Radius (`impact_transitive`, depth $\ge 2$)
+    - Tier 9: Transitive Tests & Requirements (`test_transitive`, `requirement_transitive`)
+    - Tier 10: Persistent Source Code Excerpts (`source_excerpt`)
+    - Tier 11: Heuristic or Inferred Relationships (excluded by default, enabled via `include_heuristic=True`)
+  - `EvidenceValidator` (`src/evidence/evidence_validator.py`): Performs pre-flight and post-assembly invariant verification:
+    - Target entity existence and snapshot match.
+    - Snapshot ID consistency across all evidence items (rejects cross-snapshot contamination).
+    - Source excerpt coordinate bounds and cryptographic SHA-256 integrity verification.
+    - Verification status consistency (guarantees `REJECTED` links are excluded from active evidence).
+    - Missing evidence dimension reporting (explicitly records unmapped requirements, missing tests, or unretrieved source).
+- **REST API Route**:
+  - `POST /api/v1/evidence/retrieve`: Accepts `EvidenceRetrievalRequest` and returns fully validated `EvidenceBundle`.
+
+### 2.12 Integration Layer (`src/integrations`)
 - Encapsulates third-party infrastructure:
   - Neo4j database connection pools and session management.
   - LLM providers using an abstract provider interface (easy swapping between Gemini, Anthropic, Ollama, etc.).
   - Vector store / embedding models for hybrid GraphRAG search.
 
-### 2.12 Infrastructure Layer (`src/infrastructure`)
+### 2.13 Infrastructure Layer (`src/infrastructure`)
 - Configuration management (`pydantic-settings`).
 - Centralized structured logging.
 - File system helpers, temporary snapshot storage, and security sanitization (detecting secrets/keys).
 
-### 2.13 Presentation & Frontend Integration Layer (`public/`)
+### 2.14 Presentation & Frontend Integration Layer (`public/`)
 - Pure zero-cost vanilla HTML5, CSS3, and modern JavaScript (`public/index.html`, `public/styles.css`, `public/api.js`, `public/app.js`).
 - Served directly by FastAPI via Starlette's `StaticFiles(directory=..., html=True)` mounted at `/` as a fallback following all `/api/v1` routes.
 - **REST Client Module (`public/api.js`)**:
-  - Implements `window.GraphTraceAPI` encapsulating 32 backend REST API endpoints with normalized error handling and credential protection.
+  - Implements `window.GraphTraceAPI` encapsulating 33 backend REST API endpoints with normalized error handling and credential protection.
 - **Application Controller & Canvas Visualizer (`public/app.js`)**:
   - Implements `window.GraphTraceApp` orchestrating repository upload modal, repository/snapshot selector, active snapshot synchronization, and entity inspection.
   - Requirement Traceability Matrix view (`traceabilityPage`) displaying coverage progress bar, metric counters, requirement catalog table, trace drilldown panel, and modal controls.
@@ -269,7 +297,7 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
 | :--- | :--- | :--- |
 | **Member 1** | Artifact Intelligence | `src/parsers` (Code, SRS, Architecture, Tests, Documentation) |
 | **Member 2** | Knowledge Graph Engine | `src/graph`, `src/integrations/neo4j` (Schema, Ingestion, Node/Edge creation, Entity Resolution) |
-| **Member 3** | Intelligence & Reasoning | `src/services/reasoning`, `src/services/traceability`, `src/services/impact` (GraphRAG, LLM Grounding, Cypher Traversal) |
+| **Member 3** | Intelligence & Reasoning | `src/evidence`, `src/impact`, `src/requirements`, `src/testing`, `src/traversal` (Evidence Retrieval, GraphRAG, LLM Grounding, Cypher Traversal) |
 | **Member 4** | Frontend & Visualization | `public/`, UI Components, Graph Visualization, Interactive Traceability & Impact Views |
 
 ---
