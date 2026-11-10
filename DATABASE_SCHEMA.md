@@ -87,12 +87,15 @@ Represents a functional or non-functional requirement extracted from an SRS, spe
 * `created_at` *(string)*: ISO 8601 UTC timestamp
 
 #### `:TestCase`
-Represents a unit, integration, or end-to-end test.
-* `id` *(string, unique)*: `test:<snapshot_id>:<rel_path>:<test_name>`
-* `name` *(string)*: Name of the test function/method
-* `framework` *(string)*: `pytest` | `unittest` | `jest`
-* `start_line` *(integer)*: Start line in test file
-* `end_line` *(integer)*: End line in test file
+Represents a statically discovered unit, integration, or end-to-end test function or method (pytest or unittest).
+* `id` *(string, unique)*: `func:<snapshot_id>:<rel_path>:<scope>:<func_name>` or `test:<snapshot_id>:<rel_path>:<test_name>`
+* `name` *(string)*: Name of the test function/method (e.g., `test_authenticate_success`)
+* `framework` *(string)*: `pytest` | `unittest` | `unknown`
+* `discovery_method` *(string)*: `static_ast`
+* `class_name` *(string, optional)*: Enclosing test class name (for methods inside `TestCase` or `Test*` classes)
+* `file_path` *(string)*: Relative file path to test definition
+* `start_line` *(integer)*: Definition start line
+* `end_line` *(integer)*: Definition end line
 
 #### `:DocumentationSection`
 Represents a parsed section from a README, architecture guide, or API documentation.
@@ -114,6 +117,7 @@ Represents a parsed section from a README, architecture guide, or API documentat
 | `EXTENDS` | `:Class` | `:Class` | Class inheritance | Deterministic |
 | `IMPLEMENTS_INTERFACE` | `:Class` | `:Interface` | Class implements interface | Deterministic |
 | `TESTED_BY` | `:Class`, `:Function` | `:TestCase` | Symbol is covered by test | Deterministic / Inferred |
+| `TESTS` | `:TestCase`, `:Function`, `:Method` | `:Function`, `:Method`, `:Class` | Test entity exercises target production symbol | Deterministic (Static AST) |
 | `DOCUMENTED_BY` | `:Class`, `:Function` | `:DocumentationSection` | Symbol described in docs | Deterministic / Inferred |
 | `IMPLEMENTS` | `:Requirement` | `:Class`, `:Function`, `:Method`, `:Module` | Requirement is implemented by software entity | Manual / Heuristic |
 | `IMPLEMENTS_REQUIREMENT` | `:Class`, `:Function` | `:Requirement` | Code fulfills requirement (legacy alias) | Inferred / Verified |
@@ -142,6 +146,9 @@ graph TD
     Fn -->|CALLS| Meth
     Meth -->|CALLS| Fn
     Meth -->|CALLS| Meth
+    Test[":TestCase / :Function"] -->|TESTS| Fn
+    Test -->|TESTS| Meth
+    Test -->|TESTS| Cls
 ```
 
 ### 4.2 Constraints & Indexes
@@ -157,6 +164,7 @@ CREATE CONSTRAINT constraint_class_id IF NOT EXISTS FOR (c:Class) REQUIRE c.id I
 CREATE CONSTRAINT constraint_function_id IF NOT EXISTS FOR (fn:Function) REQUIRE fn.id IS UNIQUE;
 CREATE CONSTRAINT constraint_method_id IF NOT EXISTS FOR (m:Method) REQUIRE m.id IS UNIQUE;
 CREATE CONSTRAINT constraint_requirement_id IF NOT EXISTS FOR (r:Requirement) REQUIRE r.id IS UNIQUE;
+CREATE CONSTRAINT constraint_testcase_id IF NOT EXISTS FOR (t:TestCase) REQUIRE t.id IS UNIQUE;
 
 // Relationship Property Uniqueness Constraints (Supported in Community Edition 5+ / 2025+ / 2026+)
 CREATE CONSTRAINT constraint_rel_calls_id IF NOT EXISTS FOR ()-[r:CALLS]-() REQUIRE r.id IS UNIQUE;
@@ -166,6 +174,7 @@ CREATE CONSTRAINT constraint_rel_defines_id IF NOT EXISTS FOR ()-[r:DEFINES]-() 
 CREATE CONSTRAINT constraint_rel_contains_id IF NOT EXISTS FOR ()-[r:CONTAINS]-() REQUIRE r.id IS UNIQUE;
 CREATE CONSTRAINT constraint_rel_contains_method_id IF NOT EXISTS FOR ()-[r:CONTAINS_METHOD]-() REQUIRE r.id IS UNIQUE;
 CREATE CONSTRAINT constraint_rel_implements_id IF NOT EXISTS FOR ()-[r:IMPLEMENTS]-() REQUIRE r.id IS UNIQUE;
+CREATE CONSTRAINT constraint_rel_tests_id IF NOT EXISTS FOR ()-[r:TESTS]-() REQUIRE r.id IS UNIQUE;
 
 // Performance and Lookup Indexes
 CREATE INDEX index_snapshot_repo IF NOT EXISTS FOR (s:Snapshot) ON (s.repository_id);
@@ -175,6 +184,7 @@ CREATE INDEX index_function_symbol_key IF NOT EXISTS FOR (fn:Function) ON (fn.sy
 CREATE INDEX index_method_symbol_key IF NOT EXISTS FOR (m:Method) ON (m.symbol_key);
 CREATE INDEX index_requirement_repo IF NOT EXISTS FOR (r:Requirement) ON (r.repository_id);
 CREATE INDEX index_requirement_set IF NOT EXISTS FOR (r:Requirement) ON (r.requirement_set_id);
+CREATE INDEX index_testcase_framework IF NOT EXISTS FOR (t:TestCase) ON (t.framework);
 ```
 
 ### 4.3 Relationship Uniqueness & Concurrency Guarantees

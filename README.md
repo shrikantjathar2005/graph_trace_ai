@@ -54,7 +54,7 @@ export NEO4J_PASSWORD="your_password"
 uvicorn src.api.main:app --reload --port 8000
 ```
 Open `http://127.0.0.1:8000/` in your browser:
-* **Interactive UI**: Upload any Python repository archive (`.zip`), inspect the parsed AST knowledge graph, trace call paths, detect circular dependencies, analyze deterministic change impact (direct vs transitive dependents with dependency path highlighting on canvas), explore the **Requirement-to-Code Traceability Matrix** with verified coverage metrics, perform human verification on implementation links, and inspect persistent original source code with contextual line highlighting in the Entity Inspector.
+* **Interactive UI**: Upload any Python repository archive (`.zip`), inspect the parsed AST knowledge graph, trace call paths, detect circular dependencies, analyze deterministic change impact (direct vs transitive dependents with dependency path highlighting on canvas), explore the **Requirement-to-Code Traceability Matrix** with verified coverage metrics, perform human verification on implementation links, explore **Test Intelligence & Test-to-Code Traceability** (pytest & unittest static AST detection, persistent test source code slices, verified test-mapping coverage, unmapped production code gap analysis, and requirement-to-test matrices), and inspect persistent original source code with contextual line highlighting in the Entity Inspector.
 * **REST API & Swagger Docs**: Accessible at `http://127.0.0.1:8000/docs`.
 
 ### 3. Local AI Reasoning (Ollama - Planned for Milestone 3)

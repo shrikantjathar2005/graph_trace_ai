@@ -25,6 +25,7 @@ class NodeLabel(str, Enum):
     FUNCTION = "Function"
     METHOD = "Method"
     REQUIREMENT = "Requirement"
+    TEST_CASE = "TestCase"
 
 
 class PersistenceResult(BaseModel):

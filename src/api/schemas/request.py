@@ -100,3 +100,31 @@ class ImportRequirementsRequest(BaseModel):
     document_name: Optional[str] = Field("imported_doc", description="Artifact document name")
     requirement_set_id: Optional[str] = Field(None, description="Optional custom requirement set identifier")
 
+
+class CreateTestMappingRequest(BaseModel):
+    """
+    Payload for manually associating a test function/method to a target code entity.
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    code_entity_id: str = Field(..., description="Target code entity ID to link")
+    snapshot_id: str = Field(..., description="Target repository snapshot ID")
+    status: str = Field("verified", description="Initial verification status: proposed or verified")
+    mapping_method: str = Field("manual", description="Mapping technique: manual or heuristic")
+    evidence: Optional[str] = Field(None, description="Human review rationale or documentation evidence")
+    verification_notes: Optional[str] = Field(None, description="Detailed human review notes")
+    verified_by: Optional[str] = Field(None, description="Submitted reviewer attribution")
+    confidence: float = Field(1.0, ge=0.0, le=1.0, description="Mapping certainty score")
+
+
+class UpdateTestMappingRequest(BaseModel):
+    """
+    Payload for reviewing or updating a test-to-code mapping.
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    status: str = Field(..., description="Target status: proposed, verified, or rejected")
+    verification_notes: Optional[str] = Field(None, description="Detailed human review notes")
+    verified_by: Optional[str] = Field(None, description="Submitted reviewer attribution")
+
+

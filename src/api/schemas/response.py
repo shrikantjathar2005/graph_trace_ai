@@ -283,6 +283,20 @@ class ImpactEvidenceResponse(BaseModel):
     snapshot_id: str
 
 
+class ImpactedTestEvidenceResponse(BaseModel):
+    """Test directly or indirectly associated with an impacted entity."""
+    model_config = ConfigDict(frozen=True)
+
+    test_entity_id: str
+    test_name: str
+    test_file: str
+    framework: str
+    mapping_status: str
+    mapping_id: str
+    is_direct: bool = True
+    evidence: Optional[str] = None
+
+
 class ImpactedEntityResponse(BaseModel):
     """An individual entity potentially affected by changes to the target component."""
     model_config = ConfigDict(frozen=True)
@@ -303,6 +317,9 @@ class ImpactedEntityResponse(BaseModel):
     representative_path: List[str] = Field(default_factory=list)
     intermediate_entities: List[str] = Field(default_factory=list)
     evidence: List[ImpactEvidenceResponse] = Field(default_factory=list)
+    associated_tests: List[ImpactedTestEvidenceResponse] = Field(default_factory=list)
+    has_verified_test: bool = False
+    test_status_summary: str = "No verified test mapping identified"
 
 
 class ImpactAnalysisResponse(BaseModel):
@@ -327,6 +344,8 @@ class ImpactAnalysisResponse(BaseModel):
     heuristic_entities: List[ImpactedEntityResponse] = Field(default_factory=list)
     all_entities: List[ImpactedEntityResponse] = Field(default_factory=list)
     edges: List[ImpactEvidenceResponse] = Field(default_factory=list)
+    total_tests_identified: int = 0
+    impacted_entities_without_verified_tests: int = 0
 
 
 class RequirementResponse(BaseModel):
@@ -432,6 +451,144 @@ class TraceabilityCoverageResponse(BaseModel):
     proposed_mappings: int
     rejected_mappings: int
     verified_coverage_percentage: float
+
+
+class TestArtifactResponse(BaseModel):
+    """Discovered test function or method."""
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    test_name: str
+    framework: str
+    file_path: str
+    start_line: int
+    end_line: int
+    snapshot_id: str
+    discovery_method: str
+    class_name: Optional[str] = None
+    is_nested: bool = False
+    docstring: Optional[str] = None
+
+
+class TestMappingResponse(BaseModel):
+    """Test-to-code mapping relationship."""
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    test_entity_id: str
+    code_entity_id: str
+    snapshot_id: str
+    repository_id: Optional[str] = None
+    status: str
+    mapping_method: str
+    evidence: Optional[str] = None
+    call_site_line: Optional[int] = None
+    call_site_column: Optional[int] = None
+    confidence: float = 1.0
+    verification_notes: Optional[str] = None
+    created_at: str
+    updated_at: Optional[str] = None
+    verified_at: Optional[str] = None
+    verified_by: Optional[str] = None
+
+
+class TestTraceabilityItemResponse(BaseModel):
+    """Code entity exercised by a test."""
+    model_config = ConfigDict(frozen=True)
+
+    mapping_id: str
+    status: str
+    mapping_method: str
+    evidence: Optional[str] = None
+    confidence: float = 1.0
+    code_entity_id: str
+    code_entity_name: str
+    code_entity_type: str
+    code_entity_file: Optional[str] = None
+    code_entity_start_line: Optional[int] = None
+    code_entity_end_line: Optional[int] = None
+
+
+class TestDetailResponse(BaseModel):
+    """Detailed view of a test case and its associated code entities."""
+    model_config = ConfigDict(frozen=True)
+
+    test: TestArtifactResponse
+    mappings: List[TestTraceabilityItemResponse] = Field(default_factory=list)
+
+
+class ForwardTestTraceabilityItemResponse(BaseModel):
+    """Test exercising a target code entity."""
+    model_config = ConfigDict(frozen=True)
+
+    test: TestArtifactResponse
+    mapping: TestMappingResponse
+    is_direct: bool = True
+
+
+class EntityTestsResponse(BaseModel):
+    """Forward traceability result from code entity to tests."""
+    model_config = ConfigDict(frozen=True)
+
+    entity_id: str
+    snapshot_id: str
+    total_tests: int
+    direct_tests_count: int
+    indirect_tests_count: int
+    tests: List[ForwardTestTraceabilityItemResponse] = Field(default_factory=list)
+
+
+class TestCoverageMetricsResponse(BaseModel):
+    """Auditable test-mapping coverage metrics."""
+    model_config = ConfigDict(frozen=True)
+
+    snapshot_id: str
+    repository_id: Optional[str] = None
+    discovered_tests_count: int
+    proposed_mappings_count: int
+    verified_mappings_count: int
+    rejected_mappings_count: int
+    total_eligible_code_entities: int
+    code_entities_with_verified_tests: int
+    code_entities_with_proposed_tests: int
+    unmapped_eligible_code_entities: int
+    total_requirements: int = 0
+    requirements_with_verified_tests: int = 0
+    verified_test_mapping_coverage_percentage: float
+    explanation: str
+
+
+class UnmappedCodeEntityResponse(BaseModel):
+    """Production component with no verified test mapping."""
+    model_config = ConfigDict(frozen=True)
+
+    entity_id: str
+    name: str
+    type: str
+    file_path: Optional[str] = None
+    start_line: Optional[int] = None
+    end_line: Optional[int] = None
+    has_proposed_mapping: bool = False
+    proposed_test_count: int = 0
+
+
+class RequirementTestTraceabilityItemResponse(BaseModel):
+    """Chained Requirement -> Implementation -> Test item."""
+    model_config = ConfigDict(frozen=True)
+
+    requirement_id: str
+    requirement_title: str
+    requirement_external_id: Optional[str] = None
+    implementing_entity_id: str
+    implementing_entity_name: str
+    implementing_entity_type: str
+    implementing_file_path: Optional[str] = None
+    test_entity_id: Optional[str] = None
+    test_name: Optional[str] = None
+    test_file: Optional[str] = None
+    test_mapping_status: Optional[str] = None
+    has_verified_test: bool = False
+
 
 
 

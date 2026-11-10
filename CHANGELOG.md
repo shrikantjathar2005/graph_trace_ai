@@ -9,6 +9,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-11-10
+
+### Added
+- **Milestone 2.6: Test Intelligence and Test-to-Code Traceability Engine**:
+  - `src/testing/`:
+    - `models.py`: Immutable frozen domain models (`TestFramework`, `TestDiscoveryMethod`, `TestMappingStatus`, `TestMappingMethod`, `TestArtifact`, `TestToCodeMapping`, `TestCoverageMetrics`, `TestTraceabilityItem`, `ForwardTestTraceabilityItem`, `UnmappedCodeEntity`, `RequirementTestTraceabilityItem`, `ImpactedTestItem`). Explicitly marked with `__test__ = False`.
+    - `test_detector.py`: Pure static detector for pytest and unittest conventions with utility helper exclusions. Zero execution of uploaded code.
+    - `test_mapper.py`: Analyzes direct AST call expressions originating within test functions to resolve production targets, generating deterministic mapping IDs (`map_test:...`) and filtering unresolved calls and test-to-test helper calls.
+    - `queries.py`: Cypher queries for batch test tagging, mapping persistence, listing, single test lookup, mapping retrieval, review status transitions, deletion, coverage metrics calculation, unmapped discovery, requirement-test chaining, and impact test annotations.
+    - `test_intelligence_service.py`: Orchestrates test discovery, graph persistence, listing, persistent test source slice retrieval via `SourceStore`, manual mapping, review lifecycle (`PROPOSED`, `VERIFIED`, `REJECTED`), coverage calculation, and impact test lookup.
+  - `src/resolution/models.py`, `src/graph/models.py`, `src/graph/schema.py`:
+    - Added `RelationshipType.TESTS = "TESTS"` and `NodeLabel.TEST_CASE = "TestCase"`.
+    - Added database constraints `constraint_rel_tests_id` on `()-[r:TESTS]-() REQUIRE r.id IS UNIQUE` and `constraint_testcase_id` on `(t:TestCase) REQUIRE t.id IS UNIQUE`. Total schema statements increased from 22 to 24.
+  - `src/services/pipeline_service.py`:
+    - Automatically discovers and persists tests and mappings during snapshot ingestion following graph persistence and source store commitment.
+  - `src/api/routes/testing.py` & `src/api/routes/entities.py`:
+    - Added 10 REST endpoints under `/api/v1` for test listing, coverage metrics, unmapped code entities, requirement-test matrix, entity tests, test details, test source slice inspection, test mapping creation, status update, and deletion.
+    - Annotated `/entities/{id}/impact` with associated test coverage (`associated_tests`, `has_verified_test`, `test_status_summary`).
+  - `public/`:
+    - Added 9 API client methods to `public/api.js`.
+    - Added badge styling, split layout, test filters, subnav to `public/styles.css`.
+    - Implemented Test Intelligence Explorer view (`testsPage`), auditable metrics bar, framework filters (pytest, unittest), persistent test source code slice viewer, exercised entities table, unmapped production code tab, requirement-to-test matrix tab, and Node Inspector "Tests" tab with verification controls in `public/app.js`.
+  - `tests/`:
+    - Added 13 unit tests in `tests/unit/test_testing.py`.
+    - Added 11 route tests in `tests/unit/test_api_routes.py`.
+    - Added 6 live integration tests in `tests/integration/test_testing_live_integration.py`.
+    - Total test suite expanded to **291 tests** (235 unit tests + 56 live Neo4j integration tests, all passing, 0 failures, 0 warnings).
+
 ## [0.10.1] - 2026-11-10
 
 ### Fixed & Hardened

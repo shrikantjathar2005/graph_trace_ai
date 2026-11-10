@@ -976,7 +976,225 @@ Detects cyclic dependency loops (recursion, circular imports, circular inheritan
 
 ---
 
-## 6. Centralized Error Responses
+## 6. Test Intelligence & Traceability Endpoints
+
+### 6.1 List Snapshot Discovered Tests
+* **Endpoint**: `GET /api/v1/snapshots/{snapshot_id}/tests`
+* **Query Parameters**:
+  * `framework` *(optional string)*: Filter by framework (`pytest`, `unittest`, or omit for all).
+  * `limit` *(integer, default 100, max 500)*: Maximum number of tests to return.
+  * `offset` *(integer, default 0)*: Pagination offset.
+* **Response `200`**:
+```json
+[
+  {
+    "id": "func:snap_1:tests/test_auth.py:test_login:test_login",
+    "name": "test_login",
+    "qualified_name": "tests.test_auth.test_login",
+    "file_path": "tests/test_auth.py",
+    "start_line": 15,
+    "end_line": 25,
+    "framework": "pytest",
+    "discovery_method": "static_ast",
+    "class_name": null,
+    "snapshot_id": "snap_1"
+  }
+]
+```
+
+### 6.2 Get Verified Test-Mapping Coverage Metrics
+* **Endpoint**: `GET /api/v1/snapshots/{snapshot_id}/testing/coverage`
+* **Formula**:
+  $$\text{verified\_coverage\_percentage} = \left(\frac{\text{verified\_tested\_code\_entities}}{\text{total\_eligible\_code\_entities}}\right) \times 100.0$$
+* **Response `200`**:
+```json
+{
+  "snapshot_id": "snap_1",
+  "total_tests": 12,
+  "pytest_count": 8,
+  "unittest_count": 4,
+  "total_eligible_code_entities": 25,
+  "verified_tested_code_entities": 18,
+  "unmapped_code_entities_count": 7,
+  "verified_coverage_percentage": 72.0,
+  "total_mappings_count": 22,
+  "verified_mappings_count": 18,
+  "proposed_mappings_count": 4,
+  "rejected_mappings_count": 0
+}
+```
+
+### 6.3 Get Unmapped Production Code Entities
+* **Endpoint**: `GET /api/v1/snapshots/{snapshot_id}/testing/unmapped`
+* **Query Parameters**:
+  * `limit` *(integer, default 50)*: Maximum records.
+  * `offset` *(integer, default 0)*: Pagination offset.
+* **Response `200`**:
+```json
+[
+  {
+    "id": "func:snap_1:src/utils.py:format_date:format_date",
+    "name": "format_date",
+    "type": "Function",
+    "qualified_name": "src.utils.format_date",
+    "file_path": "src/utils.py",
+    "start_line": 30,
+    "end_line": 42,
+    "snapshot_id": "snap_1"
+  }
+]
+```
+
+### 6.4 Get Unified Requirement-to-Test Traceability Matrix
+* **Endpoint**: `GET /api/v1/snapshots/{snapshot_id}/testing/requirements`
+* **Response `200`**:
+```json
+[
+  {
+    "requirement": {
+      "requirement_id": "REQ-001",
+      "title": "User Authentication",
+      "priority": "HIGH"
+    },
+    "implementing_entities": [
+      {
+        "entity_id": "func:snap_1:src/auth.py:login:login",
+        "entity_name": "login",
+        "entity_type": "Function",
+        "mapping_status": "verified",
+        "associated_tests": [
+          {
+            "id": "func:snap_1:tests/test_auth.py:test_login:test_login",
+            "name": "test_login",
+            "framework": "pytest",
+            "mapping_status": "verified"
+          }
+        ]
+      }
+    ]
+  }
+]
+```
+
+### 6.5 Get Tests Associated with a Code Entity
+* **Endpoint**: `GET /api/v1/entities/{entity_id}/tests`
+* **Query Parameters**:
+  * `snapshot_id` *(optional string)*: Target snapshot ID.
+  * `max_depth` *(integer, default 3)*: Transitive search depth for indirect tests.
+* **Response `200`**:
+```json
+{
+  "entity_id": "func:snap_1:src/auth.py:login:login",
+  "snapshot_id": "snap_1",
+  "associated_tests": {
+    "direct_tests": [
+      {
+        "id": "func:snap_1:tests/test_auth.py:test_login:test_login",
+        "name": "test_login",
+        "framework": "pytest",
+        "file_path": "tests/test_auth.py",
+        "start_line": 15,
+        "end_line": 25,
+        "mapping": {
+          "id": "map_test:test_login:login:snap_1",
+          "status": "verified",
+          "mapping_method": "direct_call",
+          "evidence": "direct_call"
+        }
+      }
+    ],
+    "indirect_tests": []
+  }
+}
+```
+
+### 6.6 Get Single Test Detail & Exercised Targets
+* **Endpoint**: `GET /api/v1/tests/{test_entity_id}`
+* **Response `200`**:
+```json
+{
+  "test": {
+    "id": "func:snap_1:tests/test_auth.py:test_login:test_login",
+    "name": "test_login",
+    "framework": "pytest",
+    "file_path": "tests/test_auth.py",
+    "start_line": 15,
+    "end_line": 25
+  },
+  "snapshot_id": "snap_1",
+  "exercised_entities": [
+    {
+      "id": "map_test:test_login:login:snap_1",
+      "target_entity_id": "func:snap_1:src/auth.py:login:login",
+      "target_name": "login",
+      "target_type": "Function",
+      "file_path": "src/auth.py",
+      "start_line": 10,
+      "end_line": 28,
+      "status": "verified",
+      "mapping_method": "direct_call",
+      "evidence": "direct_call"
+    }
+  ]
+}
+```
+
+### 6.7 Get Persistent Test Source Code Slice
+* **Endpoint**: `GET /api/v1/tests/{test_entity_id}/source`
+* **Query Parameters**:
+  * `snapshot_id` *(optional string)*: Snapshot ID.
+  * `context_lines` *(integer, default 5)*: Context lines.
+  * `max_lines` *(integer, default 300)*: Truncation limit.
+* **Response `200`**:
+```json
+{
+  "test_entity_id": "func:snap_1:tests/test_auth.py:test_login:test_login",
+  "snapshot_id": "snap_1",
+  "file_path": "tests/test_auth.py",
+  "source_code": "def test_login():\n    assert login('user', 'pass') is True\n",
+  "target_start_line": 15,
+  "target_end_line": 25,
+  "total_lines": 35,
+  "is_truncated": false,
+  "sha256_hash": "a1b2c3d4...",
+  "encoding": "utf-8"
+}
+```
+
+### 6.8 Create Test-to-Code Mapping
+* **Endpoint**: `POST /api/v1/tests/{test_entity_id}/mappings`
+* **Request Body**:
+```json
+{
+  "target_entity_id": "func:snap_1:src/auth.py:login:login",
+  "snapshot_id": "snap_1",
+  "status": "proposed",
+  "mapping_method": "manual",
+  "confidence": 1.0,
+  "evidence": "Manual review of assertion"
+}
+```
+* **Response `201`**: Test-to-code mapping object.
+
+### 6.9 Update Test Mapping Review Status
+* **Endpoint**: `PATCH /api/v1/test-mappings/{mapping_id}`
+* **Request Body**:
+```json
+{
+  "status": "verified",
+  "verified_by": "qa_lead",
+  "evidence": "Audited assertion matches target"
+}
+```
+* **Response `200`**: Updated test mapping object.
+
+### 6.10 Delete Test Mapping
+* **Endpoint**: `DELETE /api/v1/test-mappings/{mapping_id}`
+* **Response `204`**: No content.
+
+---
+
+## 7. Centralized Error Responses
 
 All error responses return a uniform schema with no credential leakage:
 

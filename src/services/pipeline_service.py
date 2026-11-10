@@ -225,7 +225,22 @@ class PipelineService:
                 updated_at=datetime.now(timezone.utc).isoformat(),
             )
 
-            # 9. Clean up temporary extraction directory
+            # 9. Static Test Intelligence Discovery (M2.6)
+            try:
+                from src.testing.test_intelligence_service import TestIntelligenceService
+                test_service = TestIntelligenceService(
+                    repository=self.repository,
+                    source_store=self.source_store,
+                )
+                test_service.discover_and_persist_tests(
+                    snapshot_id=snapshot_id,
+                    parsed_files=list(extraction_result.files),
+                    relationships=list(snapshot_graph.relationships),
+                )
+            except Exception as test_err:
+                logger.warning("Test discovery encountered non-fatal notice for snapshot '%s': %s", snapshot_id, test_err)
+
+            # 10. Clean up temporary extraction directory
             shutil.rmtree(temp_extract_root, ignore_errors=True)
 
             duration_ms = (time.perf_counter() - start_time) * 1000

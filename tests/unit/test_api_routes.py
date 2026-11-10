@@ -20,6 +20,7 @@ from src.api.dependencies import (
     get_source_store,
     get_impact_analyzer,
     get_traceability_service,
+    get_test_intelligence_service,
 )
 from src.requirements.traceability_service import (
     DuplicateMappingError,
@@ -36,6 +37,27 @@ from src.requirements.models import (
     RequirementType,
     TraceabilityCoverage,
 )
+from src.testing.models import (
+    ForwardTestTraceabilityItem,
+    RequirementTestTraceabilityItem,
+    TestArtifact,
+    TestCoverageMetrics,
+    TestDiscoveryMethod,
+    TestFramework,
+    TestMappingMethod,
+    TestMappingStatus,
+    TestToCodeMapping,
+    TestTraceabilityItem,
+    UnmappedCodeEntity,
+)
+from src.testing.test_intelligence_service import (
+    CodeEntityNotFoundError,
+    CrossSnapshotMappingError,
+    DuplicateTestMappingError,
+    TestMappingNotFoundError,
+    TestNotFoundError,
+)
+from src.services.source_store import SourceSliceResult, SourceLineItem
 from src.graph.models import (
     CallerNode,
     DependencyEdge,
@@ -126,7 +148,12 @@ def mock_traceability():
 
 
 @pytest.fixture
-def client(mock_driver_factory, mock_reader, mock_traversal, mock_pipeline, mock_source_store, mock_impact_analyzer, mock_traceability):
+def mock_test_service():
+    return MagicMock()
+
+
+@pytest.fixture
+def client(mock_driver_factory, mock_reader, mock_traversal, mock_pipeline, mock_source_store, mock_impact_analyzer, mock_traceability, mock_test_service):
     """
     TestClient with mocked application dependencies.
     """
@@ -137,6 +164,7 @@ def client(mock_driver_factory, mock_reader, mock_traversal, mock_pipeline, mock
     app.dependency_overrides[get_source_store] = lambda: mock_source_store
     app.dependency_overrides[get_impact_analyzer] = lambda: mock_impact_analyzer
     app.dependency_overrides[get_traceability_service] = lambda: mock_traceability
+    app.dependency_overrides[get_test_intelligence_service] = lambda: mock_test_service
 
     with TestClient(app) as test_client:
         yield test_client
@@ -1521,4 +1549,293 @@ def test_update_mapping_missing_attribution_400(client, mock_traceability):
     )
     assert response.status_code == 400
     assert "supplied verifier attribution" in response.json()["detail"]
+
+
+# ==================== Milestone 2.6 Test Intelligence Endpoint Tests ====================
+
+def test_list_snapshot_tests_success(client, mock_reader, mock_test_service):
+    mock_reader.get_snapshot.return_value = MagicMock(id="snap1", status="completed")
+    test_artifact = TestArtifact(
+        id="func:snap1:tests/test_calc.py:test_add",
+        test_name="test_add",
+        framework=TestFramework.PYTEST,
+        file_path="tests/test_calc.py",
+        start_line=10,
+        end_line=15,
+        snapshot_id="snap1",
+        discovery_method=TestDiscoveryMethod.AST_PATTERN,
+    )
+    mock_test_service.list_snapshot_tests.return_value = ([test_artifact], 1)
+
+    response = client.get("/api/v1/snapshots/snap1/tests")
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data) == 1
+    assert data[0]["test_name"] == "test_add"
+    assert data[0]["framework"] == "pytest"
+
+
+def test_list_snapshot_tests_not_found(client, mock_reader):
+    mock_reader.get_snapshot.return_value = None
+    response = client.get("/api/v1/snapshots/nonexistent/tests")
+    assert response.status_code == 404
+
+
+def test_get_testing_coverage_success(client, mock_reader, mock_test_service):
+    mock_reader.get_snapshot.return_value = MagicMock(id="snap1", status="completed")
+    mock_test_service.get_coverage_metrics.return_value = TestCoverageMetrics(
+        snapshot_id="snap1",
+        repository_id="repo1",
+        discovered_tests_count=5,
+        proposed_mappings_count=3,
+        verified_mappings_count=2,
+        rejected_mappings_count=0,
+        total_eligible_code_entities=10,
+        code_entities_with_verified_tests=4,
+        code_entities_with_proposed_tests=2,
+        unmapped_eligible_code_entities=6,
+        total_requirements=2,
+        requirements_with_verified_tests=1,
+        verified_test_mapping_coverage_percentage=40.0,
+    )
+
+    response = client.get("/api/v1/snapshots/snap1/testing/coverage")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["snapshot_id"] == "snap1"
+    assert data["verified_test_mapping_coverage_percentage"] == 40.0
+    assert "Verified test-mapping coverage" in data["explanation"]
+
+
+def test_get_unmapped_code_entities_success(client, mock_reader, mock_test_service):
+    mock_reader.get_snapshot.return_value = MagicMock(id="snap1", status="completed")
+    unmapped_item = UnmappedCodeEntity(
+        entity_id="func:snap1:src/calc.py:power",
+        name="power",
+        type="Function",
+        file_path="src/calc.py",
+        start_line=45,
+        end_line=50,
+        has_proposed_mapping=False,
+        proposed_test_count=0,
+    )
+    mock_test_service.get_unmapped_code_entities.return_value = ([unmapped_item], 1)
+
+    response = client.get("/api/v1/snapshots/snap1/testing/unmapped")
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data) == 1
+    assert data[0]["name"] == "power"
+    assert data[0]["has_proposed_mapping"] is False
+
+
+def test_get_requirement_test_traceability_success(client, mock_reader, mock_test_service):
+    mock_reader.get_snapshot.return_value = MagicMock(id="snap1", status="completed")
+    req_item = RequirementTestTraceabilityItem(
+        requirement_id="req1",
+        requirement_title="Basic Math",
+        requirement_external_id="REQ-001",
+        implementing_entity_id="func1",
+        implementing_entity_name="add",
+        implementing_entity_type="Function",
+        implementing_file_path="src/math.py",
+        test_entity_id="test1",
+        test_name="test_add",
+        test_file="tests/test_math.py",
+        test_mapping_status="verified",
+        has_verified_test=True,
+    )
+    mock_test_service.get_requirement_test_traceability.return_value = ([req_item], 1)
+
+    response = client.get("/api/v1/snapshots/snap1/testing/requirements")
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data) == 1
+    assert data[0]["requirement_external_id"] == "REQ-001"
+    assert data[0]["has_verified_test"] is True
+
+
+def test_get_entity_tests_success(client, mock_reader, mock_test_service):
+    mock_reader.get_entity.return_value = MagicMock(id="func1", snapshot_id="snap1")
+    test_artifact = TestArtifact(
+        id="t1",
+        test_name="test_func1",
+        framework=TestFramework.PYTEST,
+        file_path="tests/test_f.py",
+        start_line=1,
+        end_line=5,
+        snapshot_id="snap1",
+        discovery_method=TestDiscoveryMethod.AST_PATTERN,
+    )
+    mapping = TestToCodeMapping(
+        id="map1",
+        test_entity_id="t1",
+        code_entity_id="func1",
+        snapshot_id="snap1",
+        status=TestMappingStatus.VERIFIED,
+        mapping_method=TestMappingMethod.DIRECT_CALL,
+        evidence="Direct call",
+        created_at="2026-11-10T00:00:00Z",
+    )
+    item = ForwardTestTraceabilityItem(
+        test_entity=test_artifact,
+        mapping=mapping,
+        is_direct=True,
+    )
+    mock_test_service.get_entity_tests.return_value = [item]
+
+    response = client.get("/api/v1/entities/func1/tests")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["entity_id"] == "func1"
+    assert data["total_tests"] == 1
+    assert data["direct_tests_count"] == 1
+    assert data["tests"][0]["mapping"]["status"] == "verified"
+
+
+def test_get_test_detail_success(client, mock_test_service):
+    test_artifact = TestArtifact(
+        id="t1",
+        test_name="test_login",
+        framework=TestFramework.PYTEST,
+        file_path="tests/test_auth.py",
+        start_line=10,
+        end_line=20,
+        snapshot_id="snap1",
+        discovery_method=TestDiscoveryMethod.AST_PATTERN,
+    )
+    mapping = TestToCodeMapping(
+        id="map1",
+        test_entity_id="t1",
+        code_entity_id="func_auth",
+        snapshot_id="snap1",
+        status=TestMappingStatus.PROPOSED,
+        mapping_method=TestMappingMethod.DIRECT_CALL,
+        evidence="Direct invocation",
+        created_at="2026-11-10T00:00:00Z",
+    )
+    trace_item = TestTraceabilityItem(
+        test_entity=test_artifact,
+        mapping=mapping,
+        code_entity_id="func_auth",
+        code_entity_name="authenticate",
+        code_entity_type="Function",
+        code_entity_file="src/auth.py",
+        code_entity_start_line=50,
+        code_entity_end_line=75,
+        is_direct=True,
+    )
+    mock_test_service.get_test_detail.return_value = (test_artifact, [trace_item])
+
+    response = client.get("/api/v1/tests/t1?snapshot_id=snap1")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["test"]["test_name"] == "test_login"
+    assert len(data["mappings"]) == 1
+    assert data["mappings"][0]["code_entity_name"] == "authenticate"
+
+
+def test_get_test_source_success(client, mock_test_service):
+    slice_res = SourceSliceResult(
+        snapshot_id="snap1",
+        relative_path="tests/test_auth.py",
+        file_path="/data/tests/test_auth.py",
+        start_line=10,
+        end_line=15,
+        target_start_line=10,
+        target_end_line=15,
+        total_file_lines=50,
+        content="def test_auth():\n    pass\n",
+        lines=[
+            SourceLineItem(line_number=10, content="def test_auth():", is_target=True),
+            SourceLineItem(line_number=11, content="    pass", is_target=True),
+        ],
+        source_hash="sha256_mock_hash",
+        encoding="utf-8",
+    )
+    mock_test_service.get_test_source.return_value = slice_res
+
+    response = client.get("/api/v1/tests/t1/source?snapshot_id=snap1")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["entity_type"] == "TestCase"
+    assert len(data["lines"]) == 2
+    assert "def test_auth():" in data["content"]
+
+
+def test_create_test_mapping_success(client, mock_test_service):
+    mapping = TestToCodeMapping(
+        id="map_new",
+        test_entity_id="t1",
+        code_entity_id="c1",
+        snapshot_id="snap1",
+        status=TestMappingStatus.VERIFIED,
+        mapping_method=TestMappingMethod.MANUAL,
+        evidence="Manually verified",
+        created_at="2026-11-10T00:00:00Z",
+        verified_by="reviewer",
+    )
+    mock_test_service.create_test_mapping.return_value = mapping
+
+    response = client.post(
+        "/api/v1/tests/t1/mappings",
+        json={
+            "code_entity_id": "c1",
+            "snapshot_id": "snap1",
+            "status": "verified",
+            "verified_by": "reviewer",
+        },
+    )
+    assert response.status_code == 201
+    data = response.json()
+    assert data["id"] == "map_new"
+    assert data["status"] == "verified"
+
+
+def test_create_test_mapping_duplicate_409(client, mock_test_service):
+    mock_test_service.create_test_mapping.side_effect = DuplicateTestMappingError("Mapping exists")
+    response = client.post(
+        "/api/v1/tests/t1/mappings",
+        json={
+            "code_entity_id": "c1",
+            "snapshot_id": "snap1",
+            "status": "verified",
+        },
+    )
+    assert response.status_code == 409
+
+
+def test_update_test_mapping_success(client, mock_test_service):
+    mapping = TestToCodeMapping(
+        id="map1",
+        test_entity_id="t1",
+        code_entity_id="c1",
+        snapshot_id="snap1",
+        status=TestMappingStatus.REJECTED,
+        mapping_method=TestMappingMethod.DIRECT_CALL,
+        evidence="Call was only a mock stub",
+        verification_notes="Mock only",
+        created_at="2026-11-10T00:00:00Z",
+    )
+    mock_test_service.update_test_mapping.return_value = mapping
+
+    response = client.patch(
+        "/api/v1/test-mappings/map1",
+        json={
+            "status": "rejected",
+            "verification_notes": "Mock only",
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "rejected"
+    assert data["verification_notes"] == "Mock only"
+
+
+def test_delete_test_mapping_success(client, mock_test_service):
+    mock_test_service.delete_test_mapping.return_value = True
+    response = client.delete("/api/v1/test-mappings/map1")
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+
 

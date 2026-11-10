@@ -194,28 +194,62 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
   - Graceful UTF-8 / Latin-1 charset decoding.
   - In-batch duplicate ID detection and empty document rejection.
 
-### 2.10 Integration Layer (`src/integrations`)
+### 2.10 Test Intelligence and Test-to-Code Traceability Engine (`src/testing`)
+- Deterministic static AST test intelligence engine connecting test functions and methods to the production code entities they exercise without executing uploaded code.
+- **Pure Static AST Test Detection (`TestDetector`)**:
+  - Strictly static AST heuristic and convention analysis (zero dynamic execution of uploaded code, fixtures, or scripts).
+  - Identifies **pytest** conventions: functions matching `test_*`, classes matching `Test*` without `__init__`, methods matching `test_*` inside test classes, test decorators (`@pytest.mark.*`), and test imports (`import pytest`).
+  - Identifies **unittest** conventions: classes inheriting from `unittest.TestCase` or `TestCase`, methods matching `test_*`, and lifecycle fixtures (`setUp`, `tearDown`, `setUpClass`, `tearDownClass`).
+  - Excludes non-test utility functions (e.g., `helper_*`, `mock_*`, `setup_*`) from being misclassified as runnable test cases.
+  - Multi-label node model: Adds `:TestCase` label to existing `:Function` / `:Method` AST nodes, and persists framework metadata (`pytest`, `unittest`) and discovery method (`static_ast`).
+- **Semantic Edge Direction & Mapping Invariants (`TestMapper`)**:
+  - `(TestEntity)-[:TESTS {id, snapshot_id, status, mapping_method, confidence, evidence, created_at, updated_at, verified_by, verified_at}]->(CodeEntity)`.
+  - Maps direct AST call sites originating from test functions to production targets resolved in the knowledge graph.
+  - Guards against unresolved calls (`target_id is None`) and ignores test-to-test helper calls.
+  - Generates deterministic mapping IDs: `map_test:{clean_test_id}:{clean_target_id}:{snapshot_id}`.
+  - Business-level uniqueness enforced via Neo4j constraint `constraint_rel_tests_id` (`r.id IS UNIQUE`). Duplicate mapping creations fail fast with `DuplicateMappingError` (HTTP 409).
+- **Human Verification Semantics**:
+  - `PROPOSED`: Statically discovered test mapping pending human review.
+  - `VERIFIED`: Formally approved test-to-code mapping validated with explicit reviewer attribution (`verified_by`).
+  - `REJECTED`: Declared non-exercising or obsolete test mapping; excluded from verified coverage and active forward trace.
+  - Transition to `VERIFIED` strictly requires non-empty `verified_by` reviewer attribution.
+- **Persistent Test Source Slices (`SourceStore` Integration)**:
+  - Retrieves exact test function implementation slices directly from disk-backed `SourceStore` with line coordinates, total lines, truncation protection, and SHA-256 integrity digests.
+- **Auditable Verified Test-Mapping Coverage**:
+  $$\text{Verified Test-Mapping Coverage \%} = \left(\frac{\text{verified\_tested\_code\_entities}}{\text{total\_eligible\_code\_entities}}\right) \times 100.0$$
+  - Denominator (`total_eligible_code_entities`): Count of distinct production functions, methods, and classes in the snapshot excluding test files and test utilities.
+  - Numerator (`verified_tested_code_entities`): Count of distinct eligible production entities with at least one `VERIFIED` incoming `TESTS` relationship.
+  - Academic & professional terminology standard: Strictly titled "Verified test-mapping coverage" — never claimed as dynamic runtime execution, line, or branch coverage.
+- **Unmapped Production Code Gap Analysis**:
+  - Cypher-powered query discovering eligible production components that lack any verified test relationship.
+- **Dual Requirement-to-Test Traceability Matrix**:
+  - Evaluates the complete evidence chain: `(:Requirement)-[:IMPLEMENTS]->(:CodeEntity)<-[:TESTS]-(:TestEntity)`, exposing which requirements have code implementations backed by verified tests versus untested implementations.
+- **Change Impact Analysis Integration**:
+  - Integrates with Milestone 2.4 change impact analysis: annotates impacted entities in reverse dependency trees with associated test coverage (`associated_tests`, `has_verified_test`, and `test_status_summary`).
+
+### 2.11 Integration Layer (`src/integrations`)
 - Encapsulates third-party infrastructure:
   - Neo4j database connection pools and session management.
   - LLM providers using an abstract provider interface (easy swapping between Gemini, Anthropic, Ollama, etc.).
   - Vector store / embedding models for hybrid GraphRAG search.
 
-### 2.11 Infrastructure Layer (`src/infrastructure`)
+### 2.12 Infrastructure Layer (`src/infrastructure`)
 - Configuration management (`pydantic-settings`).
 - Centralized structured logging.
 - File system helpers, temporary snapshot storage, and security sanitization (detecting secrets/keys).
 
-### 2.12 Presentation & Frontend Integration Layer (`public/`)
+### 2.13 Presentation & Frontend Integration Layer (`public/`)
 - Pure zero-cost vanilla HTML5, CSS3, and modern JavaScript (`public/index.html`, `public/styles.css`, `public/api.js`, `public/app.js`).
 - Served directly by FastAPI via Starlette's `StaticFiles(directory=..., html=True)` mounted at `/` as a fallback following all `/api/v1` routes.
 - **REST Client Module (`public/api.js`)**:
-  - Implements `window.GraphTraceAPI` encapsulating 23 backend REST API endpoints with normalized error handling and credential protection.
+  - Implements `window.GraphTraceAPI` encapsulating 32 backend REST API endpoints with normalized error handling and credential protection.
 - **Application Controller & Canvas Visualizer (`public/app.js`)**:
   - Implements `window.GraphTraceApp` orchestrating repository upload modal, repository/snapshot selector, active snapshot synchronization, and entity inspection.
   - Requirement Traceability Matrix view (`traceabilityPage`) displaying coverage progress bar, metric counters, requirement catalog table, trace drilldown panel, and modal controls.
-  - Node Inspector "Requirements" tab displaying direct implementation mappings, status transition buttons (Verify, Reject, Delete), and transitive requirement propagation.
+  - Test Intelligence Explorer view (`testsPage`) displaying auditable test-mapping metrics bar, framework filters (pytest, unittest), two-column test catalog and source slice inspector with exercised entities table, unmapped production code gap analysis tab, and requirement-to-test traceability matrix.
+  - Node Inspector "Requirements" and "Tests" tabs displaying direct implementation mappings, associated tests with framework badges and verification controls, and transitive dependency propagation.
   - Interactive HTML5 2D Canvas rendering dual-mode 2D force-directed layout and pseudo-3D mathematical perspective projection without external 3D libraries (Three.js/WebGL).
-  - Honest UX labeling: clearly distinguishes deterministic AST/Neo4j graph intelligence from upcoming Milestone 3 features (GraphRAG LLM synthesis and dynamic test runner execution).
+  - Honest UX labeling: clearly distinguishes deterministic AST/Neo4j graph intelligence from upcoming Milestone 3 features (GraphRAG LLM synthesis).
 
 ---
 

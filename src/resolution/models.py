@@ -26,6 +26,7 @@ class RelationshipType(str, Enum):
     CALLS = "CALLS"
     EXTENDS = "EXTENDS"
     IMPLEMENTS = "IMPLEMENTS"
+    TESTS = "TESTS"
 
 
 class ResolutionStatus(str, Enum):

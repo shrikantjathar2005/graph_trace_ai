@@ -64,6 +64,26 @@ let activeTraceabilityReqId = null;
 let reqImportDropzoneWired = false;
 let reqDialogsWired = false;
 
+// Milestone 2.6: Test Intelligence & Traceability State
+let liveTests = [];
+let liveTestsLoading = false;
+let liveTestingCoverage = null;
+let liveTestingCoverageLoading = false;
+let selectedTestEntity = null;
+let selectedTestSource = null;
+let selectedTestSourceLoading = false;
+let selectedTestSourceError = null;
+let selectedTestMappings = [];
+let selectedTestMappingsLoading = false;
+let activeTestingTab = "catalog"; // "catalog" | "unmapped" | "requirements"
+let activeTestingFrameworkFilter = "all"; // "all" | "pytest" | "unittest"
+let liveUnmappedEntities = [];
+let liveUnmappedLoading = false;
+let liveReqTests = [];
+let liveReqTestsLoading = false;
+let selectedEntityTests = null;
+let selectedEntityTestsLoading = false;
+
 // Fallback Sample Nodes & Edges (preserved from UI mock when in offline/sample mode)
 const SAMPLE_NODES = [
   { id: "endpoint", name: "POST /api/login", type: "API endpoint", kind: "code", symbol: "↗", path: "src/api/auth.py", line: "Lines 10-25", x: 75, y: 175, desc: "HTTP entry point for a client sign-in request.", why: "Start here to trace external requests into application logic.", in: [], out: [["ROUTES TO", "controller"]], sample: "POST /api/login" },
@@ -289,6 +309,8 @@ async function fetchEntityInspectorData(entityId) {
   selectedEntityImpactError = null;
   selectedEntityRequirements = null;
   selectedEntityRequirementsLoading = isLiveMode() && Boolean(activeSnapshotId);
+  selectedEntityTests = null;
+  selectedEntityTestsLoading = isLiveMode() && Boolean(activeSnapshotId);
   activeImpactHighlight = null;
 
   if (!isLiveMode()) return;
@@ -308,8 +330,13 @@ async function fetchEntityInspectorData(entityId) {
           return { error: (err && (err.payload?.detail || err.message)) || "Requirements unavailable" };
         })
       );
+      promises.push(
+        window.GraphTraceAPI.getEntityTests(entityId, activeSnapshotId).catch(err => {
+          return { error: (err && (err.payload?.detail || err.message)) || "Tests unavailable" };
+        })
+      );
     }
-    const [details, deps, source, reqs] = await Promise.all(promises);
+    const [details, deps, source, reqs, tests] = await Promise.all(promises);
     if (currentSourceEntityId === entityId) {
       selectedEntityDetails = details;
       selectedDependencies = deps;
@@ -325,10 +352,13 @@ async function fetchEntityInspectorData(entityId) {
       selectedEntityRequirements = (reqs && !reqs.error) ? reqs : null;
       selectedEntityRequirementsLoading = false;
 
+      selectedEntityTests = (tests && !tests.error) ? tests : null;
+      selectedEntityTestsLoading = false;
+
       if (tab === "code") {
         renderInspectorSource();
       }
-      if (tab === "requirements") {
+      if (tab === "requirements" || tab === "tests") {
         const insp = $(".inspector");
         if (insp) {
           const n = getNode(selected);
@@ -343,6 +373,7 @@ async function fetchEntityInspectorData(entityId) {
       selectedEntitySourceLoading = false;
       selectedEntitySourceError = err.message || "Failed to load source";
       selectedEntityRequirementsLoading = false;
+      selectedEntityTestsLoading = false;
       if (tab === "code") {
         renderInspectorSource();
       }
@@ -602,6 +633,18 @@ function impactCardHTML(e, targetId) {
           ⛓️ ${esc(pathBreadcrumbs)}
         </div>
       ` : ""}
+      ${e.associated_tests && e.associated_tests.length > 0 ? `
+        <div style="margin:4px 0 6px;display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+          <span class="badge-${e.has_verified_test ? 'verified' : 'proposed'}" style="font-size:9px;padding:1px 6px;border-radius:4px;">
+            ${e.has_verified_test ? '✓ Verified Test' : '⚠ Proposed Test'} (${e.associated_tests.length})
+          </span>
+          <span class="tiny-muted" style="font-size:8px;">${esc(e.associated_tests.map(t => t.name).join(", "))}</span>
+        </div>
+      ` : (e.test_status_summary ? `
+        <div style="margin:4px 0 6px;">
+          <span class="badge-rejected" style="font-size:8px;padding:1px 5px;border-radius:4px;">⚠️ ${esc(e.test_status_summary)}</span>
+        </div>
+      ` : "")}
       <div class="impact-card-actions">
         <button type="button" class="button button-outline button-small" style="padding:2px 7px;font-size:9px;" data-highlight-impact-id="${esc(e.entity_id)}">
           ${isSelectedPath ? "Path Active" : "Highlight Path"}
@@ -884,10 +927,7 @@ function inspectorContent(n) {
     return renderInspectorRequirements(n);
   }
   if (tab === "tests") {
-    return `
-      <h4>Verification Links</h4>
-      <p class="tiny-muted" style="margin-top:0.75rem;">Test relationship extraction (TESTS edges linking unit test assertions to source symbols) is planned for a future milestone. The current AST parser extracts structural code entities (classes, methods, functions, calls, imports), not test coverage.</p>
-    `;
+    return renderInspectorTests(n);
   }
 
   // Overview Tab
@@ -989,6 +1029,106 @@ function renderInspectorRequirements(n) {
     ${emptyMsg}
     ${directHtml}
     ${transitiveHtml}
+  `;
+}
+
+function renderInspectorTests(n) {
+  const isReal = isLiveMode();
+  if (!isReal) {
+    return `
+      <h4>Verification Links</h4>
+      <p class="tiny-muted">Test-to-code traceability is available in Live Neo4j mode. Connect an indexed repository snapshot to inspect and map test functions.</p>
+    `;
+  }
+
+  const testsData = selectedEntityTests;
+  const isLoading = selectedEntityTestsLoading;
+
+  if (isLoading) {
+    return `<div class="source-loading"><span class="spinner"></span> Loading associated tests...</div>`;
+  }
+
+  let directHtml = "";
+  let indirectHtml = "";
+
+  if (testsData && testsData.associated_tests) {
+    const directTests = testsData.associated_tests.direct_tests || [];
+    const indirectTests = testsData.associated_tests.indirect_tests || [];
+
+    if (directTests.length > 0) {
+      directHtml = `
+        <h4 style="margin-top:8px;">Directly Exercising Tests (${directTests.length})</h4>
+        ${directTests.map(t => {
+          const m = t.mapping || {};
+          const framework = t.framework || "unknown";
+          return `
+            <div class="trace-inspector-card">
+              <div class="trace-inspector-card-head">
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <span class="badge-${esc(framework)}" style="font-size:9px;padding:2px 6px;border-radius:4px;font-weight:600;">${esc(framework)}</span>
+                  <strong style="font-size:11px;">${esc(t.name)}</strong>
+                </div>
+                <span class="trace-status-badge trace-status-${esc(m.status || 'proposed')}">${esc(m.status || 'proposed')}</span>
+              </div>
+              <div class="tiny-muted" style="font-family:var(--mono-font);font-size:9px;margin:3px 0 6px;">
+                ${esc(t.file_path || "unknown")}:${t.start_line}-${t.end_line}
+              </div>
+              ${m.evidence ? `<p class="tiny-muted" style="margin:2px 0 6px;font-style:italic;">Evidence: "${esc(m.evidence)}"</p>` : ""}
+              <div style="display:flex;gap:4px;margin-top:6px;align-items:center;flex-wrap:wrap;">
+                <span class="trace-method-badge">${esc(m.mapping_method || 'direct_call')}</span>
+                ${m.status === "proposed" ? `
+                  <button type="button" class="button button-dark button-small trace-action-btn" data-action="verify-test-mapping" data-map-id="${esc(m.id)}">✓ Verify</button>
+                  <button type="button" class="button button-outline button-small trace-action-btn" data-action="reject-test-mapping" data-map-id="${esc(m.id)}">✗ Reject</button>
+                ` : m.status === "verified" ? `
+                  <button type="button" class="button button-outline button-small trace-action-btn" data-action="reject-test-mapping" data-map-id="${esc(m.id)}">Revoke</button>
+                ` : `
+                  <button type="button" class="button button-outline button-small trace-action-btn" data-action="verify-test-mapping" data-map-id="${esc(m.id)}">Approve</button>
+                `}
+                <button type="button" class="button button-outline button-small trace-action-btn" style="color:#dc2626;" data-action="delete-test-mapping" data-map-id="${esc(m.id)}">🗑</button>
+              </div>
+            </div>
+          `;
+        }).join("")}
+      `;
+    }
+
+    if (indirectTests.length > 0) {
+      indirectHtml = `
+        <h4 style="margin-top:10px;">Indirectly Exercised (${indirectTests.length})</h4>
+        <p class="tiny-muted" style="margin-bottom:6px;">These tests exercise components that call or depend on this component:</p>
+        ${indirectTests.map(t => `
+          <div class="trace-inspector-card" style="border-left:3px solid #818cf8;">
+            <div class="trace-inspector-card-head">
+              <span class="badge-${esc(t.framework || 'unknown')}" style="font-size:9px;padding:1px 5px;border-radius:4px;">${esc(t.framework || 'unknown')}</span>
+              <span class="pill" style="font-size:8px;">${t.transitive_distance} hop${t.transitive_distance > 1 ? "s" : ""}</span>
+            </div>
+            <strong style="font-size:11px;">${esc(t.name)}</strong>
+            ${t.path_via && t.path_via.length > 0 ? `
+              <div class="impact-path-chain" style="font-size:8px;margin-top:4px;">
+                Via: ${t.path_via.map(p => esc(p.split(":").pop())).join(" → ")}
+              </div>
+            ` : ""}
+          </div>
+        `).join("")}
+      `;
+    }
+  }
+
+  const emptyMsg = (!directHtml && !indirectHtml) ? `
+    <div class="source-unavailable" style="padding:12px;margin:8px 0;">
+      No verified test mapping identified
+    </div>
+    <p class="tiny-muted" style="margin:4px 0 8px;">No test functions in this snapshot have verified call mappings to this component. Visit Test Explorer to inspect test coverage.</p>
+  ` : "";
+
+  return `
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+      <h4 style="margin:0;">Test Intelligence</h4>
+      <button type="button" class="button button-outline button-small" style="font-size:9px;padding:3px 8px;" data-action="goto-tests">Open Explorer ↗</button>
+    </div>
+    ${emptyMsg}
+    ${directHtml}
+    ${indirectHtml}
   `;
 }
 
@@ -1824,18 +1964,532 @@ async function handleDeleteMapping(mapId) {
 }
 
 function testsPage() {
-  return hdr("VERIFICATION", "Test Explorer", "Inspect test relationships and candidate verification targets.", btn("Explore Graph", "goto-graph")) +
-    `<section class="panel">
-      <div class="panel-head">
-        <div><h2>Test Coverage & Relationships</h2><p>Test suite mapping and verification evidence.</p></div>
-        <span class="pill">Planned Feature</span>
+  const isReal = isLiveMode();
+  const c = liveTestingCoverage;
+  const isLoading = liveTestingCoverageLoading || liveTestsLoading;
+  const tests = liveTests || [];
+
+  const coveragePct = c ? (c.verified_coverage_percentage ?? 0) : 0;
+  const totalTests = c ? (c.total_tests ?? 0) : tests.length;
+  const pytestCount = c ? (c.pytest_count ?? 0) : tests.filter(t => t.framework === "pytest").length;
+  const unittestCount = c ? (c.unittest_count ?? 0) : tests.filter(t => t.framework === "unittest").length;
+  const verifiedMaps = c ? (c.verified_mappings_count ?? 0) : 0;
+  const proposedMaps = c ? (c.proposed_mappings_count ?? 0) : 0;
+  const eligibleEntities = c ? (c.total_eligible_code_entities ?? 0) : 0;
+  const unmappedEntities = c ? (c.unmapped_code_entities_count ?? 0) : 0;
+
+  const headerActions = `
+    ${btn("↻ Refresh", "refresh-testing", "button button-outline button-small")}
+    ${btn("Explore Graph", "goto-graph", "button button-dark button-small")}
+  `;
+
+  if (!isReal) {
+    return hdr("VERIFICATION", "Test Intelligence & Traceability", "Deterministic AST test discovery, source evidence slices, and verified test-mapping coverage.", headerActions) +
+      `<section class="panel">
+        <div class="panel-head">
+          <div><h2>Test Intelligence</h2><p>Static AST test suite mapping and verification evidence.</p></div>
+          <span class="pill">Sample Mode</span>
+        </div>
+        <div class="panel-body">
+          <div class="callout-info">
+            <b>Live Database Required:</b> Upload a Python repository ZIP to automatically discover test suites (pytest, unittest), extract AST call assertions, compute verified test-mapping coverage, and inspect test source code slices without executing code.
+          </div>
+        </div>
+      </section>`;
+  }
+
+  // Auditable metrics bar
+  const metricsHTML = `
+    <div class="metric-row">
+      <div class="metric-card">
+        <div class="metric-num">${totalTests}</div>
+        <div class="metric-label">Discovered Tests</div>
+        <div class="metric-sub">${pytestCount} pytest · ${unittestCount} unittest</div>
       </div>
-      <div class="panel-body">
-        <div class="callout-info">
-          <b>Roadmap Notice:</b> Test relationship extraction and dynamic test runner execution are planned for upcoming milestones. The current AST parser and Neo4j schema extract structural code entities (classes, methods, functions, imports, calls, inheritance). Test suite assertion mapping and TESTS edges are not yet present in the graph.
+      <div class="metric-card">
+        <div class="metric-num">${verifiedMaps}</div>
+        <div class="metric-label">Verified Mappings</div>
+        <div class="metric-sub">${proposedMaps} proposed for review</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-num">${eligibleEntities}</div>
+        <div class="metric-label">Eligible Code Entities</div>
+        <div class="metric-sub">${unmappedEntities} unmapped production entities</div>
+      </div>
+      <div class="metric-card" style="min-width:220px;">
+        <div class="metric-num" style="color:var(--brand);">${coveragePct.toFixed(1)}%</div>
+        <div class="metric-label">Verified Test-Mapping Coverage</div>
+        <div class="trace-progress-bar" style="margin-top:6px;height:8px;background:var(--line);border-radius:4px;overflow:hidden;">
+          <div style="width:${Math.min(100, coveragePct)}%;height:100%;background:var(--brand);transition:width 0.3s;"></div>
         </div>
       </div>
-    </section>`;
+    </div>
+    <div style="margin:-8px 0 16px;font-size:10px;color:var(--muted);font-style:italic;">
+      Auditable metric: Verified test-mapping coverage = (verified tested code entities / eligible production code entities). Strictly static AST call-target analysis; never claims dynamic runtime execution, line, or branch coverage.
+    </div>
+  `;
+
+  // Subnavigation tabs
+  const subnavHTML = `
+    <div class="test-subnav">
+      <button type="button" class="test-subnav-btn ${activeTestingTab === "catalog" ? "active" : ""}" data-action="switch-test-tab" data-tab="catalog">
+        Test Catalog & Evidence (${totalTests})
+      </button>
+      <button type="button" class="test-subnav-btn ${activeTestingTab === "unmapped" ? "active" : ""}" data-action="switch-test-tab" data-tab="unmapped">
+        Unmapped Production Code (${unmappedEntities})
+      </button>
+      <button type="button" class="test-subnav-btn ${activeTestingTab === "requirements" ? "active" : ""}" data-action="switch-test-tab" data-tab="requirements">
+        Requirement-to-Test Matrix
+      </button>
+    </div>
+  `;
+
+  let tabBodyHTML = "";
+  if (activeTestingTab === "catalog") {
+    tabBodyHTML = renderTestingCatalogTab(tests, isLoading);
+  } else if (activeTestingTab === "unmapped") {
+    tabBodyHTML = renderTestingUnmappedTab();
+  } else if (activeTestingTab === "requirements") {
+    tabBodyHTML = renderTestingRequirementsTab();
+  }
+
+  return hdr("VERIFICATION", "Test Intelligence & Traceability", "Deterministic AST test discovery, source evidence slices, and verified test-mapping coverage.", headerActions) +
+    metricsHTML +
+    subnavHTML +
+    tabBodyHTML;
+}
+
+function renderTestingCatalogTab(tests, isLoading) {
+  if (isLoading && (!tests || tests.length === 0)) {
+    return `<section class="panel"><div class="panel-body"><div class="source-loading"><span class="spinner"></span> Discovering test suites...</div></div></section>`;
+  }
+
+  // Left column: Filterable test list
+  const leftCol = `
+    <section class="panel">
+      <div class="panel-head flex-between">
+        <div>
+          <h2 style="font-size:14px;">Discovered Tests</h2>
+          <p class="tiny-muted">Static AST-detected test functions & methods</p>
+        </div>
+        <div class="test-filter-group">
+          <button type="button" class="test-filter-btn ${activeTestingFrameworkFilter === 'all' ? 'active' : ''}" data-action="filter-test-framework" data-framework="all">All</button>
+          <button type="button" class="test-filter-btn ${activeTestingFrameworkFilter === 'pytest' ? 'active' : ''}" data-action="filter-test-framework" data-framework="pytest">Pytest</button>
+          <button type="button" class="test-filter-btn ${activeTestingFrameworkFilter === 'unittest' ? 'active' : ''}" data-action="filter-test-framework" data-framework="unittest">Unittest</button>
+        </div>
+      </div>
+      <div class="panel-body" style="max-height:560px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:10px;">
+        ${tests.length === 0 ? `
+          <div class="source-unavailable" style="padding:16px;">
+            No tests discovered matching framework filter "${esc(activeTestingFrameworkFilter)}".
+          </div>
+        ` : tests.map(t => {
+          const isSelected = selectedTestEntity === t.id;
+          return `
+            <div class="trace-inspector-card ${isSelected ? 'selected' : ''}" style="cursor:pointer;border-left:3px solid ${t.framework === 'pytest' ? '#6366f1' : '#f97316'};${isSelected ? 'background:var(--panel-soft);' : ''}" data-action="select-test" data-test-id="${esc(t.id)}">
+              <div class="trace-inspector-card-head">
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <span class="badge-${esc(t.framework)}" style="font-size:9px;padding:1px 5px;border-radius:4px;font-weight:600;">${esc(t.framework)}</span>
+                  <strong style="font-size:11px;">${esc(t.name)}</strong>
+                </div>
+                ${t.class_name ? `<span class="pill" style="font-size:8px;">${esc(t.class_name)}</span>` : ""}
+              </div>
+              <div class="tiny-muted" style="font-family:var(--mono-font);font-size:9px;margin:3px 0 0;">
+                ${esc(t.file_path)}:${t.start_line}-${t.end_line}
+              </div>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    </section>
+  `;
+
+  // Right column: Source code slice & exercised targets
+  const selectedTestObj = tests.find(t => t.id === selectedTestEntity) || null;
+  const rightCol = `
+    <section class="panel" id="testing-detail-mount">
+      ${!selectedTestEntity ? `
+        <div class="panel-body" style="text-align:center;padding:48px 16px;">
+          <h3 style="margin-bottom:8px;">Select a Test Function</h3>
+          <p class="tiny-muted">Click any test function from the catalog to inspect its persistent source code and exercised implementation entities.</p>
+        </div>
+      ` : selectedTestSourceLoading || selectedTestMappingsLoading ? `
+        <div class="panel-body"><div class="source-loading"><span class="spinner"></span> Loading test source slice and exercised entities...</div></div>
+      ` : `
+        <div class="panel-head flex-between">
+          <div>
+            <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
+              <span class="badge-${esc(selectedTestObj ? selectedTestObj.framework : 'unknown')}" style="font-size:9px;padding:2px 6px;border-radius:4px;font-weight:600;">
+                ${esc(selectedTestObj ? selectedTestObj.framework : 'Test')}
+              </span>
+              <span class="pill" style="font-size:8px;">${esc(selectedTestObj ? selectedTestObj.discovery_method : 'static_ast')}</span>
+            </div>
+            <h2 style="font-size:14px;margin:0 0 2px;">${esc(selectedTestObj ? selectedTestObj.name : selectedTestEntity)}</h2>
+            <div class="tiny-muted" style="font-family:var(--mono-font);font-size:9px;">
+              ${esc(selectedTestObj ? selectedTestObj.qualified_name : selectedTestEntity)}
+            </div>
+          </div>
+          <button type="button" class="button button-outline button-small" data-select-node="${esc(selectedTestEntity)}">View in Graph ↗</button>
+        </div>
+        <div class="panel-body" style="max-height:560px;overflow-y:auto;padding:12px;">
+          <!-- Persistent Source Code Slice Viewer -->
+          <h4 style="margin:0 0 6px;font-size:11px;">Test Source Code Slice</h4>
+          ${selectedTestSourceError ? `
+            <div class="source-unavailable" style="margin-bottom:12px;"><span>⚠️ ${esc(selectedTestSourceError)}</span></div>
+          ` : selectedTestSource ? `
+            <div class="source-viewer-card" style="margin-bottom:14px;">
+              <div class="source-header">
+                <div class="source-file-path" title="${esc(selectedTestSource.file_path)}">${esc(selectedTestSource.file_path)}</div>
+                <div class="source-meta-row">
+                  <span class="source-lines-tag">Lines ${esc(String(selectedTestSource.target_start_line))}–${esc(String(selectedTestSource.target_end_line))}</span>
+                  ${selectedTestSource.total_lines ? `<span class="source-meta-item">${selectedTestSource.total_lines} lines in file</span>` : ""}
+                </div>
+              </div>
+              <div class="test-source-box">
+                <pre style="margin:0;overflow-x:auto;"><code>${esc(selectedTestSource.source_code || "")}</code></pre>
+              </div>
+              <div class="source-footer-meta" style="margin-top:6px;">
+                <span>SHA-256: ${esc(selectedTestSource.sha256_hash ? selectedTestSource.sha256_hash.slice(0, 16) + "…" : "Verified")}</span>
+                <span>Encoding: ${esc(selectedTestSource.encoding || "utf-8")}</span>
+              </div>
+            </div>
+          ` : ""}
+
+          <!-- Exercised Code Targets -->
+          <div class="flex-between" style="margin-bottom:8px;">
+            <h4 style="margin:0;font-size:11px;">Exercised Code Targets (${selectedTestMappings.length})</h4>
+          </div>
+          ${selectedTestMappings.length === 0 ? `
+            <div class="source-unavailable" style="padding:14px;">
+              No direct call assertions or exercised code entities discovered for this test function.
+            </div>
+          ` : `
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              ${selectedTestMappings.map(m => `
+                <div class="trace-inspector-card">
+                  <div class="trace-inspector-card-head">
+                    <div style="display:flex;align-items:center;gap:6px;">
+                      <span class="pill">${esc(m.target_type)}</span>
+                      <strong>${esc(m.target_name)}</strong>
+                    </div>
+                    <span class="trace-status-badge trace-status-${esc(m.status)}">${esc(m.status)}</span>
+                  </div>
+                  <div class="tiny-muted" style="font-family:var(--mono-font);font-size:9px;margin:3px 0 6px;">
+                    ${esc(m.file_path || "unknown")}:${m.start_line}-${m.end_line}
+                  </div>
+                  ${m.evidence ? `<p class="tiny-muted" style="margin:0 0 6px;font-style:italic;">Evidence: "${esc(m.evidence)}"</p>` : ""}
+                  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                    <span class="trace-method-badge">${esc(m.mapping_method)}</span>
+                    ${m.status === "proposed" ? `
+                      <button type="button" class="button button-dark button-small trace-action-btn" data-action="verify-test-mapping" data-map-id="${esc(m.id)}">✓ Verify</button>
+                      <button type="button" class="button button-outline button-small trace-action-btn" data-action="reject-test-mapping" data-map-id="${esc(m.id)}">✗ Reject</button>
+                    ` : m.status === "verified" ? `
+                      <button type="button" class="button button-outline button-small trace-action-btn" data-action="reject-test-mapping" data-map-id="${esc(m.id)}">Revoke Verification</button>
+                    ` : `
+                      <button type="button" class="button button-outline button-small trace-action-btn" data-action="verify-test-mapping" data-map-id="${esc(m.id)}">Approve Link</button>
+                    `}
+                    <button type="button" class="button button-outline button-small trace-action-btn" style="color:#dc2626;" data-action="delete-test-mapping" data-map-id="${esc(m.id)}">🗑 Delete</button>
+                    <button type="button" class="button button-outline button-small trace-action-btn" data-select-node="${esc(m.target_entity_id)}">Open in Graph ↗</button>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          `}
+        </div>
+      `}
+    </section>
+  `;
+
+  return `<div class="testing-split-layout">${leftCol}${rightCol}</div>`;
+}
+
+function renderTestingUnmappedTab() {
+  if (liveUnmappedLoading) {
+    return `<section class="panel"><div class="panel-body"><div class="source-loading"><span class="spinner"></span> Loading unmapped production entities...</div></div></section>`;
+  }
+
+  const unmapped = liveUnmappedEntities || [];
+
+  return `
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Unmapped Production Code Entities (${unmapped.length})</h2>
+          <p>Eligible production functions, methods, and classes with no verified test mappings.</p>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div class="callout-info" style="margin-bottom:14px;">
+          <b>Coverage Gap Analysis:</b> The following production components lack verified test relationships in snapshot <code>${esc((activeSnapshotId || "").slice(0, 10))}…</code>. Verifying proposed mappings or authoring test functions targeting these symbols will increase your verified test-mapping coverage.
+        </div>
+        ${unmapped.length === 0 ? `
+          <div class="upload-status success" style="padding:16px;">
+            ✓ All eligible production code entities have at least one verified test mapping!
+          </div>
+        ` : `
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${unmapped.map(u => `
+              <div class="trace-inspector-card">
+                <div class="trace-inspector-card-head">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span class="pill">${esc(u.type)}</span>
+                    <strong>${esc(u.name)}</strong>
+                  </div>
+                  <span class="badge-rejected" style="font-size:9px;padding:2px 6px;border-radius:4px;">No Verified Test</span>
+                </div>
+                <div class="tiny-muted" style="font-family:var(--mono-font);font-size:9px;margin:3px 0 6px;">
+                  ${esc(u.qualified_name || u.id)} · ${esc(u.file_path || "unknown")}:${u.start_line}-${u.end_line}
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <button type="button" class="button button-outline button-small" data-select-node="${esc(u.id)}">Inspect in Graph ↗</button>
+                  <button type="button" class="button button-outline button-small" data-view-source-id="${esc(u.id)}">Inspect Code</button>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        `}
+      </div>
+    </section>
+  `;
+}
+
+function renderTestingRequirementsTab() {
+  if (liveReqTestsLoading) {
+    return `<section class="panel"><div class="panel-body"><div class="source-loading"><span class="spinner"></span> Loading requirement-to-test matrix...</div></div></section>`;
+  }
+
+  const reqTests = liveReqTests || [];
+
+  return `
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Requirement-to-Test Traceability Matrix (${reqTests.length})</h2>
+          <p>End-to-end evidence chain: Requirement → Implementing Code → Associated Test Cases.</p>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div class="callout-info" style="margin-bottom:14px;">
+          <b>Dual Traceability:</b> Demonstrates that specified requirements are not only implemented in code, but backed by concrete test verification artifacts.
+        </div>
+        ${reqTests.length === 0 ? `
+          <div class="source-unavailable" style="padding:16px;">
+            No requirement-to-test traceability items found for snapshot ${esc((activeSnapshotId || "").slice(0, 10))}…
+          </div>
+        ` : `
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            ${reqTests.map(rt => {
+              const req = rt.requirement || {};
+              const impls = rt.implementing_entities || [];
+              return `
+                <div class="trace-inspector-card" style="padding:12px;">
+                  <div class="trace-inspector-card-head">
+                    <div style="display:flex;align-items:center;gap:8px;">
+                      <span class="trace-req-key">${esc(req.requirement_id)}</span>
+                      <strong style="font-size:12px;">${esc(req.title)}</strong>
+                    </div>
+                    <span class="tag">${esc(req.priority || "MEDIUM")}</span>
+                  </div>
+                  <div style="margin-top:8px;padding-left:8px;border-left:2px solid var(--line);">
+                    <div class="tiny-muted" style="margin-bottom:4px;font-weight:600;">Implementing Entities & Associated Tests:</div>
+                    ${impls.length === 0 ? `
+                      <span class="tiny-muted">No implementing entities mapped.</span>
+                    ` : `
+                      <div style="display:flex;flex-direction:column;gap:6px;">
+                        ${impls.map(impl => `
+                          <div style="padding:6px;background:var(--panel-soft);border-radius:6px;font-size:11px;">
+                            <div class="flex-between">
+                              <span><span class="pill" style="font-size:8px;">${esc(impl.entity_type)}</span> <strong>${esc(impl.entity_name)}</strong></span>
+                              <span class="trace-status-badge trace-status-${esc(impl.mapping_status)}">${esc(impl.mapping_status)}</span>
+                            </div>
+                            <div style="margin-top:4px;display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
+                              <span class="tiny-muted" style="font-size:9px;">Tests:</span>
+                              ${(impl.associated_tests && impl.associated_tests.length > 0) ? impl.associated_tests.map(t => `
+                                <span class="badge-${esc(t.framework || 'unknown')}" style="font-size:9px;padding:1px 5px;border-radius:4px;">
+                                  ${esc(t.name)} (${esc(t.mapping_status)})
+                                </span>
+                              `).join("") : `<span class="badge-rejected" style="font-size:8px;padding:1px 5px;border-radius:4px;">No associated test</span>`}
+                            </div>
+                          </div>
+                        `).join("")}
+                      </div>
+                    `}
+                  </div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        `}
+      </div>
+    </section>
+  `;
+}
+
+async function loadTestingData(force = false) {
+  if (!isLiveMode() || !activeSnapshotId) return;
+  try {
+    liveTestingCoverageLoading = true;
+    liveTestsLoading = true;
+    if (view === "tests") render("tests");
+
+    const promises = [
+      window.GraphTraceAPI.getTestingCoverage(activeSnapshotId).catch(() => null),
+      window.GraphTraceAPI.getSnapshotTests(activeSnapshotId, activeTestingFrameworkFilter).catch(() => []),
+    ];
+    if (activeTestingTab === "unmapped" && (force || !liveUnmappedEntities.length)) {
+      liveUnmappedLoading = true;
+      promises.push(window.GraphTraceAPI.getUnmappedCodeEntities(activeSnapshotId).catch(() => []));
+    }
+    if (activeTestingTab === "requirements" && (force || !liveReqTests.length)) {
+      liveReqTestsLoading = true;
+      promises.push(window.GraphTraceAPI.getRequirementTestTraceability(activeSnapshotId).catch(() => []));
+    }
+
+    const [cov, tests, unmapped, reqTests] = await Promise.all(promises);
+    liveTestingCoverage = cov;
+    liveTestingCoverageLoading = false;
+    liveTests = tests || [];
+    liveTestsLoading = false;
+
+    if (unmapped !== undefined) {
+      liveUnmappedEntities = unmapped || [];
+      liveUnmappedLoading = false;
+    }
+    if (reqTests !== undefined) {
+      liveReqTests = reqTests || [];
+      liveReqTestsLoading = false;
+    }
+
+    if (liveTests.length > 0 && !selectedTestEntity) {
+      loadTestDetail(liveTests[0].id);
+    } else if (view === "tests") {
+      render("tests");
+    }
+  } catch (err) {
+    console.warn("Failed loading testing data:", err);
+    liveTestingCoverageLoading = false;
+    liveTestsLoading = false;
+    liveUnmappedLoading = false;
+    liveReqTestsLoading = false;
+    if (view === "tests") render("tests");
+  }
+}
+
+async function loadSnapshotTests(framework) {
+  if (!activeSnapshotId) return;
+  activeTestingFrameworkFilter = framework;
+  liveTestsLoading = true;
+  if (view === "tests") render("tests");
+  try {
+    liveTests = await window.GraphTraceAPI.getSnapshotTests(activeSnapshotId, framework);
+    if (liveTests.length > 0 && (!selectedTestEntity || !liveTests.find(t => t.id === selectedTestEntity))) {
+      loadTestDetail(liveTests[0].id);
+    }
+  } catch (err) {
+    console.warn("Failed loading filtered tests:", err);
+    liveTests = [];
+  } finally {
+    liveTestsLoading = false;
+    if (view === "tests") render("tests");
+  }
+}
+
+async function loadTestDetail(testEntityId) {
+  if (!activeSnapshotId || !testEntityId) return;
+  selectedTestEntity = testEntityId;
+  selectedTestSourceLoading = true;
+  selectedTestMappingsLoading = true;
+  selectedTestSourceError = null;
+
+  if (view === "tests") {
+    const detailMount = $("#testing-detail-mount");
+    if (detailMount) detailMount.innerHTML = `<div class="source-loading"><span class="spinner"></span> Loading test detail...</div>`;
+  }
+
+  try {
+    const [detail, source] = await Promise.all([
+      window.GraphTraceAPI.getTestDetail(testEntityId, activeSnapshotId).catch(() => null),
+      window.GraphTraceAPI.getTestSource(testEntityId, activeSnapshotId).catch(err => {
+        return { error: (err && (err.payload?.detail || err.message)) || "Test source slice unavailable" };
+      }),
+    ]);
+
+    selectedTestMappings = (detail && detail.exercised_entities) || [];
+    if (source && source.error) {
+      selectedTestSource = null;
+      selectedTestSourceError = source.error;
+    } else {
+      selectedTestSource = source || null;
+      selectedTestSourceError = null;
+    }
+  } catch (err) {
+    console.warn("Failed loading test detail:", err);
+    selectedTestSourceError = err.message || "Failed to load test detail";
+  } finally {
+    selectedTestSourceLoading = false;
+    selectedTestMappingsLoading = false;
+    if (view === "tests") {
+      render("tests");
+    }
+  }
+}
+
+async function handleUpdateTestMappingStatus(mapId, newStatus) {
+  try {
+    let verifier = "lead_test_engineer";
+    if (newStatus === "verified") {
+      const input = prompt("Enter reviewer attribution for test verification audit:", "lead_test_engineer");
+      if (!input || !input.trim()) {
+        notify("Verification cancelled: Verifier attribution is required.");
+        return;
+      }
+      verifier = input.trim();
+    }
+    await window.GraphTraceAPI.updateTestMappingStatus(mapId, {
+      status: newStatus,
+      verified_by: verifier,
+      evidence: `Updated via UI to ${newStatus}`
+    });
+    notify(`Test mapping status updated to ${newStatus.toUpperCase()}`);
+    if (activeSnapshotId) {
+      liveTestingCoverage = await window.GraphTraceAPI.getTestingCoverage(activeSnapshotId).catch(() => null);
+    }
+    if (selectedTestEntity) {
+      await loadTestDetail(selectedTestEntity);
+    }
+    if (selected) {
+      await fetchEntityInspectorData(selected);
+    }
+    render(view);
+  } catch (err) {
+    notify(`Failed to update test mapping: ${err.message}`);
+  }
+}
+
+async function handleDeleteTestMapping(mapId) {
+  if (!confirm("Are you sure you want to delete this test-to-code mapping?")) return;
+  try {
+    await window.GraphTraceAPI.deleteTestMapping(mapId);
+    notify("Test mapping removed.");
+    if (activeSnapshotId) {
+      liveTestingCoverage = await window.GraphTraceAPI.getTestingCoverage(activeSnapshotId).catch(() => null);
+    }
+    if (selectedTestEntity) {
+      await loadTestDetail(selectedTestEntity);
+    }
+    if (selected) {
+      await fetchEntityInspectorData(selected);
+    }
+    render(view);
+  } catch (err) {
+    notify(`Failed to delete test mapping: ${err.message}`);
+  }
+}
+
+function wireTesting() {
+  if (isLiveMode() && (!liveTests || liveTests.length === 0 || !liveTestingCoverage)) {
+    loadTestingData();
+  }
 }
 
 function assistantPage() {
@@ -2672,6 +3326,33 @@ function action(a, b) {
   else if (a === "open-upload-modal" || a === "open-upload") openUploadDialog();
   else if (a === "open-repo-modal" || a === "open-repo-selector") openRepoDialog();
   else if (a === "open-req-import") openReqImportDialog();
+  else if (a === "goto-tests") go("tests");
+  else if (a === "refresh-testing") loadTestingData(true);
+  else if (a === "switch-test-tab") {
+    activeTestingTab = b.dataset.tab;
+    render("tests");
+    if (activeTestingTab === "unmapped" && !liveUnmappedEntities.length) {
+      loadTestingData();
+    }
+    if (activeTestingTab === "requirements" && !liveReqTests.length) {
+      loadTestingData();
+    }
+  }
+  else if (a === "filter-test-framework") {
+    loadSnapshotTests(b.dataset.framework);
+  }
+  else if (a === "select-test") {
+    loadTestDetail(b.dataset.testId);
+  }
+  else if (a === "verify-test-mapping") {
+    handleUpdateTestMappingStatus(b.dataset.mapId, "verified");
+  }
+  else if (a === "reject-test-mapping") {
+    handleUpdateTestMappingStatus(b.dataset.mapId, "rejected");
+  }
+  else if (a === "delete-test-mapping") {
+    handleDeleteTestMapping(b.dataset.mapId);
+  }
   else if (a === "refresh-traceability") loadTraceabilityData(true);
   else if (a === "view-req-trace") loadRequirementTraceability(b.dataset.reqId);
   else if (a === "open-map-dialog") openReqMapDialog(b.dataset.entityId || selected);
@@ -2764,6 +3445,7 @@ function render(v) {
   if (v === "graph") wireGraph();
   if (v === "overview") requestAnimationFrame(drawMiniGraph);
   if (v === "traceability") wireTraceability();
+  if (v === "tests") wireTesting();
   if (v === "code") {
     const ed = $("#code-editor");
     if (ed) {

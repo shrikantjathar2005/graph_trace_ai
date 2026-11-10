@@ -469,6 +469,78 @@ cov = service.get_coverage("snap1")
 print(f"Verified Coverage: {cov.verified_coverage_percentage}% ({cov.verified_mapped_requirements}/{cov.total_requirements})")
 ```
 
+---
+
+## 13. Test Intelligence & Test-to-Code Traceability (Milestone 2.6)
+
+GraphTrace AI provides a deterministic, zero-execution Test Intelligence engine (`src/testing`) connecting test functions and methods to the production code entities they exercise in the knowledge graph.
+
+### Pure Static AST Detection (`TestDetector`)
+* **Zero Dynamic Execution**: Never imports, runs, or executes test suites, fixtures, or scripts. Analysis is strictly static CST/AST inspection.
+* **Pytest Conventions**: Detects standalone functions matching `test_*`, classes matching `Test*` without `__init__`, methods matching `test_*` within test classes, test decorators (`@pytest.mark.*`), and pytest imports.
+* **Unittest Conventions**: Detects classes inheriting from `unittest.TestCase` or `TestCase`, methods matching `test_*`, and test lifecycle fixtures (`setUp`, `tearDown`, `setUpClass`, `tearDownClass`).
+* **Utility Exclusion**: Safely ignores non-test helper functions (`helper_*`, `mock_*`, `setup_*`) in test directories to avoid inflated test counts.
+* Multi-label node model: Adds `:TestCase` label to existing `:Function` / `:Method` AST nodes, preserving `framework` (`pytest`, `unittest`) and `discovery_method` (`static_ast`).
+
+### Semantic Mapping Model (`TestMapper`)
+* Edge pattern: `(TestEntity)-[:TESTS {id, snapshot_id, status, mapping_method, confidence, evidence, created_at, updated_at, verified_by, verified_at}]->(CodeEntity)`
+* Directly maps AST call expressions originating within test functions to resolved production entities.
+* Deterministic mapping ID: `map_test:<clean_test_id>:<clean_target_id>:<snapshot_id>`.
+* Database-level uniqueness: Backed by Neo4j's `constraint_rel_tests_id` (`r.id IS UNIQUE`). Duplicate mapping creations fail fast with `DuplicateMappingError` (HTTP 409).
+* Unresolved call handling: Calls to standard library or external unindexed symbols (`target_id is None`) and test-to-test helper calls are safely filtered.
+
+### Verification Lifecycle
+* `PROPOSED`: Statically discovered test mapping pending human audit.
+* `VERIFIED`: Confirmed test mapping with submitted human reviewer attribution (`verified_by`).
+* `REJECTED`: Declared non-matching test mapping; excluded from verified coverage.
+
+### Auditable Coverage Metrics
+$$\text{Verified Test-Mapping Coverage \%} = \left(\frac{\text{verified\_tested\_code\_entities}}{\text{total\_eligible\_code\_entities}}\right) \times 100.0$$
+
+* `total_eligible_code_entities`: Total production functions, methods, and classes in the snapshot excluding test files.
+* `verified_tested_code_entities`: Distinct eligible production entities with at least one `VERIFIED` incoming `TESTS` relationship.
+* `unmapped_code_entities_count`: Count of eligible production entities with 0 verified test mappings.
+* **Academic Terminology Policy**: Metrics are strictly reported as "Verified test-mapping coverage". GraphTrace AI never claims dynamic runtime execution, line, or branch coverage.
+
+### Python SDK Usage Example
+
+```python
+from src.integrations.neo4j.config import get_neo4j_config
+from src.integrations.neo4j.driver import Neo4jDriverFactory
+from src.integrations.neo4j.repository import Neo4jRepository
+from src.services.source_store import SourceStore
+from src.testing import TestIntelligenceService, TestMappingStatus
+
+config = get_neo4j_config()
+factory = Neo4jDriverFactory(config)
+repo = Neo4jRepository(factory)
+source_store = SourceStore()
+service = TestIntelligenceService(repo, source_store)
+
+# 1. Discover and persist tests for a snapshot
+persisted_tests, persisted_mappings = service.discover_and_persist_tests(
+    snapshot_id="snap1",
+    parsed_files=extraction_result.parsed_files,
+    resolved_relationships=resolved_graph.relationships,
+)
+
+# 2. Retrieve verified test-mapping coverage
+cov = service.get_coverage_metrics("snap1")
+print(f"Verified Test Coverage: {cov.verified_coverage_percentage}% ({cov.verified_tested_code_entities}/{cov.total_eligible_code_entities})")
+
+# 3. Inspect persistent source code for a test
+slice_res = service.get_test_source("func:snap1:tests/test_auth.py:test_login:test_login", "snap1")
+print(slice_res.source_code)
+
+# 4. Review and approve test mapping
+updated = service.update_mapping_status(
+    mapping_id=persisted_mappings[0].id,
+    status=TestMappingStatus.VERIFIED,
+    verified_by="qa_architect",
+    evidence="Direct assertion verified against auth function",
+)
+```
+
 
 
 

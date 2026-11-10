@@ -329,6 +329,99 @@ const GraphTraceAPI = (() => {
       const qs = q.toString() ? `?${q.toString()}` : "";
       return request(`/snapshots/${encodeURIComponent(snapshotId)}/traceability/coverage${qs}`);
     },
+
+    /**
+     * List discovered test cases in a repository snapshot.
+     */
+    getSnapshotTests: (snapshotId, framework = null, limit = 100, offset = 0) => {
+      const q = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+      if (framework && framework !== "all") q.append("framework", framework);
+      return request(`/snapshots/${encodeURIComponent(snapshotId)}/tests?${q.toString()}`);
+    },
+
+    /**
+     * Retrieve auditable test-mapping coverage metrics for a snapshot.
+     */
+    getTestingCoverage: (snapshotId) => {
+      return request(`/snapshots/${encodeURIComponent(snapshotId)}/testing/coverage`);
+    },
+
+    /**
+     * Retrieve eligible production components without any verified test mapping.
+     */
+    getUnmappedCodeEntities: (snapshotId, limit = 50, offset = 0) => {
+      const q = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+      return request(`/snapshots/${encodeURIComponent(snapshotId)}/testing/unmapped?${q.toString()}`);
+    },
+
+    /**
+     * Retrieve unified Requirement -> Implementation -> Associated Test traceability items.
+     */
+    getRequirementTestTraceability: (snapshotId, limit = 50, offset = 0) => {
+      const q = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+      return request(`/snapshots/${encodeURIComponent(snapshotId)}/testing/requirements?${q.toString()}`);
+    },
+
+    /**
+     * Get tests associated with a code entity (direct and indirect).
+     */
+    getEntityTests: (entityId, snapshotId = null) => {
+      const q = new URLSearchParams();
+      if (snapshotId) q.append("snapshot_id", snapshotId);
+      const qs = q.toString() ? `?${q.toString()}` : "";
+      return request(`/entities/${encodeURIComponent(entityId)}/tests${qs}`);
+    },
+
+    /**
+     * Get test details and all code entities it exercises.
+     */
+    getTestDetail: (testEntityId, snapshotId = null) => {
+      const q = new URLSearchParams();
+      if (snapshotId) q.append("snapshot_id", snapshotId);
+      const qs = q.toString() ? `?${q.toString()}` : "";
+      return request(`/tests/${encodeURIComponent(testEntityId)}${qs}`);
+    },
+
+    /**
+     * Retrieve actual source code slice for a test entity.
+     */
+    getTestSource: (testEntityId, snapshotId = null, contextLines = 5, maxLines = 300) => {
+      const q = new URLSearchParams({
+        context_lines: String(contextLines),
+        max_lines: String(maxLines),
+      });
+      if (snapshotId) q.append("snapshot_id", snapshotId);
+      return request(`/tests/${encodeURIComponent(testEntityId)}/source?${q.toString()}`);
+    },
+
+    /**
+     * Create a new test-to-code mapping relationship.
+     */
+    createTestMapping: (testEntityId, payload) => {
+      return request(`/tests/${encodeURIComponent(testEntityId)}/mappings`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    },
+
+    /**
+     * Update the review status of a test mapping (verified, rejected, proposed).
+     */
+    updateTestMappingStatus: (mappingId, payload) => {
+      return request(`/test-mappings/${encodeURIComponent(mappingId)}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+    },
+
+    /**
+     * Delete a test mapping relationship.
+     */
+    deleteTestMapping: (mappingId) => {
+      return request(`/test-mappings/${encodeURIComponent(mappingId)}`, {
+        method: "DELETE",
+      });
+    },
   };
 })();
 

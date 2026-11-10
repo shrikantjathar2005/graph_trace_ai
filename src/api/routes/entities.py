@@ -14,7 +14,13 @@ from src.traversal.traversal_service import TraversalService
 from src.traversal.models import TraversalDirection, TraversalFilter
 from src.impact.impact_analyzer import ImpactAnalyzer, EntityNotFoundError
 from src.impact.models import ImpactFilter, ImpactEvidence, ImpactedEntity
-from src.api.dependencies import get_graph_reader, get_traversal_service, get_impact_analyzer
+from src.api.dependencies import (
+    get_graph_reader,
+    get_traversal_service,
+    get_impact_analyzer,
+    get_test_intelligence_service,
+)
+from src.testing.test_intelligence_service import TestIntelligenceService
 from src.api.schemas.response import (
     CalleeItemResponse,
     CallerItemResponse,
@@ -24,6 +30,7 @@ from src.api.schemas.response import (
     ImpactAnalysisResponse,
     ImpactedEntityResponse,
     ImpactEvidenceResponse,
+    ImpactedTestEvidenceResponse,
 )
 
 logger = logging.getLogger(__name__)
@@ -273,8 +280,32 @@ def _map_impact_evidence(ev: ImpactEvidence) -> ImpactEvidenceResponse:
     )
 
 
-def _map_impacted_entity(ent: ImpactedEntity) -> ImpactedEntityResponse:
+def _map_impacted_entity(
+    ent: ImpactedEntity,
+    tests_map: Optional[dict] = None,
+) -> ImpactedEntityResponse:
     """Helper to convert domain ImpactedEntity to API response DTO."""
+    tests_list = (tests_map.get(ent.entity_id, [])) if tests_map else []
+    has_verified = any(t.mapping_status == "verified" for t in tests_list)
+    if tests_list:
+        summary = f"{len(tests_list)} test(s) associated" + (" (verified)" if has_verified else " (proposed)")
+    else:
+        summary = "No verified test mapping identified"
+
+    test_dtos = [
+        ImpactedTestEvidenceResponse(
+            test_entity_id=t.test_entity_id,
+            test_name=t.test_name,
+            test_file=t.test_file,
+            framework=t.framework,
+            mapping_status=t.mapping_status,
+            mapping_id=t.mapping_id,
+            is_direct=t.is_direct,
+            evidence=t.evidence,
+        )
+        for t in tests_list
+    ]
+
     return ImpactedEntityResponse(
         entity_id=ent.entity_id,
         name=ent.name,
@@ -292,6 +323,9 @@ def _map_impacted_entity(ent: ImpactedEntity) -> ImpactedEntityResponse:
         representative_path=list(ent.representative_path),
         intermediate_entities=list(ent.intermediate_entities),
         evidence=[_map_impact_evidence(ev) for ev in ent.evidence],
+        associated_tests=test_dtos,
+        has_verified_test=has_verified,
+        test_status_summary=summary,
     )
 
 
@@ -310,6 +344,7 @@ def get_entity_impact(
     include_heuristic: bool = Query(False, description="Whether to include heuristic relationships"),
     reader: GraphReader = Depends(get_graph_reader),
     analyzer: ImpactAnalyzer = Depends(get_impact_analyzer),
+    test_service: TestIntelligenceService = Depends(get_test_intelligence_service),
 ) -> ImpactAnalysisResponse:
     """
     Perform deterministic change impact analysis for a specified code entity.
@@ -379,6 +414,19 @@ def get_entity_impact(
             detail=f"Impact analysis failed: {str(e)}",
         ) from e
 
+    # Fetch test associations for impacted entities (M2.6)
+    all_entity_ids = [e.entity_id for e in result.all_entities]
+    tests_map = test_service.get_tests_for_impacted_entities(
+        snapshot_id=resolved_snapshot_id,
+        entity_ids=all_entity_ids,
+    )
+
+    total_tests_count = sum(len(tl) for tl in tests_map.values())
+    untested_count = sum(
+        1 for e in result.all_entities
+        if not any(t.mapping_status == "verified" for t in tests_map.get(e.entity_id, []))
+    )
+
     return ImpactAnalysisResponse(
         target_entity_id=result.target_entity_id,
         target_name=result.target_name,
@@ -393,11 +441,13 @@ def get_entity_impact(
         direct_impact_count=result.direct_impact_count,
         transitive_impact_count=result.transitive_impact_count,
         heuristic_impact_count=result.heuristic_impact_count,
-        direct_entities=[_map_impacted_entity(e) for e in result.direct_entities],
-        transitive_entities=[_map_impacted_entity(e) for e in result.transitive_entities],
-        heuristic_entities=[_map_impacted_entity(e) for e in result.heuristic_entities],
-        all_entities=[_map_impacted_entity(e) for e in result.all_entities],
+        direct_entities=[_map_impacted_entity(e, tests_map) for e in result.direct_entities],
+        transitive_entities=[_map_impacted_entity(e, tests_map) for e in result.transitive_entities],
+        heuristic_entities=[_map_impacted_entity(e, tests_map) for e in result.heuristic_entities],
+        all_entities=[_map_impacted_entity(e, tests_map) for e in result.all_entities],
         edges=[_map_impact_evidence(e) for e in result.edges],
+        total_tests_identified=total_tests_count,
+        impacted_entities_without_verified_tests=untested_count,
     )
 
 

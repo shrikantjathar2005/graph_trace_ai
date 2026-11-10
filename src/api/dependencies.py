@@ -123,3 +123,19 @@ def get_traceability_service(
     """
     return TraceabilityService(repository=repository, impact_analyzer=impact_analyzer)
 
+
+def get_test_intelligence_service(
+    repository: Neo4jRepository = Depends(get_neo4j_repository),
+    source_store: SourceStore = Depends(get_source_store),
+    graph_reader: GraphReader = Depends(get_graph_reader),
+):
+    """
+    Dependency provider for Test Intelligence and Traceability Engine (M2.6).
+    """
+    from src.testing.test_intelligence_service import TestIntelligenceService
+    return TestIntelligenceService(
+        repository=repository,
+        source_store=source_store,
+        graph_reader=graph_reader,
+    )
+

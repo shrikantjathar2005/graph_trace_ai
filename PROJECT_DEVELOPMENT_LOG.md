@@ -11,6 +11,39 @@ Last Updated: 10 November 2026
 
 ## Development History
 
+### Entry 022 — Milestone 2.6 Test Intelligence and Test-to-Code Traceability Engine
+Date: 10 November 2026  
+Status: Completed  
+Objective:
+Build a deterministic, static AST Test Intelligence and Test-to-Code Traceability Engine connecting test functions/methods to the code entities they exercise (pytest and unittest conventions), preserving source coordinates, calculating verified test-mapping coverage, identifying unmapped eligible components, and integrating with M2.4 Change Impact Analysis. Strictly static AST analysis with zero dynamic execution of uploaded code.
+
+Work Completed:
+1. Schema & Taxonomy (`src/resolution/models.py`, `src/graph/models.py`, `src/graph/schema.py`):
+   - Added `RelationshipType.TESTS = "TESTS"` and `NodeLabel.TEST_CASE = "TestCase"`.
+   - Created database uniqueness constraints `constraint_rel_tests_id` on `()-[r:TESTS]-() REQUIRE r.id IS UNIQUE` and `constraint_testcase_id` on `(t:TestCase) REQUIRE t.id IS UNIQUE`. Total schema statements increased from 22 to 24.
+2. Test Domain Package (`src/testing`):
+   - `models.py`: Immutable frozen Pydantic models (`TestFramework`, `TestDiscoveryMethod`, `TestMappingStatus`, `TestMappingMethod`, `TestArtifact`, `TestToCodeMapping`, `TestCoverageMetrics`, `TestTraceabilityItem`, `ForwardTestTraceabilityItem`, `UnmappedCodeEntity`, `RequirementTestTraceabilityItem`, `ImpactedTestItem`). Explicitly annotated with `__test__ = False` to prevent pytest collection warnings.
+   - `test_detector.py`: Pure static detector identifying pytest (`test_*` functions/methods, `Test*` classes, decorators, imports) and unittest (`TestCase` inheritance, `test_*` methods, lifecycle fixtures) conventions while safely excluding utility helper functions.
+   - `test_mapper.py`: Analyzes direct AST call sites from test functions to production targets in the knowledge graph, skipping unresolved calls (`target_id is None`) and test-to-test calls. Generates deterministic mapping IDs `map_test:<clean_test_id>:<clean_target_id>:<snapshot_id>`.
+   - `queries.py`: Cypher queries for batch test tagging, mapping persistence, listing, single test lookup, mapping retrieval, status updates, deletion, coverage metrics, unmapped discovery, requirement-test chaining, and impact test annotations.
+   - `test_intelligence_service.py`: Orchestrates discovery, persistence, listing, test source slice retrieval via `SourceStore`, manual mapping, review lifecycle (PROPOSED, VERIFIED, REJECTED), coverage calculation, and impact test lookup.
+3. Pipeline Ingestion Integration (`src/services/pipeline_service.py`):
+   - `PipelineService` automatically discovers and persists tests and mappings during snapshot ingestion following graph persistence and source store commitment.
+4. FastAPI Endpoints under `/api/v1` (`src/api/routes/testing.py`, `src/api/routes/__init__.py`, `src/api/dependencies.py`):
+   - 10 new REST endpoints: `GET /snapshots/{id}/tests`, `GET /snapshots/{id}/testing/coverage`, `GET /snapshots/{id}/testing/unmapped`, `GET /snapshots/{id}/testing/requirements`, `GET /entities/{id}/tests`, `GET /tests/{id}`, `GET /tests/{id}/source`, `POST /tests/{id}/mappings`, `PATCH /test-mappings/{id}`, `DELETE /test-mappings/{id}`.
+   - Mounted `testing_router` before `entities_router` in `src/api/routes/__init__.py` to prevent wildcard path shadowing.
+   - Annotated change impact analysis endpoint (`GET /entities/{id}/impact`) with associated test coverage (`associated_tests`, `has_verified_test`, `test_status_summary`).
+5. Presentation & UI Integration (`public/`):
+   - Added all 9 test API methods to `public/api.js`.
+   - Added badge styling, split layout, test filters, subnav to `public/styles.css`.
+   - Implemented Test Intelligence Explorer (`testsPage`), auditable metrics bar, test catalog with framework filters, persistent test source slice viewer, exercised targets table, unmapped production code tab, requirement-to-test matrix tab, and Node Inspector "Tests" tab with verification controls in `public/app.js`.
+6. Testing & Live Verification:
+   - Automated unit tests (`tests/unit/test_testing.py`, `tests/unit/test_api_routes.py`): 235 passed in 1.11s.
+   - Live Neo4j integration tests (`tests/integration/test_testing_live_integration.py`): 6 passed in 0.99s.
+   - Full test suite: **291 passed, 0 failures, 0 warnings** in 6.47s.
+
+---
+
 ### Entry 021 — Milestone 2.5 Post-Implementation Audit & Verification
 Date: 10 November 2026  
 Status: Completed  

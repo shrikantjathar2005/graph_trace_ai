@@ -70,6 +70,7 @@ class SchemaInitializer:
             "CREATE CONSTRAINT constraint_function_id IF NOT EXISTS FOR (fn:Function) REQUIRE fn.id IS UNIQUE",
             "CREATE CONSTRAINT constraint_method_id IF NOT EXISTS FOR (m:Method) REQUIRE m.id IS UNIQUE",
             "CREATE CONSTRAINT constraint_requirement_id IF NOT EXISTS FOR (req:Requirement) REQUIRE req.id IS UNIQUE",
+            "CREATE CONSTRAINT constraint_testcase_id IF NOT EXISTS FOR (t:TestCase) REQUIRE t.id IS UNIQUE",
 
             # Relationship Property Uniqueness Constraints (Supported in Neo4j Community 5+ / 2025+ / 2026+)
             "CREATE CONSTRAINT constraint_rel_calls_id IF NOT EXISTS FOR ()-[r:CALLS]-() REQUIRE r.id IS UNIQUE",
@@ -79,6 +80,7 @@ class SchemaInitializer:
             "CREATE CONSTRAINT constraint_rel_contains_id IF NOT EXISTS FOR ()-[r:CONTAINS]-() REQUIRE r.id IS UNIQUE",
             "CREATE CONSTRAINT constraint_rel_contains_method_id IF NOT EXISTS FOR ()-[r:CONTAINS_METHOD]-() REQUIRE r.id IS UNIQUE",
             "CREATE CONSTRAINT constraint_rel_implements_id IF NOT EXISTS FOR ()-[r:IMPLEMENTS]-() REQUIRE r.id IS UNIQUE",
+            "CREATE CONSTRAINT constraint_rel_tests_id IF NOT EXISTS FOR ()-[r:TESTS]-() REQUIRE r.id IS UNIQUE",
 
             # Performance and Lookup Indexes
             "CREATE INDEX index_snapshot_repo IF NOT EXISTS FOR (s:Snapshot) ON (s.repository_id)",
