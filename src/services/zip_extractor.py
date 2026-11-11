@@ -3,6 +3,7 @@ Secure ZIP archive extraction service with resource limits and decompression bom
 
 This service streams file decompression while verifying path boundaries,
 total file counts, compression ratios, and byte limits.
+Separates raw archive entry safety limits from accepted project file budgets.
 """
 
 import os
@@ -10,15 +11,88 @@ import shutil
 import stat
 import zipfile
 from pathlib import Path
-from typing import List, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from src.domain.models import IngestionConfig
 from src.infrastructure.security import PathSanitizer, PathSecurityError
 
 
 class ZipExtractionError(RuntimeError):
-    """Raised when ZIP extraction violates security or resource thresholds."""
-    pass
+    """
+    Raised when ZIP extraction violates security or resource thresholds.
+
+    Contains structured diagnostic attributes to provide actionable upload feedback
+    without exposing internal server paths.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        raw_entry_count: Optional[int] = None,
+        accepted_file_count: Optional[int] = None,
+        max_archive_entries: Optional[int] = None,
+        max_accepted_files: Optional[int] = None,
+        ignored_by_reason: Optional[Dict[str, int]] = None,
+        recommendation: Optional[str] = None,
+    ):
+        super().__init__(message)
+        self.message = message
+        self.raw_entry_count = raw_entry_count
+        self.accepted_file_count = accepted_file_count
+        self.max_archive_entries = max_archive_entries
+        self.max_accepted_files = max_accepted_files
+        self.ignored_by_reason = ignored_by_reason or {}
+        self.recommendation = recommendation
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert error metadata into an API-safe dictionary."""
+        return {
+            "error": "ZipExtractionError",
+            "detail": self.message,
+            "raw_entry_count": self.raw_entry_count,
+            "accepted_file_count": self.accepted_file_count,
+            "max_archive_entries": self.max_archive_entries,
+            "max_accepted_files": self.max_accepted_files,
+            "ignored_by_reason": self.ignored_by_reason,
+            "recommendation": self.recommendation,
+        }
+
+
+def is_ignored_archive_member(
+    filename: str,
+    ignored_directories: Tuple[str, ...],
+    ignored_file_names: Tuple[str, ...],
+) -> Tuple[bool, Optional[str]]:
+    """
+    Determine whether an archive entry belongs to an ignored directory or noise file pattern.
+
+    Args:
+        filename: Relative archive member path inside the ZIP.
+        ignored_directories: Tuple of directory names to exclude.
+        ignored_file_names: Tuple of exact file basenames to exclude.
+
+    Returns:
+        Tuple of (is_ignored, reason_description).
+    """
+    clean_path = filename.replace("\\", "/").strip("/")
+    parts = [p for p in clean_path.split("/") if p]
+    if not parts:
+        return False, None
+
+    ignored_dirs_set = {d.strip("/").lower() for d in ignored_directories}
+
+    # Check all path segments for ignored directories (handles top-level or deeply nested)
+    for part in parts:
+        if part.lower() in ignored_dirs_set:
+            return True, f"ignored directory '{part}'"
+
+    # Check file basename against ignored file names
+    basename = parts[-1]
+    ignored_files_set = {f.lower() for f in ignored_file_names}
+    if basename.lower() in ignored_files_set:
+        return True, f"ignored file '{basename}'"
+
+    return False, None
 
 
 class SecureZipExtractor:
@@ -26,8 +100,9 @@ class SecureZipExtractor:
     Safely extracts ZIP archives onto local filesystem under strict resource constraints.
 
     What:
-        Inspects headers, streams chunks to disk, enforces size/count limits,
-        neutralizes path traversal, and rejects duplicate archive entries.
+        Inspects headers, streams chunks to disk, enforces separate raw entry and accepted file limits,
+        skips ignored directory trees during extraction, neutralizes path traversal,
+        and rejects duplicate archive entries.
     Why:
         Guarantees that untrusted or student-uploaded ZIP archives cannot exhaust
         host disk/memory, overwrite files silently, or compromise file safety.
@@ -41,10 +116,14 @@ class SecureZipExtractor:
             config (IngestionConfig): Configuration containing threshold limits.
         """
         self.config = config
+        self.last_extraction_stats: Dict[str, Any] = {}
 
     def extract(self, zip_path: Path, destination_dir: Path) -> List[Path]:
         """
         Extracts all valid entries from a ZIP archive to a destination directory.
+
+        Ignored directories and noise files are skipped during extraction and do NOT
+        consume the accepted-file budget or disk space.
 
         Args:
             zip_path (Path): Path to the source .zip file on disk.
@@ -74,37 +153,75 @@ class SecureZipExtractor:
         extracted_paths: List[Path] = []
         seen_normalized_destinations: Set[Path] = set()
         seen_raw_names: Set[str] = set()
+        ignored_by_reason: Dict[str, int] = {}
+        accepted_files_count = 0
         total_extracted_bytes = 0
 
         try:
             with zipfile.ZipFile(zip_path, "r") as zf:
                 infolist = zf.infolist()
+                raw_entry_count = len(infolist)
 
-                if len(infolist) > self.config.max_file_count:
+                # 1. Enforce raw archive entry safety limit (defends against millions of dummy entries/zip bombs)
+                if raw_entry_count > self.config.max_archive_entries:
                     raise ZipExtractionError(
-                        f"ZIP contains {len(infolist)} files, exceeding limit of {self.config.max_file_count}."
+                        f"ZIP archive contains {raw_entry_count} entries, exceeding safety limit of {self.config.max_archive_entries}.",
+                        raw_entry_count=raw_entry_count,
+                        max_archive_entries=self.config.max_archive_entries,
+                        max_accepted_files=self.config.max_accepted_files,
+                        recommendation="Archive contains too many entries. Remove deep or generated directory trees before archiving.",
                     )
 
                 for member in infolist:
-                    # 1. Reject duplicate raw entries in the ZIP header
+                    # 2. Reject duplicate raw entries in the ZIP header
                     if member.filename in seen_raw_names:
                         raise ZipExtractionError(
-                            f"Duplicate archive entry detected: '{member.filename}'"
+                            f"Duplicate archive entry detected: '{member.filename}'",
+                            raw_entry_count=raw_entry_count,
+                            max_archive_entries=self.config.max_archive_entries,
+                            max_accepted_files=self.config.max_accepted_files,
                         )
                     seen_raw_names.add(member.filename)
 
-                    # 2. Reject symbolic links in ZIP entries (POSIX mode check)
+                    # 3. Reject symbolic links in ZIP entries (POSIX mode check)
                     mode = member.external_attr >> 16
                     if stat.S_ISLNK(mode):
                         raise PathSecurityError(
                             f"Symbolic link archive entry rejected: '{member.filename}'"
                         )
 
-                    # Skip directory entries
-                    if member.is_dir():
+                    # 4. Skip directory entries
+                    if member.is_dir() or member.filename.endswith("/"):
                         continue
 
-                    # 3. Zip bomb protection: check compression ratio on member
+                    # 5. Check if entry belongs to an ignored directory or noise file
+                    is_ignored, reason = is_ignored_archive_member(
+                        member.filename,
+                        self.config.ignored_directories,
+                        self.config.ignored_file_names,
+                    )
+                    if is_ignored:
+                        reason_key = reason or "ignored noise"
+                        ignored_by_reason[reason_key] = ignored_by_reason.get(reason_key, 0) + 1
+                        # Skip decompression and extraction: ignored entries do NOT consume accepted file budget
+                        continue
+
+                    # 6. Enforce accepted project file budget
+                    accepted_files_count += 1
+                    if accepted_files_count > self.config.max_accepted_files:
+                        ignored_total = sum(ignored_by_reason.values())
+                        ignored_breakdown = ", ".join(f"{k}: {v}" for k, v in sorted(ignored_by_reason.items()))
+                        raise ZipExtractionError(
+                            f"ZIP contains {accepted_files_count} files, exceeding limit of {self.config.max_accepted_files}.",
+                            raw_entry_count=raw_entry_count,
+                            accepted_file_count=accepted_files_count,
+                            max_archive_entries=self.config.max_archive_entries,
+                            max_accepted_files=self.config.max_accepted_files,
+                            ignored_by_reason=dict(ignored_by_reason),
+                            recommendation="Exclude generated or dependency directories (e.g. node_modules, .git, .venv, target, build, dist) before archiving.",
+                        )
+
+                    # 7. Zip bomb protection: check compression ratio on member
                     if member.compress_size > 0:
                         ratio = member.file_size / member.compress_size
                         if ratio > self.config.max_compression_ratio and member.file_size > 1024 * 1024:
@@ -112,13 +229,13 @@ class SecureZipExtractor:
                                 f"High compression ratio ({ratio:.1f}:1) detected on '{member.filename}'. Potential zip-bomb."
                             )
 
-                    # 4. Preliminary header file size check
+                    # 8. Preliminary header file size check
                     if member.file_size > self.config.max_single_file_size_bytes:
                         raise ZipExtractionError(
                             f"File '{member.filename}' ({member.file_size} bytes) exceeds single-file limit ({self.config.max_single_file_size_bytes} bytes)."
                         )
 
-                    # 5. Secure destination path calculation & collision prevention
+                    # 9. Secure destination path calculation & collision prevention
                     dest_file_path = PathSanitizer.sanitize_zip_path(member.filename, destination_dir)
 
                     if dest_file_path in seen_normalized_destinations:
@@ -129,7 +246,7 @@ class SecureZipExtractor:
 
                     dest_file_path.parent.mkdir(parents=True, exist_ok=True)
 
-                    # 6. Stream file contents with active byte counting (guards against spoofed headers)
+                    # 10. Stream file contents with active byte counting (guards against spoofed headers)
                     file_bytes_written = 0
                     with zf.open(member, "r") as source, open(dest_file_path, "wb") as target:
                         while True:
@@ -162,5 +279,12 @@ class SecureZipExtractor:
             if destination_dir.exists():
                 shutil.rmtree(destination_dir, ignore_errors=True)
             raise
+
+        self.last_extraction_stats = {
+            "raw_entry_count": raw_entry_count,
+            "accepted_file_count": accepted_files_count,
+            "ignored_by_reason": ignored_by_reason,
+            "total_extracted_bytes": total_extracted_bytes,
+        }
 
         return extracted_paths

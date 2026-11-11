@@ -155,3 +155,137 @@ class TestSecureZipExtractor:
 
         with pytest.raises(ZipExtractionError, match="Total extracted size exceeded maximum limit"):
             extractor.extract(zip_path, dest_dir)
+
+    def test_extracts_archive_with_many_ignored_entries_exceeding_accepted_budget(self, tmp_path: Path):
+        """
+        Verify that an archive containing many raw entries in excluded directories
+        (e.g. .git, node_modules) extracts cleanly when accepted project files are
+        within max_accepted_files budget, and ignored entries are never written to disk.
+        """
+        zip_path = tmp_path / "large_git_repo.zip"
+        dest_dir = tmp_path / "out"
+
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            # 20 ignored .git entries
+            for i in range(20):
+                zf.writestr(f"repo/.git/objects/{i:02x}/blob_{i}", f"git object data {i}")
+            # 20 ignored node_modules entries
+            for i in range(20):
+                zf.writestr(f"repo/node_modules/pkg_{i}/index.js", f"console.log({i});")
+            # 3 accepted python project files
+            zf.writestr("repo/src/main.py", "def main(): pass\n")
+            zf.writestr("repo/src/util.py", "def util(): pass\n")
+            zf.writestr("repo/README.md", "# Documentation\n")
+
+        # Config: max_archive_entries = 100, max_accepted_files = 5
+        config = IngestionConfig(
+            max_archive_entries=100,
+            max_accepted_files=5,
+        )
+        extractor = SecureZipExtractor(config)
+        extracted = extractor.extract(zip_path, dest_dir)
+
+        # Only the 3 accepted files must be extracted
+        assert len(extracted) == 3
+        assert (dest_dir / "repo" / "src" / "main.py").exists()
+        assert (dest_dir / "repo" / "src" / "util.py").exists()
+        assert (dest_dir / "repo" / "README.md").exists()
+
+        # Ignored entries must NOT be written to disk
+        assert not (dest_dir / "repo" / ".git").exists()
+        assert not (dest_dir / "repo" / "node_modules").exists()
+
+        # Extraction stats verify accurate categorization
+        stats = extractor.last_extraction_stats
+        assert stats["raw_entry_count"] == 43
+        assert stats["accepted_file_count"] == 3
+        assert stats["ignored_by_reason"]["ignored directory '.git'"] == 20
+        assert stats["ignored_by_reason"]["ignored directory 'node_modules'"] == 20
+
+    def test_extracts_archive_with_deeply_nested_excluded_directories(self, tmp_path: Path):
+        """Verify deeply nested excluded directories (.venv, target, build, caches) are skipped."""
+        zip_path = tmp_path / "nested_repo.zip"
+        dest_dir = tmp_path / "out"
+
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("app/services/worker.py", "def work(): return 1")
+            zf.writestr("app/nested/subsystem/.venv/lib/python3.11/site-packages/pkg.py", "pkg code")
+            zf.writestr("modules/backend/target/classes/App.class", "bytecode")
+            zf.writestr("modules/frontend/build/static/bundle.js", "bundle")
+            zf.writestr("lib/deep/path/caches/data.bin", "cache data")
+            zf.writestr("package-lock.json", '{"name": "test"}')
+
+        config = IngestionConfig(max_accepted_files=5)
+        extractor = SecureZipExtractor(config)
+        extracted = extractor.extract(zip_path, dest_dir)
+
+        assert len(extracted) == 1
+        assert (dest_dir / "app" / "services" / "worker.py").exists()
+        assert not (dest_dir / "app" / "nested" / "subsystem" / ".venv").exists()
+        assert not (dest_dir / "modules" / "backend" / "target").exists()
+        assert not (dest_dir / "modules" / "frontend" / "build").exists()
+        assert not (dest_dir / "package-lock.json").exists()
+
+    def test_rejects_archive_exceeding_accepted_file_limit_with_breakdown_and_recommendation(self, tmp_path: Path):
+        """Verify that exceeding accepted file limit raises ZipExtractionError with metadata & recommendation."""
+        zip_path = tmp_path / "too_many_accepted.zip"
+        dest_dir = tmp_path / "out"
+
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            for i in range(5):
+                zf.writestr(f".git/refs/heads/branch_{i}", "hash")
+            for i in range(7):
+                zf.writestr(f"src/file_{i}.py", f"def func_{i}(): pass")
+
+        config = IngestionConfig(max_archive_entries=50, max_accepted_files=5)
+        extractor = SecureZipExtractor(config)
+
+        with pytest.raises(ZipExtractionError) as exc_info:
+            extractor.extract(zip_path, dest_dir)
+
+        err = exc_info.value
+        assert "exceeding limit of 5" in str(err)
+        assert err.raw_entry_count == 12
+        assert err.accepted_file_count == 6
+        assert err.max_accepted_files == 5
+        assert err.max_archive_entries == 50
+        assert err.recommendation is not None
+        assert "node_modules, .git" in err.recommendation
+        assert "ignored directory '.git'" in err.ignored_by_reason
+
+    def test_rejects_archive_exceeding_max_archive_entries(self, tmp_path: Path):
+        """Verify that an archive with more raw entries than max_archive_entries is rejected immediately."""
+        zip_path = tmp_path / "huge_entry_count.zip"
+        dest_dir = tmp_path / "out"
+
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            for i in range(25):
+                zf.writestr(f"dummy_{i}.txt", f"{i}")
+
+        config = IngestionConfig(max_archive_entries=20, max_accepted_files=20)
+        extractor = SecureZipExtractor(config)
+
+        with pytest.raises(ZipExtractionError) as exc_info:
+            extractor.extract(zip_path, dest_dir)
+
+        assert "safety limit of 20" in str(exc_info.value)
+        assert exc_info.value.raw_entry_count == 25
+        assert exc_info.value.max_archive_entries == 20
+
+    def test_ignored_entries_bypass_decompression_and_disk_write(self, tmp_path: Path):
+        """Verify that ignored directory entries are not decompressed or written to disk."""
+        zip_path = tmp_path / "ignored_content.zip"
+        dest_dir = tmp_path / "out"
+
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            # Add a single accepted file
+            zf.writestr("src/app.py", "x = 1")
+            # Add ignored file
+            zf.writestr(".venv/lib/site-packages/huge.py", "huge data " * 100)
+
+        extractor = SecureZipExtractor(IngestionConfig())
+        extracted = extractor.extract(zip_path, dest_dir)
+
+        assert len(extracted) == 1
+        assert (dest_dir / "src" / "app.py").exists()
+        assert not (dest_dir / ".venv").exists()

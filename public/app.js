@@ -185,48 +185,107 @@ function symbolForType(type) {
 // -------------------------------------------------------------
 // Live Backend Synchronization & Initialization
 // -------------------------------------------------------------
-async function checkBackendHealth() {
-  try {
-    const health = await window.GraphTraceAPI.getHealth();
-    backendAvailable = health.status === "healthy" || health.status === "ok";
-    backendStatus = backendAvailable ? "connected" : "degraded";
-    updateStatusPill(health.neo4j_connected ? `Connected (v${health.version})` : "Degraded (Neo4j unreachable)", health.neo4j_connected ? "live" : "degraded");
-  } catch (err) {
-    backendAvailable = false;
-    backendStatus = "offline";
-    updateStatusPill("Local Demo Mode (Offline)", "offline");
+let neo4jConnected = false;
+
+function updateWorkspaceStatus(state, details = {}) {
+  const pill = $("#backend-status");
+  const notice = $("#demo-notice-text");
+  const noticeBox = $("#demo-notice");
+
+  let label = "CHECKING…";
+  let statusClass = "offline-status";
+  let noticeMsg = "";
+
+  switch (state) {
+    case "live":
+      label = `LIVE (${activeSnapshotId ? activeSnapshotId.slice(0, 8) : "ACTIVE"})`;
+      statusClass = "live-status";
+      noticeMsg = `Connected to local Neo4j backend (Snapshot: ${activeSnapshotId ? activeSnapshotId.slice(0, 8) : "Default"}). Real code intelligence active.`;
+      break;
+    case "connected_no_snapshot":
+      label = "CONNECTED (NO SNAPSHOT)";
+      statusClass = "connected-status";
+      noticeMsg = "Connected to local Neo4j backend. Showing illustrative sample data — upload a repository ZIP or select a snapshot to activate real code intelligence.";
+      break;
+    case "ingesting":
+      label = "INGESTING…";
+      statusClass = "ingesting-status";
+      noticeMsg = "Repository ingestion in progress. Streaming archive entries, extracting AST and writing graph to Neo4j…";
+      break;
+    case "ingestion_failed":
+      label = "INGESTION FAILED";
+      statusClass = "failed-status";
+      noticeMsg = details.message || "Repository ingestion failed. Review archive contents and upload diagnostics in the upload dialog.";
+      break;
+    case "degraded":
+      label = "DEGRADED (NEO4J OFFLINE)";
+      statusClass = "degraded-status";
+      noticeMsg = "Backend reachable at 127.0.0.1:8000, but Neo4j is unreachable or degraded. Showing illustrative sample data.";
+      break;
+    case "offline":
+    default:
+      label = "OFFLINE (SAMPLE MODE)";
+      statusClass = "offline-status";
+      noticeMsg = "Backend offline at 127.0.0.1:8000. Exploring local illustrative sample graph.";
+      break;
+  }
+
+  if (pill) {
+    pill.innerHTML = `<i></i> ${esc(label)}`;
+    pill.className = `demo-status ${statusClass}`;
+  }
+  if (notice) {
+    notice.textContent = noticeMsg;
+  }
+  if (noticeBox) {
+    noticeBox.hidden = false;
+  }
+
+  // Synchronize repo pill
+  if (state === "live" && activeSnapshotId) {
+    updateRepoPill(activeRepoName || "Repository", activeSnapshotId);
+  } else {
+    updateRepoPill(isLiveMode() ? activeRepoName : "Sample Project", isLiveMode() ? activeSnapshotId : null);
   }
 }
 
 function updateStatusPill(label, state) {
-  const pill = $("#backend-status");
-  if (!pill) return;
-  pill.innerHTML = `<i></i> ${esc(label.toUpperCase())}`;
-  pill.className = `demo-status ${state}-status`;
-
-  const notice = $("#demo-notice-text");
-  if (notice) {
-    if (state === "live") {
-      notice.textContent = `Connected to local Neo4j backend (Snapshot: ${activeSnapshotId ? activeSnapshotId.slice(0, 8) : "None"}). Real code intelligence active.`;
-    } else if (state === "degraded") {
-      notice.textContent = "Backend reachable at 127.0.0.1:8000, but Neo4j is degraded or disconnected.";
-    } else {
-      notice.textContent = "Backend offline at 127.0.0.1:8000. Exploring local illustrative graph.";
-    }
-  }
+  updateWorkspaceStatus(state);
 }
 
 function updateRepoPill(repoName, snapId) {
   const nameEl = $("#repo-pill-name");
   const snapEl = $("#repo-pill-snap");
-  if (nameEl) nameEl.textContent = repoName || "Repository";
-  if (snapEl) snapEl.textContent = snapId ? `Snapshot ${snapId.slice(0, 8)}` : "Sample Mode";
+  if (nameEl) nameEl.textContent = repoName || (snapId ? "Repository" : "Sample Project");
+  if (snapEl) snapEl.textContent = snapId ? `Snapshot ${snapId.slice(0, 8)}` : "Illustrative Preview";
+}
+
+async function checkBackendHealth() {
+  try {
+    const health = await window.GraphTraceAPI.getHealth();
+    backendAvailable = health.status === "healthy" || health.status === "ok";
+    neo4jConnected = Boolean(health.neo4j_connected);
+    backendStatus = backendAvailable ? (neo4jConnected ? "connected" : "degraded") : "offline";
+    if (!neo4jConnected) {
+      updateWorkspaceStatus("degraded");
+    } else if (activeSnapshotId) {
+      updateWorkspaceStatus("live");
+    } else {
+      updateWorkspaceStatus("connected_no_snapshot");
+    }
+  } catch (err) {
+    backendAvailable = false;
+    neo4jConnected = false;
+    backendStatus = "offline";
+    updateWorkspaceStatus("offline");
+  }
 }
 
 async function loadLatestOrSampleRepository() {
   await checkBackendHealth();
   if (!backendAvailable) {
     initSamplePositions();
+    updateWorkspaceStatus("offline");
     render(view);
     return;
   }
@@ -249,6 +308,9 @@ async function loadLatestOrSampleRepository() {
   }
 
   // Fallback if no repos uploaded yet
+  activeSnapshotId = null;
+  activeRepoName = "Sample Project";
+  updateWorkspaceStatus(backendAvailable ? (neo4jConnected ? "connected_no_snapshot" : "degraded") : "offline");
   initSamplePositions();
   render(view);
 }
@@ -296,9 +358,12 @@ async function switchSnapshot(snapshotId, repoName = "") {
       loadEvidenceBundle(selected);
     }
     notify(`Loaded snapshot: ${snapshotId.slice(0, 8)}... (${liveNodes.length} nodes)`);
+    updateWorkspaceStatus("live");
   } catch (err) {
     console.error("Failed loading snapshot graph:", err);
     notify(`Failed loading snapshot: ${err.message}`);
+    activeSnapshotId = null;
+    updateWorkspaceStatus(backendAvailable && neo4jConnected ? "connected_no_snapshot" : "degraded");
   }
 
   render(view);
@@ -1227,12 +1292,12 @@ function overviewPage() {
   const nodes = getActiveNodes();
   const edges = getActiveEdges();
   const isReal = isLiveMode();
-  const m = liveMetrics;
+  const m = isReal ? liveMetrics : null;
 
-  const totalEntities = m ? (m.total_nodes ?? m.total_entities ?? nodes.length) : nodes.length;
-  const totalRels = m ? (m.total_relationships ?? edges.length) : edges.length;
-  const totalClasses = m && m.node_counts ? (m.node_counts["Class"] || 0) : nodes.filter(n => n.type === "Class").length;
-  const totalFuncs = m && m.node_counts ? ((m.node_counts["Function"] || 0) + (m.node_counts["Method"] || 0)) : nodes.filter(n => n.type === "Function" || n.type === "Method").length;
+  const totalEntities = m ? (m.total_nodes ?? m.total_entities ?? nodes.length) : (isReal ? nodes.length : 6);
+  const totalRels = m ? (m.total_relationships ?? edges.length) : (isReal ? edges.length : 5);
+  const totalClasses = m && m.node_counts ? (m.node_counts["Class"] || 0) : (isReal ? nodes.filter(n => n.type === "Class").length : 1);
+  const totalFuncs = m && m.node_counts ? ((m.node_counts["Function"] || 0) + (m.node_counts["Method"] || 0)) : (isReal ? nodes.filter(n => n.type === "Function" || n.type === "Method").length : 2);
   const totalFiles = m && m.node_counts ? (m.node_counts["SourceFile"] || m.node_counts["Module"] || 1) : 1;
 
   const actions = `
@@ -1240,13 +1305,20 @@ function overviewPage() {
     ${btn("Switch Repository", "open-repo-modal", "button button-outline button-small")}
   `;
 
-  return hdr("WORKSPACE OVERVIEW", activeRepoName, isReal ? `Active Snapshot: ${activeSnapshotId ? activeSnapshotId.slice(0, 10) : "Default"}` : "Exploring sample project. Upload a ZIP archive to analyze a real codebase.", actions) +
+  const headerTitle = isReal ? activeRepoName : "Sample Project";
+  const headerSubtitle = isReal
+    ? `Active Snapshot: ${activeSnapshotId ? activeSnapshotId.slice(0, 10) : "Default"} · Live Neo4j Knowledge Graph`
+    : (backendAvailable && neo4jConnected
+        ? "Illustrative Preview · Backend connected (no snapshot selected). Upload a ZIP repository to index live code."
+        : "Illustrative Preview · Exploring sample project (6 entities, 5 relationships). Upload a ZIP repository to index live code.");
+
+  return hdr("WORKSPACE OVERVIEW", headerTitle, headerSubtitle, actions) +
     metricBox([
-      { n: totalEntities, l: "Graph entities", s: isReal ? "Indexed in Neo4j" : "In sample graph", i: "⌘" },
-      { n: totalRels, l: "Relationships", s: isReal ? "Evidence-backed links" : "Recorded links", i: "↗" },
-      { n: totalClasses, l: "Classes", s: "Parsed AST classes", i: "C" },
-      { n: totalFuncs, l: "Functions & Methods", s: "Resolvable call targets", i: "ƒ" },
-      { n: totalFiles, l: "Source Files", s: "Ingested Python files", i: "▤" }
+      { n: totalEntities, l: isReal ? "Graph entities" : "Sample entities", s: isReal ? "Indexed in Neo4j" : "Illustrative demo nodes", i: "⌘" },
+      { n: totalRels, l: isReal ? "Relationships" : "Sample relationships", s: isReal ? "Evidence-backed links" : "Illustrative demo links", i: "↗" },
+      { n: totalClasses, l: isReal ? "Classes" : "Sample classes", s: isReal ? "Parsed AST classes" : "Illustrative demo class", i: "C" },
+      { n: totalFuncs, l: isReal ? "Functions & Methods" : "Sample functions", s: isReal ? "Resolvable call targets" : "Illustrative demo functions", i: "ƒ" },
+      { n: totalFiles, l: isReal ? "Source Files" : "Sample files", s: isReal ? "Ingested Python files" : "Illustrative demo file", i: "▤" }
     ]) +
     `<div class="overview-grid">
       <section class="panel">
@@ -4551,23 +4623,77 @@ function setupUploadListeners() {
         return;
       }
       const file = fileInput.files[0];
-      const customName = ($("#repo-name-input").value || "").trim();
-      if (uploadStatus) {
-        uploadStatus.hidden = false;
-        uploadStatus.innerHTML = '<div class="spinner" style="display:inline-block;margin-right:6px;"></div> Ingesting and parsing repository...';
-      }
+      const customName = ($("#repo-name-input") ? $("#repo-name-input").value : "").trim();
       submitBtn.disabled = true;
+      updateWorkspaceStatus("ingesting");
+
+      if (uploadStatus) {
+        uploadStatus.className = "upload-status show info";
+        uploadStatus.hidden = false;
+        uploadStatus.innerHTML = `
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div class="spinner" style="display:inline-block;"></div>
+            <div><strong>Ingesting & Parsing Codebase…</strong><br><span style="font-size:10px;opacity:0.85;">Streaming ZIP entries, filtering noise directories, extracting Tree-sitter AST, and persisting to Neo4j.</span></div>
+          </div>`;
+      }
 
       try {
         const result = await window.GraphTraceAPI.uploadRepository(file, customName);
-        notify(`Repository uploaded! Extracted ${result.entities_extracted} entities in ${result.files_processed} files.`);
+        notify(`Repository uploaded! Extracted ${result.nodes_created || result.entities_extracted || 0} entities in ${result.total_files_scanned || result.files_processed || 0} files.`);
         closeUploadDialog();
         await switchSnapshot(result.snapshot_id, result.repository_name || customName || file.name.replace(".zip", ""));
       } catch (err) {
-        if (uploadStatus) uploadStatus.textContent = `Upload failed: ${err.message}`;
-        notify(`Upload failed: ${err.message}`);
+        updateWorkspaceStatus("ingestion_failed", { message: `Repository ingestion failed: ${err.message}` });
+        const payload = err.payload || {};
+        const rawEntries = payload.raw_entry_count;
+        const acceptedFiles = payload.accepted_file_count;
+        const maxEntries = payload.max_archive_entries || 100000;
+        const maxAccepted = payload.max_accepted_files || 5000;
+        const ignoredBreakdown = payload.ignored_by_reason;
+        const recommendation = payload.recommendation || "Exclude generated or dependency directories (e.g. node_modules, .git, .venv, target, build, dist) before archiving.";
+
+        let ignoredHtml = "";
+        if (ignoredBreakdown && Object.keys(ignoredBreakdown).length > 0) {
+          ignoredHtml = `
+            <div style="margin-top:6px;padding:6px 8px;background:rgba(0,0,0,0.04);border-radius:6px;font-size:10px;">
+              <strong>Ignored entries detected:</strong>
+              <ul style="margin:4px 0 0 16px;padding:0;">
+                ${Object.entries(ignoredBreakdown).map(([reason, cnt]) => `<li><b>${cnt.toLocaleString()}</b> ${esc(reason)}</li>`).join("")}
+              </ul>
+            </div>`;
+        }
+
+        let statsHtml = "";
+        if (rawEntries !== undefined || acceptedFiles !== undefined) {
+          statsHtml = `
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0;font-size:10px;">
+              ${rawEntries !== undefined ? `<div style="padding:6px;background:rgba(0,0,0,0.03);border-radius:6px;"><span>Total Archive Entries:</span><br><strong>${rawEntries.toLocaleString()}</strong> <small style="opacity:0.7;">(limit: ${maxEntries.toLocaleString()})</small></div>` : ""}
+              ${acceptedFiles !== undefined ? `<div style="padding:6px;background:rgba(0,0,0,0.03);border-radius:6px;"><span>Accepted Code Files:</span><br><strong>${acceptedFiles.toLocaleString()}</strong> <small style="opacity:0.7;">(limit: ${maxAccepted.toLocaleString()})</small></div>` : ""}
+            </div>`;
+        }
+
+        // Clean user-safe error message (remove filesystem paths/stack traces)
+        let cleanDetail = (payload.detail || err.message || "Repository upload failed.")
+          .replace(/\/[\w.\/-]+/g, "[path]")
+          .replace(/\\(?:[\w.\\]+)/g, "[path]");
+
+        if (uploadStatus) {
+          uploadStatus.className = "upload-status show error";
+          uploadStatus.hidden = false;
+          uploadStatus.innerHTML = `
+            <div style="font-weight:700;margin-bottom:4px;display:flex;align-items:center;gap:6px;">
+              <span>⚠️</span> Repository Ingestion Failed
+            </div>
+            <div style="font-size:11px;margin-bottom:6px;">${esc(cleanDetail)}</div>
+            ${statsHtml}
+            ${ignoredHtml}
+            <div style="margin-top:8px;padding:6px 8px;background:#fff5e6;color:#8a5300;border-radius:6px;font-size:10px;border-left:3px solid #ff922b;">
+              <strong>Recommendation:</strong> ${esc(recommendation)}
+            </div>
+          `;
+        }
+        notify(`Upload failed: ${cleanDetail}`);
       } finally {
-        if (uploadStatus) uploadStatus.hidden = true;
         submitBtn.disabled = false;
       }
     });

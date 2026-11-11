@@ -7,8 +7,8 @@ used across the ingestion layer, adhering to Clean Architecture principles.
 
 from datetime import datetime
 from enum import Enum
-from typing import Optional, Tuple
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Any, Optional, Tuple
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class FileClassification(str, Enum):
@@ -81,16 +81,43 @@ class IngestionConfig(BaseModel):
     max_archive_size_bytes: int = Field(default=100 * 1024 * 1024, description="Maximum ZIP archive size (100 MB).")
     max_extracted_size_bytes: int = Field(default=250 * 1024 * 1024, description="Maximum total extracted size (250 MB).")
     max_single_file_size_bytes: int = Field(default=10 * 1024 * 1024, description="Maximum individual file size (10 MB).")
-    max_file_count: int = Field(default=5000, description="Maximum total number of files permitted.")
+    max_archive_entries: int = Field(default=100_000, description="Maximum raw ZIP archive entries (including directories and ignored entries).")
+    max_accepted_files: int = Field(default=5000, description="Maximum total accepted project files permitted for extraction, parsing, and ingestion.")
+    max_file_count: int = Field(default=5000, description="Legacy alias for max_accepted_files.")
     max_compression_ratio: float = Field(default=100.0, description="Maximum compression ratio before triggering zip-bomb guard.")
     stream_chunk_size: int = Field(default=64 * 1024, description="Chunk size for streaming I/O operations (64 KB).")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _sync_file_count_limits(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            # If max_file_count is explicitly provided and max_accepted_files is not, synchronize
+            if "max_file_count" in data and data["max_file_count"] is not None:
+                if "max_accepted_files" not in data or data["max_accepted_files"] is None:
+                    data["max_accepted_files"] = data["max_file_count"]
+            elif "max_accepted_files" in data and data["max_accepted_files"] is not None:
+                if "max_file_count" not in data or data["max_file_count"] is None:
+                    data["max_file_count"] = data["max_accepted_files"]
+            # Ensure max_archive_entries is at least max_accepted_files
+            acc = data.get("max_accepted_files") or data.get("max_file_count")
+            if acc is not None and "max_archive_entries" in data and data["max_archive_entries"] is not None:
+                pass
+            elif acc is not None and acc > 100_000:
+                data["max_archive_entries"] = acc * 2
+        return data
 
     # Noise directory exclusions - strictly immutable Tuple
     ignored_directories: Tuple[str, ...] = Field(
         default=(
-            ".git", ".svn", ".hg", "__pycache__", ".pytest_cache", ".mypy_cache",
-            ".ruff_cache", "node_modules", ".venv", "venv", "env", "ENV",
-            "build", "dist", ".idea", ".vscode", ".tox"
+            ".git", ".svn", ".hg", ".bzr",
+            "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".coverage", "htmlcov",
+            "node_modules", ".npm", ".yarn",
+            ".venv", "venv", "env", "ENV", ".env",
+            ".gradle", ".m2", "target",
+            "build", "dist", "out",
+            ".idea", ".vscode", ".tox",
+            "caches", ".cache",
+            "generated", ".generated", "bin", "obj", "binaries"
         ),
         description="Directory names to skip unconditionally."
     )
@@ -99,7 +126,8 @@ class IngestionConfig(BaseModel):
     ignored_file_names: Tuple[str, ...] = Field(
         default=(
             ".DS_Store", "Thumbs.db", ".gitignore", ".gitattributes",
-            "package-lock.json", "yarn.lock", "poetry.lock"
+            "package-lock.json", "yarn.lock", "poetry.lock", "pnpm-lock.yaml",
+            ".pylintrc", ".editorconfig"
         ),
         description="Exact file basenames to ignore as noise."
     )

@@ -260,10 +260,16 @@ table td strong{color:var(--ink)}
 .repo-select-item:hover,.repo-select-item.active{border-color:var(--accent);background:var(--panel-bg)}
 .live-status{background:#e5f9f0!important;color:#0b916a!important;border-color:#d2f2e4!important}
 .live-status i{background:#18b47f!important}
+.connected-status{background:#e8f0fe!important;color:#1967d2!important;border-color:#c2d7fa!important}
+.connected-status i{background:#1a73e8!important}
+.ingesting-status{background:#f3e8ff!important;color:#7c3aed!important;border-color:#ddd6fe!important}
+.ingesting-status i{background:#9333ea!important}
+.failed-status{background:#fff0f1!important;color:#c92a2a!important;border-color:#ffc9c9!important}
+.failed-status i{background:#fa5252!important}
 .degraded-status{background:#fff4e5!important;color:#b36b00!important;border-color:#ffd8a8!important}
 .degraded-status i{background:#f59f00!important}
-.offline-status{background:#fff0f1!important;color:#c92a2a!important;border-color:#ffc9c9!important}
-.offline-status i{background:#fa5252!important}
+.offline-status{background:#f1f3f5!important;color:#495057!important;border-color:#dee2e6!important}
+.offline-status i{background:#868e96!important}
 .repo-pill{cursor:pointer;transition:transform .15s,border-color .15s}
 .repo-pill:hover{transform:translateY(-1px);border-color:var(--accent)}
 .spinner{display:inline-block;width:14px;height:14px;border:2px solid rgba(0,0,0,.15);border-radius:50%;border-top-color:currentColor;animation:spin .8s linear infinite;vertical-align:middle;margin-right:6px}

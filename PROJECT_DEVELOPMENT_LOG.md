@@ -2,14 +2,55 @@
 
 ## Project Status
 
-Current Milestone: M3.3 — Bring Your Own API Key (BYOK) Multi-Provider LLM Integration (Audit Verified)  
-Status: Completed (363 tests collected, 363 passed, 0 skipped, 0 failures, 0 warnings)  
+Current Milestone: Repository Ingestion Limits & Workspace Status Hardening (Verified)  
+Status: Completed (369 tests collected, 369 passed, 0 skipped, 0 failures, 0 warnings)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 11 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 029 — Repository Ingestion Safety Limit Separation, Noise Pruning, and Workspace Status Hardening
+Date: 11 November 2026  
+Status: Completed  
+Objective:
+Investigate and fix repository upload failure (`Repository ingestion failed: ZIP contains 13358 files, exceeding limit of 5000`), separate raw archive safety limits from accepted-file limits, eliminate disk extraction of noise directories, provide structured diagnostic feedback, and eliminate UI status inconsistencies between sample and live modes.
+
+Root Cause Analysis:
+1. `SecureZipExtractor.extract()` inspected `len(zf.infolist()) > config.max_file_count` (5,000) immediately upon opening the archive, counting raw central directory entries (loose `.git` objects/refs, `node_modules` trees, directory markers) before filtering.
+2. `SecureZipExtractor` previously extracted all entries unconditionally to disk, relying on subsequent `os.walk` pruning in `IngestionService`.
+3. `PipelineService.process_zip_archive` caught `ZipExtractionError` within a broad `except Exception:` block and returned a failed result, which `repositories.py` converted into a generic HTTP 500 error instead of delegating to FastAPI's HTTP 400 `zip_extraction_handler`.
+4. At initial load or with no snapshot selected, `public/app.js` set `Connected to local Neo4j backend (Snapshot: None). Real code intelligence active.` while displaying illustrative sample data (6 entities, 5 relationships), misleading users into thinking sample metrics were live repository metrics.
+
+Implementation & Remediation Summary:
+1. Limit Separation & Noise Exclusions (`src/domain/models.py`):
+   - Introduced `max_archive_entries: int = 100_000` (safeguard against zip bombs with massive raw entry trees).
+   - Introduced `max_accepted_files: int = 5,000` (budget for eligible project files retained for extraction and AST parsing).
+   - Preserved `max_file_count: int = 5,000` as synchronized legacy alias via `@model_validator(mode="before")`.
+   - Expanded `ignored_directories` (`.git`, `.svn`, `.hg`, `.bzr`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.coverage`, `htmlcov`, `node_modules`, `.npm`, `.yarn`, `.venv`, `venv`, `env`, `ENV`, `.env`, `.gradle`, `.m2`, `target`, `build`, `dist`, `out`, `.idea`, `.vscode`, `.tox`, `caches`, `.cache`, `generated`, `.generated`, `bin`, `obj`, `binaries`).
+   - Expanded `ignored_file_names` (`.DS_Store`, `Thumbs.db`, `.gitignore`, `.gitattributes`, `package-lock.json`, `yarn.lock`, `poetry.lock`, `pnpm-lock.yaml`, `.pylintrc`, `.editorconfig`).
+2. Streaming Noise Pruning & Extraction Security (`src/services/zip_extractor.py`):
+   - Implemented `is_ignored_archive_member()` verifying path segments against ignored directories (supporting root-level and deeply nested directories) and basenames against ignored files.
+   - Enforced `max_archive_entries` check against raw archive entry count.
+   - Skipped directory markers (`member.is_dir() or member.filename.endswith("/")`).
+   - Skipped ignored entries *during streaming archive extraction* without decompressing or writing to disk. Ignored entries do not consume the accepted file budget.
+   - Enforced `accepted_files_count > max_accepted_files` (5,000) on eligible files only, raising structured `ZipExtractionError`.
+   - Retained all existing streaming zip protections: active byte counting against header spoofing, individual file size caps (10 MB), cumulative extracted size caps (250 MB), compression ratio guards (< 100:1), Zip Slip path traversal rejection, and symlink rejection (`stat.S_ISLNK`).
+3. Pipeline & API Error Propagation (`src/services/pipeline_service.py`, `src/api/schemas/response.py`, `src/api/main.py`):
+   - `PipelineService.process_zip_archive` performs compensating rollback and re-raises `ZipExtractionError` and `PathSecurityError`.
+   - Added diagnostic fields to `ErrorResponse`: `raw_entry_count`, `accepted_file_count`, `max_archive_entries`, `max_accepted_files`, `ignored_by_reason`, and `recommendation`.
+   - Updated `zip_extraction_handler` in `main.py` to populate structured diagnostic payload for HTTP 400 Bad Request responses.
+4. Workspace Status & Feedback Clarity (`public/app.js`, `public/index.html`, `public/styles.css`):
+   - Created centralized `updateWorkspaceStatus()` distinguishing 6 discrete states: `live`, `connected_no_snapshot`, `ingesting`, `ingestion_failed`, `degraded`, and `offline`.
+   - Updated `overviewPage()`: when no live snapshot is selected, metrics are explicitly labeled "Sample entities (Illustrative demo nodes)", "Sample relationships (Illustrative demo links)", etc., with clear disclaimer that sample data is shown.
+   - Updated upload feedback in `setupUploadListeners`: on ingestion failure, renders structured diagnostic box displaying total archive entries, accepted code files, ignored breakdown by reason, and recommendation, keeping details visible for developer review.
+5. Verification & Test Suite:
+   - Added 5 regression tests in `tests/unit/test_zip_extractor.py` covering archives with >5k raw entries but <5k accepted files, deeply nested excluded directories, accepted file budget exhaustion with structured breakdown, raw entry limit violation, and disk write avoidance for ignored entries.
+   - Added structured error response test in `tests/unit/test_api_routes.py`.
+   - Executed full test suite: **369 passed out of 369 tests** (308 unit tests, 61 live Neo4j integration tests, 0 failures, 0 skipped).
+
+---
 
 ### Entry 028 — Milestone 3.3 Post-Implementation Audit: Credential Isolation, SSRF Security, and Citation Integrity
 Date: 11 November 2026  

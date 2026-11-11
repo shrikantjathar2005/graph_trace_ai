@@ -609,3 +609,9 @@ class ErrorResponse(BaseModel):
     error: str
     detail: str
     code: str
+    raw_entry_count: Optional[int] = None
+    accepted_file_count: Optional[int] = None
+    max_archive_entries: Optional[int] = None
+    max_accepted_files: Optional[int] = None
+    ignored_by_reason: Optional[Dict[str, int]] = None
+    recommendation: Optional[str] = None

@@ -116,13 +116,14 @@ class IngestionService:
         skipped_count = 0
 
         # Walk repository files deterministically sorted
+        ignored_dirs_set = {d.strip("/").lower() for d in self.config.ignored_directories}
         for current_root, dirs, files in os.walk(root_path, followlinks=False):
             # 1. Prune ignored directories and unsafe directory symlinks
             pruned_dirs: List[str] = []
             for d in dirs:
                 dir_path = Path(current_root) / d
-                # Skip configured noise directories
-                if d in self.config.ignored_directories:
+                # Skip configured noise directories (case-insensitive)
+                if d.lower() in ignored_dirs_set:
                     continue
 
                 # Guard against directory symlinks escaping repository root

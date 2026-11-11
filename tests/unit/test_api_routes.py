@@ -1196,6 +1196,36 @@ def test_exception_handler_zip_extraction(client, mock_pipeline):
     assert data["code"] == "ZIP_EXTRACTION_ERROR"
 
 
+def test_exception_handler_zip_extraction_with_structured_diagnostics(client, mock_pipeline):
+    mock_pipeline.process_zip_archive.side_effect = ZipExtractionError(
+        message="ZIP contains 5001 files, exceeding limit of 5000.",
+        raw_entry_count=13358,
+        accepted_file_count=5001,
+        max_archive_entries=100000,
+        max_accepted_files=5000,
+        ignored_by_reason={"ignored directory '.git'": 8357},
+        recommendation="Exclude generated or dependency directories.",
+    )
+    zip_bytes = BytesIO()
+    with zipfile.ZipFile(zip_bytes, "w") as zf:
+        zf.writestr("dummy.txt", "content")
+    zip_bytes.seek(0)
+
+    response = client.post(
+        "/api/v1/repositories/upload",
+        files={"file": ("repo.zip", zip_bytes, "application/zip")},
+    )
+    assert response.status_code == 400
+    data = response.json()
+    assert data["code"] == "ZIP_EXTRACTION_ERROR"
+    assert data["raw_entry_count"] == 13358
+    assert data["accepted_file_count"] == 5001
+    assert data["max_archive_entries"] == 100000
+    assert data["max_accepted_files"] == 5000
+    assert data["ignored_by_reason"] == {"ignored directory '.git'": 8357}
+    assert data["recommendation"] == "Exclude generated or dependency directories."
+
+
 def test_cors_middleware_headers(client):
     response = client.options(
         "/api/v1/health",

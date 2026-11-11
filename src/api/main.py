@@ -190,6 +190,12 @@ def create_app() -> FastAPI:
             error="ZipExtractionError",
             detail=str(exc),
             code="ZIP_EXTRACTION_ERROR",
+            raw_entry_count=exc.raw_entry_count,
+            accepted_file_count=exc.accepted_file_count,
+            max_archive_entries=exc.max_archive_entries,
+            max_accepted_files=exc.max_accepted_files,
+            ignored_by_reason=exc.ignored_by_reason,
+            recommendation=exc.recommendation,
         )
         return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content=payload.model_dump())
 

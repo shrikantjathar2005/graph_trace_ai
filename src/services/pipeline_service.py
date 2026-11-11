@@ -24,6 +24,7 @@ from src.graph.graph_writer import GraphWriter
 from src.graph.models import SnapshotStatus, PersistenceResult
 from src.integrations.neo4j.repository import Neo4jRepository
 from src.services.source_store import SourceStore
+from src.services.zip_extractor import PathSecurityError, ZipExtractionError
 
 logger = logging.getLogger(__name__)
 
@@ -261,6 +262,32 @@ class PipelineService:
                 duration_ms=duration_ms,
                 error_message=None,
             )
+
+        except (ZipExtractionError, PathSecurityError) as e:
+            duration_ms = (time.perf_counter() - start_time) * 1000
+            err_msg = str(e)
+            logger.warning("Ingestion security/extraction failure for snapshot '%s': %s", snapshot_id, err_msg)
+
+            # Compensating rollback: mark snapshot as FAILED in Neo4j
+            try:
+                self.graph_writer.fail_snapshot(
+                    snapshot_id=snapshot_id,
+                    error_message=err_msg,
+                    updated_at=datetime.now(timezone.utc).isoformat(),
+                )
+            except Exception as fail_err:
+                logger.error("Could not record failure status in Neo4j for snapshot '%s': %s", snapshot_id, fail_err)
+
+            # Compensating rollback: discard staged or partial source files
+            try:
+                self.source_store.discard_snapshot(snapshot_id)
+            except Exception as discard_err:
+                logger.error("Could not discard source store for snapshot '%s': %s", snapshot_id, discard_err)
+
+            if "temp_extract_root" in locals() and temp_extract_root.exists():
+                shutil.rmtree(temp_extract_root, ignore_errors=True)
+
+            raise e
 
         except Exception as e:
             duration_ms = (time.perf_counter() - start_time) * 1000

@@ -221,10 +221,18 @@ To uphold the mandatory **₹0 development budget constraint**:
 ## 7. Ingestion Security & Reliability Standards
 
 The Ingestion Engine implements mandatory defense-in-depth controls:
+* **Separated Archive Safety vs Accepted File Limits**:
+  - `max_archive_entries` ($100,000$ default): Safeguards against archive decompression bombs with massive raw entry counts, including directory markers and noise files.
+  - `max_accepted_files` ($5,000$ default): Governs eligible source and project files retained for extraction, AST parsing, and knowledge graph persistence.
+  - `max_file_count` ($5,000$ default): Maintained as a synchronized legacy alias for `max_accepted_files`.
+* **Streaming Extraction & Noise Directory Pruning**:
+  - Excluded directories (`.git`, `node_modules`, `.venv`, `venv`, `target`, `build`, `dist`, `caches`, `generated`, `bin`, `obj`, etc.) and noise files (`.DS_Store`, `package-lock.json`, `poetry.lock`, etc.) are identified and skipped *during streaming archive iteration*.
+  - Ignored entries do **not** consume the accepted-file budget and are **never decompressed or written to disk**, bounding memory and disk usage.
 * **Path Traversal & Zip Slip**: Rejects absolute paths (`/`), Windows drive letters (`C:`), UNC network shares (`\\`), and directory traversal sequences (`..`).
-* **Decompression Bombs**: Enforces strict compression ratio limits ($< 100:1$), total file count limits, and single-file size caps actively checked during stream decompression.
+* **Decompression Bombs**: Enforces strict compression ratio limits ($< 100:1$), individual file size caps ($10\text{ MB}$), and cumulative extracted size caps ($250\text{ MB}$) actively checked during chunked stream decompression.
 * **Collision Defense**: Rejects duplicate archive entries and normalized destination path collisions before disk writes occur.
 * **Symbolic Link Defense**: Rejects symbolic links in ZIP entries (`stat.S_ISLNK`) and prunes directory/file symlinks that resolve outside the repository root.
+* **Structured Upload Error Diagnostics**: When archive extraction limits are exceeded, `ZipExtractionError` yields structured metadata: `raw_entry_count`, `accepted_file_count`, `max_archive_entries`, `max_accepted_files`, `ignored_by_reason`, and actionable remediation recommendations without leaking server filesystem paths.
 * **Deterministic Reproducibility**: Computes canonical `content_hash` over sorted entries, strictly excluding variable metadata (timestamps, snapshot IDs, host absolute paths).
 * **Domain Immutability**: All collections in `SnapshotManifest` and `IngestionConfig` use frozen tuples (`Tuple[T, ...]`) preventing in-place mutations.
 

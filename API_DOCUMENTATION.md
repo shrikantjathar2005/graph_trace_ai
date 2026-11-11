@@ -52,8 +52,25 @@ Uploads a repository ZIP archive and coordinates the end-to-end processing pipel
   - `repository_name` *(string, optional)*: Custom repository name override (defaults to archive filename stem).
 * **Status Codes**:
   - `201 Created`: Ingestion, parsing, resolution, and persistence succeeded.
-  - `400 Bad Request`: Invalid file format (non-ZIP), security violation, or secret detected.
+  - `400 Bad Request`: Invalid file format (non-ZIP), path traversal, safety limit violation (`max_archive_entries` or `max_accepted_files`), or unsafe links. Returns structured diagnostic metrics and recommendations.
   - `500 Internal Server Error`: Pipeline orchestration error.
+
+#### Example Error Response (Archive Limit Exceeded - 400 Bad Request)
+```json
+{
+  "error": "ZipExtractionError",
+  "detail": "ZIP contains 5001 files, exceeding limit of 5000.",
+  "code": "ZIP_EXTRACTION_ERROR",
+  "raw_entry_count": 13358,
+  "accepted_file_count": 5001,
+  "max_archive_entries": 100000,
+  "max_accepted_files": 5000,
+  "ignored_by_reason": {
+    "ignored directory '.git'": 8357
+  },
+  "recommendation": "Exclude generated or dependency directories (e.g. node_modules, .git, .venv, target, build, dist) before archiving."
+}
+```
 
 #### Example Response
 ```json
@@ -1561,9 +1578,18 @@ All error responses return a uniform schema with no credential leakage:
 {
   "error": "ErrorClass",
   "detail": "Explanatory human-readable message",
-  "code": "ERROR_CODE_STRING"
+  "code": "ERROR_CODE_STRING",
+  "raw_entry_count": 13358,
+  "accepted_file_count": 5001,
+  "max_archive_entries": 100000,
+  "max_accepted_files": 5000,
+  "ignored_by_reason": {
+    "ignored directory '.git'": 8357
+  },
+  "recommendation": "Exclude generated or dependency directories (e.g. node_modules, .git, .venv, target, build, dist) before archiving."
 }
 ```
+*(Diagnostic fields `raw_entry_count`, `accepted_file_count`, `max_archive_entries`, `max_accepted_files`, `ignored_by_reason`, and `recommendation` are populated when extraction or archive safety limits are violated).*
 
 ### Standard Error Codes
 | Code | HTTP Status | Description |
