@@ -822,3 +822,264 @@ def test_prompt_builder_empty_bundle():
     assert "No source excerpts available." in user_p
     assert "MANDATORY GROUNDING RULES" in sys_p
 
+
+# ============================================================================
+# 8. M3.3 Audit Verification Tests (Security, Leakage, Invariants, Citations)
+# ============================================================================
+
+def test_cross_provider_key_reuse_rejected():
+    """Verify switching providers with KEEP_EXISTING key is strictly rejected."""
+    service = LLMService()
+
+    # 1. Configure initial OpenAI provider
+    service.configure_provider(
+        ConfigureProviderRequest(
+            provider_type=ProviderType.OPENAI,
+            api_key="sk-openai-original-key",
+            model="gpt-4o",
+        )
+    )
+    assert service.get_status().provider_type == ProviderType.OPENAI
+
+    # 2. Attempt to switch to Anthropic reusing KEEP_EXISTING
+    with pytest.raises(ValueError, match="Cannot reuse existing API key when changing provider"):
+        service.configure_provider(
+            ConfigureProviderRequest(
+                provider_type=ProviderType.ANTHROPIC,
+                api_key="KEEP_EXISTING",
+                model="claude-3-5-sonnet-20241022",
+            )
+        )
+
+    # 3. Verify original OpenAI configuration is preserved intact (atomic guarantee)
+    status = service.get_status()
+    assert status.provider_type == ProviderType.OPENAI
+    assert status.model == "gpt-4o"
+    assert status.masked_api_key == "sk-...-key"
+
+
+def test_atomic_configuration_failure_preserves_previous():
+    """Verify that submitting invalid configuration never corrupts active credentials."""
+    service = LLMService()
+
+    # Configure valid Gemini setup
+    service.configure_provider(
+        ConfigureProviderRequest(
+            provider_type=ProviderType.GEMINI,
+            api_key="AIzaSy12345678901234567890",
+            model="gemini-2.0-flash",
+        )
+    )
+    assert service.get_status().model == "gemini-2.0-flash"
+
+    # Attempt to submit empty model ID
+    with pytest.raises(ValueError, match="Model ID cannot be empty"):
+        service.configure_provider(
+            ConfigureProviderRequest(
+                provider_type=ProviderType.GEMINI,
+                api_key="new-key-123",
+                model="   ",
+            )
+        )
+
+    # Status must still be the previous valid configuration
+    status = service.get_status()
+    assert status.is_configured
+    assert status.model == "gemini-2.0-flash"
+
+
+def test_no_citation_manufacturing_on_missing_claims(sample_evidence_bundle):
+    """Verify ResponseValidator never manufactures citations when LLM omits claims."""
+    raw_output = {
+        "summary": "This component performs authentication with token validation.",
+        # Model returns no claims or claims is null/missing
+    }
+
+    response = ResponseValidator.validate_and_build_response(
+        raw_output=raw_output,
+        bundle=sample_evidence_bundle,
+        provider_type=ProviderType.OPENAI,
+        model_name="gpt-4o",
+    )
+
+    # Must contain 1 claim matching summary, but with ZERO cited IDs and UNSUPPORTED status
+    assert len(response.claims) == 1
+    claim = response.claims[0]
+    assert claim.claim_text == "This component performs authentication with token validation."
+    assert claim.cited_evidence_ids == []
+    assert claim.grounding_status == GroundingStatus.UNSUPPORTED
+    assert any("No evidence cited" in note for note in claim.validation_notes)
+    assert response.grounded_claims_count == 0
+    assert response.flagged_claims_count == 1
+
+
+def test_ssrf_ipv4_mapped_ipv6_and_dns_rebinding():
+    """Verify IPv4-mapped IPv6 addresses and DNS rebinding to private IPs are blocked."""
+    # 1. IPv4-mapped IPv6 loopback blocked when loopback disabled
+    with pytest.raises(SecuritySSRFError, match="Loopback IP"):
+        validate_base_url("http://[::ffff:127.0.0.1]:8080/v1", allow_loopback=False)
+
+    # 2. IPv4-mapped IPv6 cloud metadata blocked always
+    with pytest.raises(SecuritySSRFError, match="cloud metadata IP"):
+        validate_base_url("http://[::ffff:169.254.169.254]/v1", allow_loopback=True)
+
+    # 3. IPv4-mapped IPv6 private network blocked
+    with pytest.raises(SecuritySSRFError, match="Private network address"):
+        validate_base_url("http://[::ffff:10.0.0.1]:8080/v1", allow_loopback=True)
+
+    # 4. External endpoint with plain HTTP rejected
+    with pytest.raises(SecuritySSRFError, match="must use secure HTTPS"):
+        validate_base_url("http://custom-model-server.com/v1", allow_loopback=True)
+
+    # 5. DNS rebinding: Domain resolving to a private IP is blocked
+    def mock_private_dns(host, port):
+        return ["10.10.10.10"]
+
+    with pytest.raises(SecuritySSRFError, match="Private network address"):
+        validate_base_url("https://malicious-rebinding.example.com", dns_resolver=mock_private_dns)
+
+    # 6. DNS rebinding: Domain resolving to metadata IP is blocked
+    def mock_meta_dns(host, port):
+        return ["169.254.169.254"]
+
+    with pytest.raises(SecuritySSRFError, match="cloud metadata IP"):
+        validate_base_url("https://metadata-rebinding.example.com", dns_resolver=mock_meta_dns)
+
+
+def test_response_size_cap_enforcement():
+    """Verify responses exceeding MAX_RESPONSE_BYTES (10 MB) are rejected."""
+    config = ProviderConfig(provider_type=ProviderType.OPENAI, api_key="sk-test", model="gpt-4o")
+    provider = OpenAIProvider(config)
+
+    # Simulated response with Content-Length header > 10MB
+    huge_resp = httpx.Response(
+        200,
+        headers={"content-length": str(11 * 1024 * 1024)},
+        content=b"small",
+        request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions"),
+    )
+    with pytest.raises(ProviderResponseError, match="exceeded maximum"):
+        provider._verify_response_size(huge_resp)
+
+
+def test_token_usage_parsing_all_providers():
+    """Verify token usage metadata is parsed accurately across all provider adapters."""
+    # 1. OpenAI
+    openai_prov = OpenAIProvider(ProviderConfig(provider_type=ProviderType.OPENAI, api_key="sk-test", model="gpt-4o"))
+    req = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+    payload = {
+        "choices": [{"message": {"content": '{"summary": "test", "claims": []}'}}],
+        "usage": {"prompt_tokens": 150, "completion_tokens": 40, "total_tokens": 190},
+    }
+    with patch("httpx.Client") as mock_client_cls:
+        mock_client = MagicMock()
+        mock_client.__enter__.return_value = mock_client
+        mock_client.post.return_value = httpx.Response(200, json=payload, request=req)
+        mock_client_cls.return_value = mock_client
+        res = openai_prov.generate("prompt", "sys")
+        assert "_usage" in res
+        usage = res["_usage"]
+        assert usage.prompt_tokens == 150
+        assert usage.completion_tokens == 40
+        assert usage.total_tokens == 190
+
+    # 2. Gemini
+    gemini_prov = GeminiProvider(ProviderConfig(provider_type=ProviderType.GEMINI, api_key="AIzaSy", model="gemini-2.0-flash"))
+    req = httpx.Request("POST", "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent")
+    payload = {
+        "candidates": [{"content": {"parts": [{"text": '{"summary": "test", "claims": []}'}]}}],
+        "usageMetadata": {"promptTokenCount": 200, "candidatesTokenCount": 60, "totalTokenCount": 260},
+    }
+    with patch("httpx.Client") as mock_client_cls:
+        mock_client = MagicMock()
+        mock_client.__enter__.return_value = mock_client
+        mock_client.post.return_value = httpx.Response(200, json=payload, request=req)
+        mock_client_cls.return_value = mock_client
+        res = gemini_prov.generate("prompt", "sys")
+        assert "_usage" in res
+        usage = res["_usage"]
+        assert usage.prompt_tokens == 200
+        assert usage.completion_tokens == 60
+        assert usage.total_tokens == 260
+
+    # 3. Anthropic
+    anthropic_prov = AnthropicProvider(ProviderConfig(provider_type=ProviderType.ANTHROPIC, api_key="sk-ant", model="claude-3-5-sonnet-20241022"))
+    req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    payload = {
+        "content": [{"text": '{"summary": "test", "claims": []}'}],
+        "usage": {"input_tokens": 300, "output_tokens": 80},
+    }
+    with patch("httpx.Client") as mock_client_cls:
+        mock_client = MagicMock()
+        mock_client.__enter__.return_value = mock_client
+        mock_client.post.return_value = httpx.Response(200, json=payload, request=req)
+        mock_client_cls.return_value = mock_client
+        res = anthropic_prov.generate("prompt", "sys")
+        assert "_usage" in res
+        usage = res["_usage"]
+        assert usage.prompt_tokens == 300
+        assert usage.completion_tokens == 80
+        assert usage.total_tokens == 380
+
+
+def test_privacy_source_excerpts_exclusion(sample_evidence_bundle):
+    """Verify include_source_excerpts=False strictly omits code from prompt and reflects in response."""
+    # 1. Prompt check
+    user_p, _ = PromptBuilder.build_prompt(
+        bundle=sample_evidence_bundle,
+        include_source_excerpts=False,
+    )
+    assert "verify_jwt" not in user_p
+    assert "def authenticate_user" not in user_p
+    assert "Source code excerpts excluded by developer privacy setting" in user_p
+
+    # 2. Response validator check
+    raw_output = {"summary": "Metadata-only summary", "claims": []}
+    res = ResponseValidator.validate_and_build_response(
+        raw_output=raw_output,
+        bundle=sample_evidence_bundle,
+        provider_type=ProviderType.OPENAI,
+        model_name="gpt-4o",
+        source_excerpts_transmitted=False,
+    )
+    assert res.source_excerpts_transmitted is False
+
+
+def test_error_sanitization_scrubs_secrets():
+    """Verify sanitize_error_text scrubs bearer tokens and explicit API keys."""
+    from src.llm.security import sanitize_error_text
+
+    secret_key = "sk-proj-super-secret-123456789012345"
+    raw_msg = f"Failed to authenticate with Bearer {secret_key}. Header: Authorization: Bearer {secret_key}"
+    sanitized = sanitize_error_text(raw_msg, secret=secret_key)
+
+    assert secret_key not in sanitized
+    assert "[REDACTED_SECRET]" in sanitized or "[REDACTED_TOKEN]" in sanitized
+
+
+def test_api_dynamic_model_discovery():
+    """Verify GET /api/v1/llm/providers/models endpoint lists discovered models."""
+    client = TestClient(app)
+
+    # Configure provider
+    client.post(
+        "/api/v1/llm/providers/configure",
+        json={"provider_type": "openai", "api_key": "sk-test-key", "model": "gpt-4o"},
+    )
+
+    from src.llm.models import DiscoveredModel
+    mock_models = [
+        DiscoveredModel(id="gpt-4o", display_name="GPT-4o"),
+        DiscoveredModel(id="gpt-4o-mini", display_name="GPT-4o mini"),
+        DiscoveredModel(id="o3-mini", display_name="o3-mini"),
+    ]
+
+    with patch("src.llm.providers.openai.OpenAIProvider.list_models", return_value=mock_models):
+        res = client.get("/api/v1/llm/providers/models")
+        assert res.status_code == 200
+        data = res.json()
+        assert len(data) == 3
+        assert data[0]["id"] == "gpt-4o"
+        assert data[2]["id"] == "o3-mini"
+
+

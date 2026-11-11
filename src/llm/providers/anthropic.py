@@ -3,12 +3,12 @@ Anthropic Claude Provider Adapter for BYOK Integration (Milestone 3.3).
 """
 
 import time
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 import httpx
 
 from src.llm.base_provider import BaseLLMProvider
-from src.llm.models import ProviderConfig, ProviderType, TestProviderResponse
+from src.llm.models import DiscoveredModel, ProviderConfig, ProviderType, TestProviderResponse, TokenUsage
 from src.llm.providers.common import extract_and_parse_json
 
 
@@ -30,7 +30,7 @@ class AnthropicProvider(BaseLLMProvider):
             return f"{base}/messages"
         return base
 
-    def generate(self, prompt: str, system_prompt: str) -> Dict[str, Any]:
+    def generate(self, prompt: str, system_prompt: str, max_tokens: int = 4096) -> Dict[str, Any]:
         """
         Send evidence and instruction prompt to Anthropic Claude and parse JSON output.
         """
@@ -42,7 +42,7 @@ class AnthropicProvider(BaseLLMProvider):
         }
         payload = {
             "model": self.config.model,
-            "max_tokens": 4096,
+            "max_tokens": max_tokens,
             "system": system_prompt,
             "messages": [
                 {"role": "user", "content": prompt}
@@ -51,8 +51,9 @@ class AnthropicProvider(BaseLLMProvider):
         }
 
         try:
-            with httpx.Client(timeout=self.config.timeout_seconds) as client:
+            with httpx.Client(timeout=self.config.timeout_seconds, follow_redirects=False) as client:
                 response = client.post(endpoint, headers=headers, json=payload)
+                self._verify_response_size(response)
                 response.raise_for_status()
                 data = response.json()
         except Exception as exc:
@@ -67,7 +68,20 @@ class AnthropicProvider(BaseLLMProvider):
                 action_desc="Anthropic parsing",
             )
 
-        return extract_and_parse_json(content)
+        parsed = extract_and_parse_json(content)
+
+        # Parse usage dictionary if present
+        usage = data.get("usage", {})
+        if usage and isinstance(usage, dict):
+            prompt_tokens = usage.get("input_tokens", 0)
+            completion_tokens = usage.get("output_tokens", 0)
+            parsed["_usage"] = TokenUsage(
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_tokens=prompt_tokens + completion_tokens,
+            )
+
+        return parsed
 
     def test_connection(self) -> TestProviderResponse:
         """
@@ -87,8 +101,9 @@ class AnthropicProvider(BaseLLMProvider):
 
         start_time = time.perf_counter()
         try:
-            with httpx.Client(timeout=min(self.config.timeout_seconds, 15.0)) as client:
+            with httpx.Client(timeout=min(self.config.timeout_seconds, 15.0), follow_redirects=False) as client:
                 response = client.post(endpoint, headers=headers, json=payload)
+                self._verify_response_size(response)
                 response.raise_for_status()
             latency = (time.perf_counter() - start_time) * 1000.0
             return TestProviderResponse(
@@ -110,3 +125,59 @@ class AnthropicProvider(BaseLLMProvider):
                     message=str(handled_exc),
                     latency_ms=round(latency, 1),
                 )
+
+    def list_models(self) -> List[DiscoveredModel]:
+        """
+        Query Anthropic /v1/models endpoint to retrieve available models.
+        Falls back to curated recommended presets if the endpoint returns 404 or is unavailable.
+        """
+        base = (self.config.base_url or self.DEFAULT_BASE_URL).rstrip("/")
+        if base.endswith("/messages"):
+            base = base[:-9]
+        endpoint = f"{base}/models"
+        headers = {
+            "x-api-key": self.config.api_key.strip(),
+            "anthropic-version": self.ANTHROPIC_VERSION,
+            "Content-Type": "application/json",
+        }
+
+        try:
+            with httpx.Client(timeout=min(self.config.timeout_seconds, 15.0), follow_redirects=False) as client:
+                response = client.get(endpoint, headers=headers)
+                self._verify_response_size(response)
+                if response.status_code == 200:
+                    data = response.json()
+                    models: List[DiscoveredModel] = []
+                    for m in data.get("data", []):
+                        if isinstance(m, dict) and "id" in m:
+                            models.append(
+                                DiscoveredModel(
+                                    id=m["id"],
+                                    display_name=m.get("display_name", m["id"]),
+                                    description="Anthropic Claude model",
+                                )
+                            )
+                    if models:
+                        return models
+        except Exception:
+            # Fall back to curated presets
+            pass
+
+        # Curated fallback
+        return [
+            DiscoveredModel(
+                id="claude-3-5-sonnet-20241022",
+                display_name="Claude 3.5 Sonnet (Latest)",
+                description="State-of-the-art coding and architecture reasoning (preset).",
+            ),
+            DiscoveredModel(
+                id="claude-3-5-haiku-20241022",
+                display_name="Claude 3.5 Haiku",
+                description="Rapid response times with high accuracy (preset).",
+            ),
+            DiscoveredModel(
+                id="claude-3-opus-20240229",
+                display_name="Claude 3 Opus",
+                description="Deep nuanced analysis of complex software systems (preset).",
+            ),
+        ]

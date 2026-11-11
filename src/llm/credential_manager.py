@@ -1,11 +1,19 @@
 """
 In-memory Credential Manager for BYOK Multi-Provider LLM Integration (Milestone 3.3).
 
-Ensures that user API keys are:
-1. Held strictly in volatile process memory.
-2. Never written to disk, SQLite, or Neo4j.
-3. Write-only from client perspective (returned only as masked strings like 'sk-...1234').
-4. Purged immediately on application restart or explicit user deletion.
+ARCHITECTURE & SECURITY CONTRACT:
+1. Local Single-User Design: The backend process stores at most ONE active LLM
+   provider configuration in volatile process memory at any given time.
+2. No Multi-User Credential Isolation: This design is strictly intended for local
+   workstation development. The backend server must NOT be hosted as a multi-tenant
+   public service.
+3. Volatile Storage Only: User API keys are never written to disk, SQLite, or Neo4j.
+4. Write-Only Masking: Keys are returned over API boundaries exclusively as masked
+   representations (e.g. 'sk-...1234' or 'AIz...6789').
+5. Atomic Configuration: Updates and resets are synchronized under an internal lock
+   to prevent concurrent requests from observing partial or corrupted state.
+6. Immediate Purge: Application shutdown or explicit user deletion immediately
+   wipes the key and configuration from memory.
 """
 
 from datetime import datetime, timezone
@@ -37,6 +45,7 @@ def mask_api_key(api_key: str) -> str:
 class CredentialManager:
     """
     Thread-safe, volatile credential manager for active LLM provider configuration.
+    Local single-user design: holds one active ProviderConfig in backend memory.
     """
 
     def __init__(self) -> None:
@@ -47,7 +56,7 @@ class CredentialManager:
 
     def set_config(self, config: ProviderConfig) -> None:
         """
-        Store active provider configuration in volatile process memory.
+        Atomically store active provider configuration in volatile process memory.
         """
         with self._lock:
             self._active_config = config
@@ -57,7 +66,7 @@ class CredentialManager:
     def get_config(self) -> Optional[ProviderConfig]:
         """
         Retrieve active provider configuration for internal LLM invocation.
-        Never exposed directly across API boundaries.
+        Never exposed directly across public API boundaries.
         """
         with self._lock:
             return self._active_config
@@ -82,6 +91,7 @@ class CredentialManager:
     def get_status(self) -> ProviderStatus:
         """
         Produce a safe, masked status report suitable for public API exposure.
+        Full keys are never returned.
         """
         with self._lock:
             if self._active_config is None:

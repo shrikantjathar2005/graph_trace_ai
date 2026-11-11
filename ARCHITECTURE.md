@@ -275,25 +275,29 @@ Unlike conventional code-search tools or basic RAG chatbots, GraphTrace AI treat
   - Implements a provider-independent LLM reasoning layer enabling users to configure their own API keys and choose their preferred language model (Milestone 3.3).
   - Enforces the Zero-Cost Policy (₹0): GraphTrace AI never pays for or bills users for external model inference; all API calls authenticate directly with the user's provided credentials.
   - Strict grounding constraint: The LLM receives strictly an `EvidenceBundle` retrieved via `EvidenceRetriever` and never accesses Neo4j or SourceStore directly.
-- **Supported Providers**:
-  - **OpenAI**: Chat Completions API (`gpt-4o`, `gpt-4o-mini`, `gpt-4-turbo`).
-  - **Google Gemini**: Generative Language API v1beta (`gemini-1.5-flash`, `gemini-1.5-pro`, `gemini-2.0-flash`).
-  - **Anthropic Claude**: Messages API (`claude-3-5-sonnet-20241022`, `claude-3-5-haiku-20241022`, `claude-3-opus-20240229`).
-  - **Generic OpenAI-Compatible Endpoints**: Custom endpoints (Groq, Together AI, Mistral, vLLM, LM Studio) with strict SSRF validation.
+- **Local Single-User Architecture**:
+  - Designed as a local, single-user developer tool running on `127.0.0.1:8000`.
+  - Credentials and configurations reside strictly in volatile process RAM of the running server instance. Multi-user tenancy or multi-user isolation is not claimed; the service is intended for local execution and should not be exposed directly to untrusted public networks without an authenticating reverse proxy.
+- **Supported Providers & Model Catalog**:
+  - **OpenAI**: Chat Completions API (`gpt-4o` recommended default, `gpt-4o-mini`, `o3-mini`, `gpt-4-turbo`), plus arbitrary valid OpenAI model IDs.
+  - **Google Gemini**: Generative Language API v1beta (`gemini-2.0-flash` recommended default, `gemini-1.5-flash`, `gemini-1.5-pro`), plus arbitrary Gemini model IDs.
+  - **Anthropic Claude**: Messages API (`claude-3-5-sonnet-20241022` recommended default, `claude-3-5-haiku-20241022`, `claude-3-opus-20240229`), plus arbitrary Claude model IDs.
+  - **Generic OpenAI-Compatible Endpoints**: Custom endpoints (Groq, Together AI, Mistral, vLLM, LM Studio) with strict SSRF validation and custom model identifiers.
 - **Architectural Components**:
-  - `CredentialManager` (`src/llm/credential_manager.py`): In-memory volatile credential store. API keys are held strictly in process memory and never written to disk, SQLite, or Neo4j. Provides write-only masking (e.g. `sk-...1234`) across all public APIs and logs.
-  - `SecuritySSRFValidator` (`src/llm/security.py`): Validates user-supplied base URLs to prevent Server-Side Request Forgery, blocking cloud metadata endpoints (`169.254.169.254`, `metadata.google.internal`), private subnets, and non-HTTP protocols, while allowing local loopback (`127.0.0.1`, `localhost`) for developers.
-  - `PromptBuilder` (`src/llm/prompt_builder.py`): Transforms `EvidenceBundle` into a bounded, injection-resistant prompt with strict system instructions and evidence delimiters. Mandates that every factual statement cite evidence item IDs.
-  - `BaseLLMProvider` & Provider Adapters (`src/llm/providers/`): Abstract interface and normalized adapters for OpenAI, Gemini, Claude, and OpenAI-Compatible endpoints, translating provider-specific error codes (401, 429, timeouts).
-  - `ResponseValidator` (`src/llm/response_validator.py`): Independently validates all cited evidence IDs against the bundle. Flags hallucinated citations, tags claims (`grounded`, `partially_grounded`, `flagged`, `unsupported`), and structures `GroundedResponse`.
-  - `LLMService` (`src/llm/llm_service.py`): High-level orchestrator coordinating credential configuration, connection tests, evidence retrieval, prompt generation, provider invocation, and citation validation.
+  - `CredentialManager` (`src/llm/credential_manager.py`): In-memory volatile credential store. API keys are held strictly in process memory and never written to disk, SQLite, browser storage, or Neo4j. Provides write-only masking (e.g. `sk-...1234`) across all public APIs and logs. Enforces atomic updates (invalid configuration attempts leave existing valid configuration intact) and rejects cross-provider key reuse when `KEEP_EXISTING` is passed for a different provider type.
+  - `SecuritySSRFValidator` (`src/llm/security.py`): Validates user-supplied base URLs to defend against Server-Side Request Forgery. External endpoints strictly require `https` (plain `http` only permitted for local loopback). Blocks cloud metadata endpoints (`169.254.169.254`, `metadata.google.internal`), RFC 1918 private subnets, IPv4-mapped IPv6 ranges (`::ffff:...`), internal domains (`.internal`, `.local`, `.corp`, `.onion`), and performs DNS resolution checks against private IPs to prevent DNS rebinding. Disables HTTP client redirects (`follow_redirects=False`) and enforces a 10 MB response size cap (`MAX_RESPONSE_BYTES`). Sanitizes error logs and responses (`sanitize_error_text`) to scrub credentials.
+  - `PromptBuilder` (`src/llm/prompt_builder.py`): Transforms `EvidenceBundle` into a bounded, injection-resistant prompt with strict system instructions and evidence delimiters. Supports user data privacy consent via `include_source_excerpts: bool`: when disabled by the developer, raw source code slices are omitted from prompts and replaced with a metadata-only privacy notice.
+  - `BaseLLMProvider` & Provider Adapters (`src/llm/providers/`): Abstract interface and normalized adapters for OpenAI, Gemini, Claude, and OpenAI-Compatible endpoints, translating provider-specific error codes (401, 429, 502, 504). Captures token usage metadata (`prompt_tokens`, `completion_tokens`, `total_tokens`) into a normalized `TokenUsage` object.
+  - `ResponseValidator` (`src/llm/response_validator.py`): Independently validates cited evidence IDs against the bundle. Enforces citation referential integrity (checking that every cited ID exists in the bundle) without manufacturing citations (if the model omits citations, claims are marked `UNSUPPORTED`). Clarifies epistemic semantics: grounding verifies citation existence, not semantic truth entailment.
+  - `LLMService` (`src/llm/llm_service.py`): High-level orchestrator coordinating credential configuration, dynamic model discovery (`list_provider_models`), connection tests, evidence retrieval, prompt generation, provider invocation, request latency tracking (`latency_ms`), and citation validation.
 - **REST API Routes (`/api/v1/llm`)**:
   - `GET /api/v1/llm/providers`: Catalog of supported providers and model presets.
   - `GET /api/v1/llm/providers/status`: Safe configuration status with masked key.
-  - `POST /api/v1/llm/providers/configure`: Set or update credentials in RAM.
+  - `GET /api/v1/llm/providers/models`: Dynamically query provider `/models` endpoint to list accessible model IDs.
+  - `POST /api/v1/llm/providers/configure`: Set or update credentials in RAM with atomic commit guarantees.
   - `DELETE /api/v1/llm/providers/configure`: Clear credentials from memory.
-  - `POST /api/v1/llm/providers/test`: Lightweight connectivity test.
-  - `POST /api/v1/llm/explain`: Evidence-grounded explanation generation with citation verification.
+  - `POST /api/v1/llm/providers/test`: Lightweight connectivity ping test.
+  - `POST /api/v1/llm/explain`: Evidence-grounded explanation generation with citation referential integrity verification and source excerpt privacy consent toggle.
 
 ### 2.13 Integration Layer (`src/integrations`)
 - Encapsulates third-party infrastructure:

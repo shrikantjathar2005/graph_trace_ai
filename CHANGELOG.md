@@ -9,6 +9,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-11-11
+
+### Security & Auditing
+- **Milestone 3.3 Post-Implementation Audit**:
+  - `src/llm/security.py`:
+    - Hardened SSRF validation for generic OpenAI-compatible base URLs:
+      - External non-loopback endpoints strictly require `https` (plain `http` permitted only for `127.0.0.1` and `localhost`).
+      - Blocked IPv4 private subnets (RFC 1918), link-local, multicast, and cloud metadata IPs (`169.254.169.254`, `metadata.google.internal`).
+      - Blocked IPv4-mapped IPv6 addresses (e.g. `::ffff:127.0.0.1`, `::ffff:169.254.169.254`, `::ffff:10.0.0.1`).
+      - Blocked internal domain patterns (`.internal`, `.local`, `.corp`, `.onion`).
+      - Added DNS pre-resolution checking all resolved IP addresses against private and metadata subnets to prevent DNS rebinding attacks.
+      - Added `sanitize_error_text()` helper redacting Bearer tokens, API keys, and sensitive authorization headers from exception strings and client error responses.
+  - `src/llm/credential_manager.py` & `src/llm/llm_service.py`:
+    - Enforced atomic configuration update guarantees: invalid configuration submissions never corrupt or wipe existing active credentials in RAM.
+    - Strictly rejected cross-provider key reuse: submitting `api_key: "KEEP_EXISTING"` when switching provider types raises `ValueError`.
+    - Explicitly documented local single-user design in code docstrings and architecture documents (no multi-tenant claims).
+  - `src/llm/base_provider.py` & `src/llm/providers/`:
+    - Enforced `follow_redirects=False` on `httpx.Client` to prevent open-redirect SSRF bypasses.
+    - Enforced 10 MB response payload size cap (`MAX_RESPONSE_BYTES`) to defend against memory exhaustion denial of service.
+    - Added `list_models()` method across `BaseLLMProvider`, `OpenAIProvider`, `GeminiProvider`, `AnthropicProvider`, and `OpenAICompatibleProvider` for dynamic model discovery.
+    - Standardized token usage extraction across all provider adapters into immutable `TokenUsage(prompt_tokens, completion_tokens, total_tokens)`.
+    - Supported configurable `max_tokens` (default 4096).
+  - `src/llm/response_validator.py`:
+    - Prohibited citation manufacturing: completely removed fallback that attached `bundle.items[0].id` when the LLM returned unstructured output or omitted claims. Unsubstantiated claims are now strictly flagged as `UNSUPPORTED` with zero cited IDs.
+    - Documented epistemic verification semantics: validator proves citation referential integrity (checking that cited IDs exist in the retrieved bundle) rather than semantic truth entailment.
+    - Populates `token_usage`, `latency_ms`, and `source_excerpts_transmitted` on `GroundedResponse`.
+  - `src/llm/prompt_builder.py`:
+    - Added user data privacy consent via `include_source_excerpts: bool = True`: when disabled, raw source code lines are omitted and replaced with a structural metadata-only privacy notice.
+  - `src/api/routes/llm.py`:
+    - Added `GET /api/v1/llm/providers/models` for dynamic model discovery.
+    - Sanitized all exception details returned to API clients using `sanitize_error_text()`.
+  - `public/`:
+    - `index.html` & `app.js`: Added manual model ID input toggle for all providers, dynamic model discovery button (`Discover 🔍`), data-sharing disclosure notice, source code transmission checkbox (`Transmit source code excerpts to LLM`), and token accounting / latency badges in explanation results.
+    - `api.js`: Added `getLLMDiscoveredModels()` method.
+  - `tests/unit/test_llm.py`:
+    - Added 9 targeted audit verification tests covering atomic configuration preservation, cross-provider key reuse rejection, absence of citation manufacturing, SSRF with IPv4-mapped IPv6, DNS rebinding prevention, 10 MB response limits, multi-provider token usage extraction, privacy source slice exclusion, secret sanitization, and dynamic model listing (suite expanded from 22 to 31 tests).
+    - Entire project test suite green with 363 passed tests across unit and live Neo4j integration suites.
+
 ## [0.14.0] - 2026-11-11
 
 ### Added

@@ -2,14 +2,51 @@
 
 ## Project Status
 
-Current Milestone: M3.3 — Bring Your Own API Key (BYOK) Multi-Provider LLM Integration  
-Status: Completed (354 tests collected, 354 passed, 0 skipped, 0 failures, 0 warnings)  
+Current Milestone: M3.3 — Bring Your Own API Key (BYOK) Multi-Provider LLM Integration (Audit Verified)  
+Status: Completed (363 tests collected, 363 passed, 0 skipped, 0 failures, 0 warnings)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 11 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 028 — Milestone 3.3 Post-Implementation Audit: Credential Isolation, SSRF Security, and Citation Integrity
+Date: 11 November 2026  
+Status: Completed  
+Objective:
+Perform a comprehensive security, correctness, and isolation audit of the completed Bring Your Own API Key (BYOK) Multi-Provider LLM Integration (Milestone 3.3).
+
+Audit & Remediation Summary:
+1. Provider Model Catalog:
+   - Modernized presets across OpenAI (`gpt-4o` recommended, `gpt-4o-mini`, `o3-mini`, `gpt-4-turbo`), Google Gemini (`gemini-2.0-flash` recommended default, `gemini-1.5-flash`, `gemini-1.5-pro`), Anthropic Claude (`claude-3-5-sonnet-20241022`, `claude-3-5-haiku-20241022`, `claude-3-opus-20240229`), and Generic OpenAI-compatible endpoints.
+   - Added support for manual custom model ID entry across all providers (with UI toggle between preset and custom ID).
+   - Added dynamic model discovery via `GET /api/v1/llm/providers/models` and adapter `list_models()` implementations.
+2. Credential Lifecycle & Secret Leakage Prevention:
+   - Enforced atomic configuration updates: invalid configuration attempts leave previously valid credentials intact in process RAM.
+   - Enforced cross-provider key isolation: submitting `api_key: "KEEP_EXISTING"` when switching provider types is strictly rejected to prevent cross-provider key reuse.
+   - Added `sanitize_error_text()` helper redacting Bearer tokens, API keys, and sensitive authorization headers from exception strings and client responses.
+   - Documented local single-user architecture in code and system documentation (no multi-tenant isolation claimed).
+3. SSRF & Custom Endpoint Security:
+   - External non-loopback endpoints strictly require `https` (plain `http` permitted only for loopback `127.0.0.1` and `localhost`).
+   - Blocked RFC 1918 private subnets, IPv4-mapped IPv6 ranges (`::ffff:...`), link-local, multicast, and cloud metadata IPs (`169.254.169.254`, `metadata.google.internal`).
+   - Blocked internal domains (`.internal`, `.local`, `.corp`, `.onion`).
+   - Implemented DNS pre-resolution verifying all resolved IPs against private ranges to prevent DNS rebinding attacks.
+   - Disabled client redirects (`follow_redirects=False`) to prevent open-redirect SSRF bypasses.
+   - Enforced 10 MB maximum response payload limit (`MAX_RESPONSE_BYTES`) to defend against memory exhaustion denial of service.
+4. Citation Integrity & Epistemic Semantics:
+   - Completely prohibited citation manufacturing in `ResponseValidator`: removed old fallback that attached `bundle.items[0].id` when LLM omitted claims. Unsubstantiated assertions are now strictly flagged as `UNSUPPORTED` with zero cited IDs.
+   - Documented epistemic verification semantics: validator proves citation referential integrity (checking that cited IDs exist in the retrieved bundle) rather than semantic truth entailment.
+5. Repository Data-Sharing Privacy & Usage Accounting:
+   - Added explicit UI privacy disclosures before external transmission.
+   - Added `include_source_excerpts: bool = True` option in `LLMExplainRequest`, `PromptBuilder`, and UI checkbox (`Transmit source code excerpts to LLM`), allowing developers to transmit structural graph metadata only without raw source code slices.
+   - Parsed and reported `token_usage` (`prompt_tokens`, `completion_tokens`, `total_tokens`) and request `latency_ms` across all provider adapters.
+6. Testing & Live Verification:
+   - Expanded unit test suite from 22 to 31 tests in `tests/unit/test_llm.py`, covering atomic configuration preservation, cross-provider key reuse rejection, absence of citation manufacturing, SSRF with IPv4-mapped IPv6, DNS rebinding prevention, 10 MB response limits, multi-provider token usage extraction, privacy source slice exclusion, secret sanitization, and dynamic model listing.
+   - Documented manual live smoke-test procedure for developer verification with live API keys.
+   - Verified 100% green test suite: **363 passed out of 363 tests** across all unit and live Neo4j integration tests.
+
+---
 
 ### Entry 027 — Milestone 3.3 Bring Your Own API Key (BYOK) Multi-Provider LLM Integration
 Date: 11 November 2026  

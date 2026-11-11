@@ -3031,6 +3031,13 @@ function renderEvidenceAIExplanationSection(bundle) {
               ${llmExplaining ? "Generating..." : "Generate Explanation ↗"}
             </button>
           </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:6px;gap:8px;">
+            <label style="font-size:11px;display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--ink);">
+              <input type="checkbox" id="evidence-ai-include-sources-check" checked>
+              <span>Transmit source code excerpts to LLM (uncheck for metadata-only mode)</span>
+            </label>
+            <span class="tiny-muted" style="font-size:10px;">⚠️ Sends evidence to ${esc(activeModel)} via HTTPS</span>
+          </div>
         </div>
       `}
 
@@ -3064,6 +3071,9 @@ function renderGroundedExplanationCard(explanation) {
   const groundedCount = explanation.grounded_claims_count || 0;
   const flaggedCount = explanation.flagged_claims_count || 0;
   const totalCitations = explanation.total_citations || 0;
+  const tokenUsage = explanation.token_usage;
+  const latency = explanation.latency_ms;
+  const codeIncluded = explanation.source_excerpts_transmitted;
 
   return `
     <div class="ai-explanation-panel">
@@ -3075,7 +3085,10 @@ function renderGroundedExplanationCard(explanation) {
         <div class="ai-meta-pills">
           <span class="pill" style="font-size:10px;background:rgba(16,185,129,0.1);color:#059669;">✓ ${groundedCount} Grounded</span>
           ${flaggedCount > 0 ? `<span class="pill" style="font-size:10px;background:rgba(239,68,68,0.1);color:#dc2626;">⚠ ${flaggedCount} Flagged</span>` : ""}
-          <span class="pill" style="font-size:10px;">${totalCitations} Total Citations</span>
+          <span class="pill" style="font-size:10px;">${totalCitations} Citations</span>
+          ${tokenUsage ? `<span class="pill" style="font-size:10px;">📊 ${tokenUsage.total_tokens} tok (${tokenUsage.prompt_tokens} in / ${tokenUsage.completion_tokens} out)</span>` : ""}
+          ${latency != null ? `<span class="pill" style="font-size:10px;">⚡ ${latency} ms</span>` : ""}
+          <span class="pill" style="font-size:10px;">${codeIncluded ? "Code Excerpts" : "Metadata-Only"}</span>
           <span class="tiny-muted" style="font-family:var(--mono-font);font-size:9px;">Bundle: ${esc(explanation.retrieval_request_id ? explanation.retrieval_request_id.slice(0, 10) : "")}…</span>
         </div>
       </div>
@@ -3120,6 +3133,10 @@ function renderGroundedExplanationCard(explanation) {
           <strong>Limitations & Missing Evidence:</strong> ${esc(explanation.unsupported_notes)}
         </div>
       ` : ""}
+
+      <div style="font-size:9px;color:var(--muted);margin-top:8px;line-height:1.4;">
+        ℹ️ <i>Verification semantics: Grounding status proves citation referential integrity (cited IDs exist in the retrieved evidence bundle) rather than semantic truth entailment.</i>
+      </div>
     </div>
   `;
 }
@@ -3509,6 +3526,9 @@ async function generateEvidenceAI(question) {
     return;
   }
   const targetId = evidenceTargetId || selected;
+  const includeSourcesCheck = $("#evidence-ai-include-sources-check");
+  const includeSources = includeSourcesCheck ? includeSourcesCheck.checked : true;
+
   llmExplaining = true;
   llmExplanationError = null;
   render("evidence");
@@ -3521,6 +3541,7 @@ async function generateEvidenceAI(question) {
       max_depth: evidenceDepth,
       max_evidence_items: evidenceMaxItems,
       include_heuristic: evidenceIncludeHeuristic,
+      include_source_excerpts: includeSources,
     });
     llmExplanation = resp;
     notify(`Grounded explanation generated using ${resp.model_used}`);
@@ -3625,6 +3646,8 @@ function populateAISettingsForm() {
   updateProviderModelsDropdown();
 }
 
+let manualModelMode = false;
+
 function updateProviderModelsDropdown() {
   const providerSelect = $("#llm-provider-select");
   const modelSelect = $("#llm-model-select");
@@ -3632,6 +3655,7 @@ function updateProviderModelsDropdown() {
   const baseUrlGroup = $("#llm-base-url-group");
   const baseUrlHint = $("#llm-base-url-hint");
   const docsLink = $("#llm-docs-link");
+  const modeToggleBtn = $("#llm-model-mode-toggle");
   if (!providerSelect || !modelSelect) return;
 
   const currentProvider = providerSelect.value;
@@ -3641,26 +3665,39 @@ function updateProviderModelsDropdown() {
     docsLink.href = (catalogItem && catalogItem.docs_url) || "https://platform.openai.com/api-keys";
   }
 
-  if (currentProvider === "openai_compatible") {
+  const isGeneric = currentProvider === "openai_compatible";
+
+  if (isGeneric) {
     if (baseUrlGroup) baseUrlGroup.style.display = "block";
     if (baseUrlHint) baseUrlHint.textContent = "(Required: e.g. http://127.0.0.1:8000/v1)";
     if (customModelInput) customModelInput.style.display = "block";
     modelSelect.style.display = "none";
+    if (modeToggleBtn) modeToggleBtn.style.display = "none";
     if (llmConfig && llmConfig.provider_type === "openai_compatible" && llmConfig.model) {
       if (customModelInput) customModelInput.value = llmConfig.model;
     }
   } else {
-    if (customModelInput) customModelInput.style.display = "none";
-    modelSelect.style.display = "block";
+    if (modeToggleBtn) modeToggleBtn.style.display = "inline-block";
     if (baseUrlGroup) baseUrlGroup.style.display = "block";
     if (baseUrlHint) baseUrlHint.textContent = "(Optional override endpoint)";
-    const models = (catalogItem && catalogItem.default_models) || [];
-    modelSelect.innerHTML = models.map(m =>
-      `<option value="${esc(m.id)}" ${m.is_default ? "selected" : ""}>${esc(m.name)} — ${esc(m.description)}</option>`
-    ).join("");
 
-    if (llmConfig && llmConfig.provider_type === currentProvider && llmConfig.model) {
-      modelSelect.value = llmConfig.model;
+    if (manualModelMode) {
+      if (customModelInput) customModelInput.style.display = "block";
+      modelSelect.style.display = "none";
+      if (modeToggleBtn) modeToggleBtn.textContent = "Presets 📋";
+    } else {
+      if (customModelInput) customModelInput.style.display = "none";
+      modelSelect.style.display = "block";
+      if (modeToggleBtn) modeToggleBtn.textContent = "Custom ID ✏️";
+
+      const models = (catalogItem && catalogItem.default_models) || [];
+      modelSelect.innerHTML = models.map(m =>
+        `<option value="${esc(m.id)}" ${m.is_default ? "selected" : ""}>${esc(m.name)} — ${esc(m.description)}</option>`
+      ).join("");
+
+      if (llmConfig && llmConfig.provider_type === currentProvider && llmConfig.model) {
+        modelSelect.value = llmConfig.model;
+      }
     }
   }
 }
@@ -3671,13 +3708,78 @@ function wireAISettings() {
 
   const providerSelect = $("#llm-provider-select");
   if (providerSelect) {
-    providerSelect.addEventListener("change", () => updateProviderModelsDropdown());
+    providerSelect.addEventListener("change", () => {
+      manualModelMode = false;
+      updateProviderModelsDropdown();
+    });
+  }
+
+  const modeToggleBtn = $("#llm-model-mode-toggle");
+  if (modeToggleBtn) {
+    modeToggleBtn.addEventListener("click", () => {
+      manualModelMode = !manualModelMode;
+      updateProviderModelsDropdown();
+    });
+  }
+
+  const discoverBtn = $("#llm-model-discover-btn");
+  const statusMsg = $("#llm-settings-status-msg");
+  if (discoverBtn) {
+    discoverBtn.addEventListener("click", async () => {
+      const provider = $("#llm-provider-select").value;
+      const baseUrl = $("#llm-base-url-input").value.trim() || undefined;
+
+      if (statusMsg) {
+        statusMsg.hidden = false;
+        statusMsg.textContent = "Discovering accessible models from provider...";
+        statusMsg.style.color = "var(--muted)";
+      }
+
+      try {
+        const models = await window.GraphTraceAPI.getLLMDiscoveredModels(provider, baseUrl);
+        if (models && models.length > 0) {
+          manualModelMode = false;
+          const modelSelect = $("#llm-model-select");
+          const customModelInput = $("#llm-custom-model-input");
+          if (customModelInput) customModelInput.style.display = "none";
+          if (modelSelect) {
+            modelSelect.style.display = "block";
+            modelSelect.innerHTML = models.map(m =>
+              `<option value="${esc(m.id)}">${esc(m.display_name || m.id)} [${esc(m.id)}]</option>`
+            ).join("");
+          }
+          if (statusMsg) {
+            statusMsg.textContent = `✓ Discovered ${models.length} accessible models from provider.`;
+            statusMsg.style.color = "#059669";
+          }
+        } else {
+          if (statusMsg) {
+            statusMsg.textContent = "No models returned by discovery endpoint. You can enter model ID manually.";
+            statusMsg.style.color = "var(--muted)";
+          }
+        }
+      } catch (err) {
+        if (statusMsg) {
+          statusMsg.textContent = `⚠️ Model discovery failed: ${(err.payload && err.payload.detail) || err.message}`;
+          statusMsg.style.color = "#dc2626";
+        }
+      }
+    });
   }
 
   const testBtn = $("#llm-test-btn");
   const saveBtn = $("#llm-save-btn");
   const clearBtn = $("#llm-clear-btn");
-  const statusMsg = $("#llm-settings-status-msg");
+
+  function getEffectiveModel() {
+    const provider = $("#llm-provider-select").value;
+    const customModel = $("#llm-custom-model-input");
+    const modelSelect = $("#llm-model-select");
+    if (provider === "openai_compatible" || manualModelMode) {
+      return customModel ? customModel.value.trim() : "";
+    }
+    return modelSelect ? modelSelect.value : "";
+  }
 
   if (clearBtn) {
     clearBtn.addEventListener("click", async () => {
@@ -3698,13 +3800,14 @@ function wireAISettings() {
   if (testBtn) {
     testBtn.addEventListener("click", async () => {
       const provider = $("#llm-provider-select").value;
-      const customModel = $("#llm-custom-model-input");
-      const modelSelect = $("#llm-model-select");
-      const model = (provider === "openai_compatible" && customModel && customModel.value.trim())
-        ? customModel.value.trim()
-        : modelSelect.value;
+      const model = getEffectiveModel();
       const baseUrl = $("#llm-base-url-input").value.trim() || undefined;
       const apiKey = $("#llm-api-key-input").value.trim();
+
+      if (!model) {
+        notify("Please select or enter a model identifier.");
+        return;
+      }
 
       if (statusMsg) {
         statusMsg.hidden = false;
@@ -3738,14 +3841,56 @@ function wireAISettings() {
   if (saveBtn) {
     saveBtn.addEventListener("click", async () => {
       const provider = $("#llm-provider-select").value;
-      const customModel = $("#llm-custom-model-input");
-      const modelSelect = $("#llm-model-select");
-      const model = (provider === "openai_compatible" && customModel && customModel.value.trim())
-        ? customModel.value.trim()
-        : modelSelect.value;
+      const model = getEffectiveModel();
       const baseUrl = $("#llm-base-url-input").value.trim() || undefined;
       const rawApiKey = $("#llm-api-key-input").value.trim();
       const timeout = parseFloat($("#llm-timeout-input").value) || 30.0;
+
+      if (!model) {
+        notify("Please select or enter a model identifier.");
+        return;
+      }
+
+      if (!rawApiKey && (!llmConfig || !llmConfig.is_configured)) {
+        notify("Please enter an API key.");
+        return;
+      }
+
+      if (provider === "openai_compatible" && !baseUrl) {
+        notify("Generic OpenAI-compatible provider requires a Base URL.");
+        return;
+      }
+
+      try {
+        saveBtn.disabled = true;
+        saveBtn.textContent = "Saving...";
+        const payload = {
+          provider_type: provider,
+          api_key: rawApiKey || "KEEP_EXISTING",
+          model,
+          base_url: baseUrl,
+          timeout_seconds: timeout,
+        };
+        llmConfig = await window.GraphTraceAPI.configureLLMProvider(payload);
+        updateTopbarAIStatus();
+        populateAISettingsForm();
+        notify(`Configured ${llmConfig.provider_type} (${llmConfig.model}) successfully in RAM.`);
+        const d = $("#ai-settings-dialog");
+        if (d) d.close();
+        if (view === "evidence") render("evidence");
+      } catch (err) {
+        notify("Configuration error: " + ((err.payload && err.payload.detail) || err.message));
+        if (statusMsg) {
+          statusMsg.hidden = false;
+          statusMsg.textContent = `⚠️ ${(err.payload && err.payload.detail) || err.message}`;
+          statusMsg.style.color = "#dc2626";
+        }
+      } finally {
+        saveBtn.disabled = false;
+        saveBtn.textContent = "Save Configuration →";
+      }
+    });
+  }
 
       if (!rawApiKey && (!llmConfig || !llmConfig.is_configured)) {
         notify("Please enter an API key.");

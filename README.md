@@ -50,7 +50,7 @@ pip install -r requirements.txt
 # Configure database credentials (or copy .env.example to .env)
 export NEO4J_PASSWORD="your_password"
 
-# Run automated tests (354 tests across unit and live Neo4j integration)
+# Run automated tests (363 tests across unit and live Neo4j integration)
 pytest -v
 
 # Launch the integrated application
@@ -62,13 +62,21 @@ Open `http://127.0.0.1:8000/` in your browser:
 
 ### 3. Bring Your Own API Key (BYOK) Multi-Provider LLM Integration (Milestone 3.3)
 GraphTrace AI supports user-configured API keys across four major provider categories:
-1. **OpenAI**: `gpt-4o`, `gpt-4o-mini`, `gpt-4-turbo`
-2. **Google Gemini**: `gemini-1.5-flash`, `gemini-1.5-pro`, `gemini-2.0-flash`
-3. **Anthropic Claude**: `claude-3-5-sonnet-20241022`, `claude-3-5-haiku-20241022`, `claude-3-opus-20240229`
-4. **Generic OpenAI-Compatible Endpoints**: Custom base URLs (Groq, Together AI, Mistral, local vLLM/LM Studio) with SSRF protection.
+1. **OpenAI**: `gpt-4o` (recommended default), `gpt-4o-mini`, `o3-mini`, `gpt-4-turbo`, plus manual custom model ID entry.
+2. **Google Gemini**: `gemini-2.0-flash` (recommended default), `gemini-1.5-flash`, `gemini-1.5-pro`, plus manual custom model ID entry.
+3. **Anthropic Claude**: `claude-3-5-sonnet-20241022` (recommended default), `claude-3-5-haiku-20241022`, `claude-3-opus-20240229`, plus manual custom model ID entry.
+4. **Generic OpenAI-Compatible Endpoints**: Custom base URLs (Groq, Together AI, Mistral, local vLLM/LM Studio) with strict SSRF defense.
 
-* **Zero-Cost Policy & Privacy**: GraphTrace AI never bills you for inference. All API keys are held strictly in volatile backend process RAM (`CredentialManager`) with write-only masking (e.g. `sk-...1234`). Keys are never saved to disk, Neo4j, or logged.
-* **Citation Verification**: Every generated factual statement is independently cross-checked against the retrieved `EvidenceBundle`. Claims are categorized as `grounded`, `partially_grounded`, `flagged`, or `unsupported`, and citation pills (`#ev-1`) allow one-click jumping to the exact evidence item card.
+* **Local Single-User Architecture & Process-RAM-Only Credential Isolation**: GraphTrace AI runs as a local single-user developer tool. API keys are held exclusively in volatile process memory (`CredentialManager`) with write-only masking (e.g. `sk-...1234`). Keys are never saved to disk, Neo4j, or browser storage, and error messages are sanitized to scrub secrets. Invalid configuration updates leave previous valid configurations intact.
+* **SSRF & Network Defense**: Generic endpoints enforce strict validation: external endpoints strictly require `https` (plain `http` only permitted for local loopback), RFC 1918 / reserved / multicast / cloud metadata addresses (including IPv4-mapped IPv6) are blocked, hostnames resolving to private IPs are rejected via DNS pre-checks, redirects are disabled (`follow_redirects=False`), and responses are capped at 10 MB.
+* **Citation Referential Integrity**: Every claim produced by the LLM is verified against the authoritative `EvidenceBundle`. Claims are categorized as `grounded`, `partially_grounded`, `flagged`, or `unsupported`. The system strictly prohibits citation manufacturing (ungrounded claims are tagged unsupported). Grounding proves referential integrity against retrieved facts rather than natural-language semantic entailment.
+* **Repository Data-Sharing Privacy**: Developers have explicit control over transmitting raw source code excerpts to external third-party models via the `include_source_excerpts` toggle (metadata-only mode excludes raw source lines).
+* **Usage Accounting**: Token usage (`prompt_tokens`, `completion_tokens`, `total_tokens`) and request latency (`latency_ms`) are parsed and displayed for every explanation.
+* **Manual Live Smoke-Test Procedure**:
+  1. Open AI Settings dialog in UI or call `POST /api/v1/llm/providers/configure` with your API key.
+  2. Click "Test Connection" to perform a lightweight ping verifying key validity and model access.
+  3. Optionally click "Discover 🔍" to query `/api/v1/llm/providers/models` for available provider models.
+  4. In Evidence Explorer, select an entity and click "Generate Explanation ↗" to verify grounded explanation synthesis with citation pills.
 
 
 ---

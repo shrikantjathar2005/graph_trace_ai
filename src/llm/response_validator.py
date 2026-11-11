@@ -1,9 +1,14 @@
 """
 Response Validator for BYOK Multi-Provider LLM Integration (Milestone 3.3).
 
-Verifies citation integrity of LLM outputs against the authoritative EvidenceBundle.
-Detects hallucinated citations, flags unsubstantiated assertions, and normalizes
+Verifies citation referential integrity of LLM outputs against the authoritative EvidenceBundle.
+Detects hallucinated citation keys, flags unsubstantiated assertions, and normalizes
 the structured GroundedResponse.
+
+Epistemic Disclaimer:
+This validator enforces strict referential integrity (ensuring every cited evidence ID
+actually exists within the provided EvidenceBundle). It does NOT verify semantic entailment
+or truthfulness of natural language statements.
 """
 
 from typing import Any, Dict, List, Optional, Set
@@ -14,12 +19,13 @@ from src.llm.models import (
     GroundedResponse,
     GroundingStatus,
     ProviderType,
+    TokenUsage,
 )
 
 
 class ResponseValidator:
     """
-    Independent validator verifying factual grounding and citation validity.
+    Independent validator verifying factual grounding and citation referential integrity.
     """
 
     @staticmethod
@@ -29,6 +35,9 @@ class ResponseValidator:
         provider_type: ProviderType,
         model_name: str,
         user_question: Optional[str] = None,
+        token_usage: Optional[TokenUsage] = None,
+        latency_ms: Optional[float] = None,
+        source_excerpts_transmitted: bool = True,
     ) -> GroundedResponse:
         """
         Validate cited evidence IDs against the bundle and assemble an immutable GroundedResponse.
@@ -39,6 +48,9 @@ class ResponseValidator:
             provider_type: The ProviderType used.
             model_name: The specific model ID used.
             user_question: Optional user query that was answered.
+            token_usage: Optional token accounting metadata.
+            latency_ms: Optional round-trip request latency.
+            source_excerpts_transmitted: Whether raw code excerpts were included in prompt.
 
         Returns:
             GroundedResponse with verified claims and citation statistics.
@@ -55,12 +67,12 @@ class ResponseValidator:
 
         raw_claims = raw_output.get("claims")
         if not isinstance(raw_claims, list):
-            first_id = getattr(bundle.items[0], "id", getattr(bundle.items[0], "evidence_id", "")) if bundle.items else None
-            # If model omitted claims or returned a flat dict, wrap summary as single unvalidated claim
+            # Model omitted claims array or returned unstructured text; do NOT manufacture citations!
+            # The claim is recorded with empty citations and flagged as UNSUPPORTED.
             raw_claims = [
                 {
                     "claim_text": summary,
-                    "cited_evidence_ids": [first_id] if first_id else [],
+                    "cited_evidence_ids": [],
                 }
             ]
 
@@ -137,4 +149,7 @@ class ResponseValidator:
             total_citations=total_citations,
             grounded_claims_count=grounded_count,
             flagged_claims_count=flagged_count,
+            token_usage=token_usage,
+            latency_ms=latency_ms,
+            source_excerpts_transmitted=source_excerpts_transmitted,
         )

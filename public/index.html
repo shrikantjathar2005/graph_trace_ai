@@ -257,12 +257,18 @@
 
   <div style="display: flex; gap: 8px; margin-bottom: 8px;">
     <div style="flex: 2;">
-      <label for="llm-model-select" style="font-size: 11px; font-weight: 600;">Model Preset</label>
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px;">
+        <label for="llm-model-select" style="font-size: 11px; font-weight: 600;">Model Selection</label>
+        <div style="display: flex; gap: 4px;">
+          <button type="button" class="button button-glass button-small" id="llm-model-mode-toggle" style="font-size: 9px; padding: 2px 6px;" title="Switch between preset dropdown and manual model ID input">Custom ID ✏️</button>
+          <button type="button" class="button button-glass button-small" id="llm-model-discover-btn" style="font-size: 9px; padding: 2px 6px;" title="Dynamically discover available models from provider">Discover 🔍</button>
+        </div>
+      </div>
       <select id="llm-model-select" style="width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-soft); color: var(--ink); font-size: 11px;">
         <option value="gpt-4o">GPT-4o (Recommended)</option>
         <option value="gpt-4o-mini">GPT-4o mini</option>
       </select>
-      <input type="text" id="llm-custom-model-input" placeholder="Enter custom model identifier" style="display: none; width: 100%; margin-top: 4px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-soft); color: var(--ink); font-size: 11px;">
+      <input type="text" id="llm-custom-model-input" placeholder="Enter manual model identifier (e.g. gpt-4o, claude-3-5-sonnet-20241022)" style="display: none; width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-soft); color: var(--ink); font-size: 11px; font-family: var(--mono-font);">
     </div>
     <div style="flex: 1;">
       <label for="llm-timeout-input" style="font-size: 11px; font-weight: 600;">Timeout (s)</label>
@@ -275,8 +281,12 @@
     <input type="password" id="llm-api-key-input" placeholder="Paste your API key here (leave empty to keep active key)" autocomplete="off" style="width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-soft); color: var(--ink); font-size: 11px; font-family: var(--mono-font);">
   </div>
 
+  <div style="background: rgba(59, 130, 246, 0.06); border: 1px solid rgba(59, 130, 246, 0.2); border-radius: 8px; padding: 8px 10px; font-size: 10px; color: var(--ink); margin-bottom: 10px; line-height: 1.4;">
+    ⚠️ <b>Data Sharing & Privacy Notice:</b> Generating explanations sends retrieved code entity metadata and source slices directly to your selected third-party provider over HTTPS. GraphTrace AI runs locally on your machine and never stores API keys or code on external central servers.
+  </div>
+
   <div style="font-size: 10px; color: var(--muted); margin-bottom: 12px; line-height: 1.4;">
-    🔒 <b>Security & Privacy Guarantee:</b> Your API key stays in local RAM only. It is never logged, never stored in Neo4j, never written to disk, and never sent anywhere except directly to your chosen provider.
+    🔒 <b>Security & RAM Isolation:</b> Your API key stays in local RAM only. It is never logged, never stored in Neo4j, never written to disk, and never sent anywhere except directly to your chosen provider.
   </div>
 
   <div class="upload-status" id="llm-settings-status-msg" hidden></div>

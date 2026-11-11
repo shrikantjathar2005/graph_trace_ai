@@ -41,6 +41,7 @@ class PromptBuilder:
     def build_prompt(
         bundle: EvidenceBundle,
         user_question: Optional[str] = None,
+        include_source_excerpts: bool = True,
     ) -> Tuple[str, str]:
         """
         Assemble the system prompt and structured user prompt from an EvidenceBundle.
@@ -48,6 +49,8 @@ class PromptBuilder:
         Args:
             bundle: The authoritative EvidenceBundle retrieved deterministically.
             user_question: Optional developer inquiry to focus the explanation.
+            include_source_excerpts: Whether to include raw source code excerpts. When False,
+                                    only graph relationships and metadata are included.
 
         Returns:
             Tuple of (user_prompt, system_prompt).
@@ -76,15 +79,21 @@ class PromptBuilder:
 
         evidence_section = "\n".join(evidence_lines) if evidence_lines else "No specific evidence items retrieved."
 
-        # Build source excerpts section
-        excerpt_lines = []
-        for exc in bundle.source_excerpts:
-            eid = getattr(exc, "entity_id", getattr(exc, "symbol_key", "source"))
-            excerpt_lines.append(
-                f"--- Excerpt for {eid} ({exc.file_path}:{exc.start_line}-{exc.end_line}) ---\n"
-                f"{exc.content}\n"
+        # Build source excerpts section respecting user data privacy consent
+        if not include_source_excerpts:
+            excerpts_section = (
+                "[Source code excerpts excluded by developer privacy setting. "
+                "Base your reasoning solely on graph metadata and evidence relationships above.]"
             )
-        excerpts_section = "\n".join(excerpt_lines) if excerpt_lines else "No source excerpts available."
+        else:
+            excerpt_lines = []
+            for exc in bundle.source_excerpts:
+                eid = getattr(exc, "entity_id", getattr(exc, "symbol_key", "source"))
+                excerpt_lines.append(
+                    f"--- Excerpt for {eid} ({exc.file_path}:{exc.start_line}-{exc.end_line}) ---\n"
+                    f"{exc.content}\n"
+                )
+            excerpts_section = "\n".join(excerpt_lines) if excerpt_lines else "No source excerpts available."
 
         # Build user question section
         query_instruction = (
@@ -110,7 +119,7 @@ class PromptBuilder:
 {evidence_section}
 </evidence_items>
 
-<source_code_excerpts>
+<source_code_excerpts included="{str(include_source_excerpts).lower()}">
 {excerpts_section}
 </source_code_excerpts>
 

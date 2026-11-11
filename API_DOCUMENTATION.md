@@ -1447,9 +1447,20 @@ Enables users to connect their own LLM providers (OpenAI, Google Gemini, Anthrop
 * **Summary**: Returns active provider configuration status. API keys are strictly write-only and returned only as masked previews (`sk-...1234`).
 * **Status Codes**: `200 OK`
 
-### 8.3 Configure Provider Credentials
+### 8.3 Discover Available Models from Provider
+* **Method & Endpoint**: `GET /api/v1/llm/providers/models`
+* **Summary**: Queries the provider's `/models` endpoint to dynamically list accessible model IDs.
+* **Query Parameters**:
+  - `provider_type` (string, optional): Provider identifier (defaults to active configured provider).
+  - `base_url` (string, optional): Base URL for generic OpenAI-compatible providers.
+* **Status Codes**:
+  - `200 OK`: List of discovered models (`[{"id": "gpt-4o", "display_name": "GPT-4o", "description": "..."}]`).
+  - `400 Bad Request`: Provider not configured or invalid parameters.
+  - `502 Bad Gateway`: Upstream provider returned an error.
+
+### 8.4 Configure Provider Credentials
 * **Method & Endpoint**: `POST /api/v1/llm/providers/configure`
-* **Summary**: Stores provider type, API key, model, and optional base URL in volatile process memory only. Never written to disk or Neo4j.
+* **Summary**: Stores provider type, API key, model, and optional base URL in volatile process memory only. Never written to disk or Neo4j. Enforces atomic updates (invalid input preserves existing valid configuration) and rejects cross-provider key reuse when `KEEP_EXISTING` is used.
 * **Request Body**:
 ```json
 {
@@ -1462,23 +1473,23 @@ Enables users to connect their own LLM providers (OpenAI, Google Gemini, Anthrop
 ```
 * **Status Codes**:
   - `200 OK`: Provider successfully configured in RAM.
-  - `400 Bad Request`: Disallowed SSRF URL, missing base URL for generic provider, or invalid parameter.
+  - `400 Bad Request`: Disallowed SSRF URL, missing base URL for generic provider, cross-provider key reuse attempt, or invalid parameter.
 
-### 8.4 Clear Provider Credentials
+### 8.5 Clear Provider Credentials
 * **Method & Endpoint**: `DELETE /api/v1/llm/providers/configure`
 * **Summary**: Purges active provider credentials and resets memory state.
 * **Status Codes**: `200 OK`
 
-### 8.5 Test Provider Connectivity
+### 8.6 Test Provider Connectivity
 * **Method & Endpoint**: `POST /api/v1/llm/providers/test`
 * **Summary**: Sends a lightweight ping request using active or supplied credentials. Note: This executes an external API request on the user's account.
 * **Status Codes**:
   - `200 OK`: Test result with latency in ms.
   - `400 Bad Request`: Provider not configured or invalid test parameters.
 
-### 8.6 Generate Grounded Entity Explanation
+### 8.7 Generate Grounded Entity Explanation
 * **Method & Endpoint**: `POST /api/v1/llm/explain`
-* **Summary**: Retrieves the deterministic `EvidenceBundle` for the target entity, builds a bounded prompt, queries the configured LLM, and verifies that all cited evidence IDs exist in the bundle.
+* **Summary**: Retrieves the deterministic `EvidenceBundle` for the target entity, builds a bounded prompt, queries the configured LLM, and verifies citation referential integrity (ensuring cited IDs exist in the bundle without manufacturing fallback citations).
 * **Request Body**:
 ```json
 {
@@ -1487,7 +1498,9 @@ Enables users to connect their own LLM providers (OpenAI, Google Gemini, Anthrop
   "question": "How does this function authenticate requests and what tests verify it?",
   "max_depth": 3,
   "max_evidence_items": 60,
-  "include_heuristic": false
+  "include_heuristic": false,
+  "include_source_excerpts": true,
+  "max_output_tokens": 4096
 }
 ```
 * **Response Schema**:
@@ -1519,6 +1532,13 @@ Enables users to connect their own LLM providers (OpenAI, Google Gemini, Anthrop
   "total_citations": 2,
   "grounded_claims_count": 2,
   "flagged_claims_count": 0,
+  "token_usage": {
+    "prompt_tokens": 420,
+    "completion_tokens": 115,
+    "total_tokens": 535
+  },
+  "latency_ms": 1120.4,
+  "source_excerpts_transmitted": true,
   "created_at": "2026-11-10T15:00:00Z"
 }
 ```

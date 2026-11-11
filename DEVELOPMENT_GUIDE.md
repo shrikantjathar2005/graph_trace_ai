@@ -639,21 +639,32 @@ curl -X POST http://127.0.0.1:8000/api/v1/evidence/retrieve \
 
 GraphTrace AI allows developers to connect their own API keys and select their preferred language model provider. The LLM functions strictly as an explanation layer over deterministic `EvidenceBundle` instances.
 
-### 15.1 Supported Providers
-* **OpenAI**: `gpt-4o`, `gpt-4o-mini`, `gpt-4-turbo`
-* **Google Gemini**: `gemini-1.5-flash`, `gemini-1.5-pro`, `gemini-2.0-flash`
-* **Anthropic Claude**: `claude-3-5-sonnet-20241022`, `claude-3-5-haiku-20241022`, `claude-3-opus-20240229`
-* **Generic OpenAI-Compatible Endpoints**: Custom base URLs (Groq, Together AI, Mistral, local vLLM/LM Studio) with SSRF protection.
+### 15.1 Supported Providers & Model Presets
+* **OpenAI**: `gpt-4o` (recommended default), `gpt-4o-mini`, `o3-mini`, `gpt-4-turbo`, plus arbitrary custom model IDs entered manually.
+* **Google Gemini**: `gemini-2.0-flash` (recommended default), `gemini-1.5-flash`, `gemini-1.5-pro`, plus arbitrary custom model IDs entered manually.
+* **Anthropic Claude**: `claude-3-5-sonnet-20241022` (recommended default), `claude-3-5-haiku-20241022`, `claude-3-opus-20240229`, plus arbitrary custom model IDs entered manually.
+* **Generic OpenAI-Compatible Endpoints**: Custom base URLs (Groq, Together AI, Mistral, local vLLM/LM Studio) with strict SSRF defense. Custom model identifiers are fully supported.
+* **Dynamic Model Discovery**: Providers supporting model listing can be queried dynamically via `GET /api/v1/llm/providers/models` or the "Discover 🔍" UI button.
 
-### 15.2 Credential Security & In-Memory Isolation
-* **Zero Persistence**: API keys are stored in volatile process memory (`CredentialManager`) only. They are never written to disk, SQLite, or Neo4j, and never logged.
+### 15.2 Credential Security, Isolation & Single-User Semantics
+* **Single-User Architecture**: GraphTrace AI is designed as a local single-user developer tool running on `127.0.0.1`. It does not claim multi-tenant isolation.
+* **Zero Persistence**: API keys are stored in volatile process memory (`CredentialManager`) only. They are never written to disk, SQLite, browser storage, or Neo4j, and are never logged.
 * **Write-Only Masking**: All status endpoints and UI displays return masked representations (e.g. `sk-...1234`).
+* **Atomic Configuration & Key Isolation**: Invalid configuration updates leave previous valid configurations intact. Submitting `api_key: "KEEP_EXISTING"` when switching provider types is strictly rejected to prevent cross-provider key reuse.
 * **Purge on Restart or Request**: Application restart or `DELETE /api/v1/llm/providers/configure` clears keys immediately.
-* **SSRF Protection**: Custom base URLs are validated to prevent Server-Side Request Forgery against cloud metadata (`169.254.169.254`, `metadata.google.internal`) and private subnets.
+* **Secret Sanitization**: All error strings and exception messages are scrubbed through `sanitize_error_text()` to redact API keys and bearer tokens.
+* **SSRF Protection**: Custom base URLs are validated to prevent Server-Side Request Forgery:
+  - External non-loopback endpoints strictly require `https` (plain `http` is permitted only for loopback `127.0.0.1` and `localhost`).
+  - RFC 1918 private subnets, IPv4-mapped IPv6 addresses (`::ffff:...`), link-local, multicast, and cloud metadata (`169.254.169.254`, `metadata.google.internal`) are rejected.
+  - DNS resolution pre-checks verify that hostnames resolving to private IPs are blocked (DNS rebinding prevention).
+  - HTTP client redirects are disabled (`follow_redirects=False`) to avoid open-redirect bypasses.
+  - Upstream response bodies are capped at 10 MB (`MAX_RESPONSE_BYTES`) to prevent memory exhaustion attacks.
 
 ### 15.3 Citation Verification & Epistemic Grounding
 * Every generated response includes a structured array of claims with `cited_evidence_ids`.
 * `ResponseValidator` independently validates all citations against the retrieved bundle.
+* **Strict Prohibition of Citation Manufacturing**: If an LLM omits claims or citations, the system never invents or attaches a fallback evidence ID; ungrounded assertions are flagged as `unsupported` with zero citations.
+* **Epistemic Semantics**: The validator verifies citation referential integrity (checking that every cited ID is an authentic item in the retrieved bundle). It does not verify natural-language semantic entailment or propositional truth.
 * Claims are categorized into:
   - `grounded`: All cited evidence IDs exist in the bundle.
   - `partially_grounded`: Some citations exist, but unrecognized IDs were cited.
@@ -661,28 +672,44 @@ GraphTrace AI allows developers to connect their own API keys and select their p
   - `unsupported`: No citations provided by model for the claim.
 * Interactive citation navigation: Clicking `#ev-1` in the UI scrolls to and highlights the corresponding evidence card.
 
-### 15.4 Configuring & Testing via API
-```bash
-# 1. Configure OpenAI Provider
-curl -X POST http://127.0.0.1:8000/api/v1/llm/providers/configure \
-  -H "Content-Type: application/json" \
-  -d '{
-    "provider_type": "openai",
-    "api_key": "sk-your-openai-key-here",
-    "model": "gpt-4o"
-  }'
+### 15.4 Repository Data Privacy & Usage Accounting
+* **Data-Sharing Consent**: Generating an explanation sends component evidence to the configured third-party provider over HTTPS. UI notices disclose this before transmission.
+* **Privacy Mode (`include_source_excerpts`)**: Developers can uncheck "Transmit source code excerpts to LLM" (or pass `"include_source_excerpts": false`) to transmit structural graph metadata only, keeping raw source code on the local machine.
+* **Token Usage & Latency**: Every response reports `token_usage` (`prompt_tokens`, `completion_tokens`, `total_tokens`) and request `latency_ms`.
 
-# 2. Test Connection
-curl -X POST http://127.0.0.1:8000/api/v1/llm/providers/test
-
-# 3. Generate Evidence-Grounded Explanation
-curl -X POST http://127.0.0.1:8000/api/v1/llm/explain \
-  -H "Content-Type: application/json" \
-  -d '{
-    "target_entity_id": "func:snap_123:auth.py:login",
-    "question": "How is authentication handled and what tests exercise it?"
-  }'
-```
+### 15.5 Manual Smoke-Test Procedure (Zero Automated Charges)
+1. **Configure Provider**:
+   ```bash
+   curl -X POST http://127.0.0.1:8000/api/v1/llm/providers/configure \
+     -H "Content-Type: application/json" \
+     -d '{
+       "provider_type": "openai",
+       "api_key": "your-openai-api-key",
+       "model": "gpt-4o"
+     }'
+   ```
+2. **Test Connectivity**:
+   ```bash
+   curl -X POST http://127.0.0.1:8000/api/v1/llm/providers/test
+   ```
+3. **Discover Models (Optional)**:
+   ```bash
+   curl -X GET http://127.0.0.1:8000/api/v1/llm/providers/models
+   ```
+4. **Generate Grounded Explanation**:
+   ```bash
+   curl -X POST http://127.0.0.1:8000/api/v1/llm/explain \
+     -H "Content-Type: application/json" \
+     -d '{
+       "target_entity_id": "func:snap_1:auth.py:login",
+       "question": "How does authentication work?",
+       "include_source_excerpts": true
+     }'
+   ```
+5. **Clear Credentials**:
+   ```bash
+   curl -X DELETE http://127.0.0.1:8000/api/v1/llm/providers/configure
+   ```
 
 
 

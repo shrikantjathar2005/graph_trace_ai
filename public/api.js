@@ -445,6 +445,19 @@ const GraphTraceAPI = (() => {
     getLLMProviderStatus: () => request("/llm/providers/status"),
 
     /**
+     * Dynamically discover available models from the provider via /models endpoint.
+     * @param {string|null} providerType - Optional provider identifier
+     * @param {string|null} baseUrl - Optional custom base URL
+     */
+    getLLMDiscoveredModels: (providerType = null, baseUrl = null) => {
+      const params = new URLSearchParams();
+      if (providerType) params.append("provider_type", providerType);
+      if (baseUrl) params.append("base_url", baseUrl);
+      const query = params.toString();
+      return request(`/llm/providers/models${query ? `?${query}` : ""}`);
+    },
+
+    /**
      * Configure or update active LLM provider credentials in volatile memory.
      * @param {Object} payload - { provider_type, api_key, model, base_url, timeout_seconds }
      */

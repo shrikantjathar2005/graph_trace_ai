@@ -2,7 +2,10 @@
 Domain and Data Transfer Models for BYOK Multi-Provider LLM Integration (Milestone 3.3).
 
 Defines immutable models for provider configurations, credential statuses,
-grounded claims, structured responses, and provider catalog metadata.
+grounded claims, structured responses, token usage, and provider catalog metadata.
+
+Note: GraphTrace AI implements a local single-user design. Credential state is held
+in volatile backend process memory and is not designed for multi-tenant isolation.
 """
 
 from datetime import datetime, timezone
@@ -23,7 +26,16 @@ class ProviderType(str, Enum):
 
 class GroundingStatus(str, Enum):
     """
-    Epistemic validation status of a claim against retrieved evidence.
+    Referential citation verification status of an assertion against retrieved evidence.
+
+    NOTE ON EPISTEMIC MEANING:
+    This status evaluates citation referential integrity (whether the cited
+    evidence ID actually exists in the retrieved EvidenceBundle), NOT automated
+    proof of semantic entailment.
+    - GROUNDED: All cited evidence IDs exist in the retrieved EvidenceBundle.
+    - PARTIALLY_GROUNDED: Some cited IDs exist, but unrecognized IDs were also cited.
+    - FLAGGED: All cited IDs are non-existent (hallucinated citations).
+    - UNSUPPORTED: The model made an assertion without citing any evidence ID.
     """
     GROUNDED = "grounded"
     PARTIALLY_GROUNDED = "partially_grounded"
@@ -34,6 +46,8 @@ class GroundingStatus(str, Enum):
 class ModelPreset(BaseModel):
     """
     Recommended model metadata for a provider.
+    Presets represent curated suggestions and do not guarantee that every user's
+    API account has permission or quota for that specific model.
     """
     model_config = ConfigDict(frozen=True)
 
@@ -41,7 +55,19 @@ class ModelPreset(BaseModel):
     name: str = Field(..., description="Human-readable display name.")
     description: str = Field(..., description="Model capability description.")
     context_window: int = Field(..., description="Maximum context window in tokens.")
-    is_default: bool = Field(False, description="Whether this is the recommended default model.")
+    is_default: bool = Field(False, description="Whether this is the recommended default preset.")
+
+
+class DiscoveredModel(BaseModel):
+    """
+    Model information discovered directly from the provider API.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    id: str = Field(..., description="Unique model identifier.")
+    name: Optional[str] = Field(None, description="Human-readable display name if reported.")
+    description: Optional[str] = Field(None, description="Model description if available.")
+    is_preset: bool = Field(False, description="Whether this model is in GraphTrace recommended presets.")
 
 
 class ProviderCatalogItem(BaseModel):
@@ -56,12 +82,13 @@ class ProviderCatalogItem(BaseModel):
     docs_url: str = Field(..., description="Documentation link for obtaining an API key.")
     requires_base_url: bool = Field(False, description="Whether a custom base URL is required.")
     default_base_url: Optional[str] = Field(None, description="Default API endpoint if standard.")
-    default_models: List[ModelPreset] = Field(default_factory=list, description="Preset models.")
+    default_models: List[ModelPreset] = Field(default_factory=list, description="Curated recommended presets.")
 
 
 class ProviderConfig(BaseModel):
     """
     Runtime provider configuration held in process memory.
+    Local single-user design: holds at most one active provider configuration per process.
     """
     model_config = ConfigDict(frozen=True)
 
@@ -126,6 +153,18 @@ class TestProviderResponse(BaseModel):
     latency_ms: float = Field(..., ge=0.0, description="Round-trip test latency in milliseconds.")
 
 
+class TokenUsage(BaseModel):
+    """
+    Token usage metadata reported by the upstream provider.
+    Does NOT calculate monetary spending or guarantee billing limits.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    prompt_tokens: Optional[int] = Field(None, ge=0, description="Input/prompt tokens consumed.")
+    completion_tokens: Optional[int] = Field(None, ge=0, description="Generated output tokens consumed.")
+    total_tokens: Optional[int] = Field(None, ge=0, description="Total tokens consumed.")
+
+
 class LLMExplainRequest(BaseModel):
     """
     Request to generate an evidence-grounded explanation for a code entity.
@@ -142,6 +181,16 @@ class LLMExplainRequest(BaseModel):
     max_depth: int = Field(3, ge=1, le=5, description="Evidence retrieval depth.")
     max_evidence_items: int = Field(60, ge=10, le=200, description="Maximum evidence items to retrieve.")
     include_heuristic: bool = Field(False, description="Whether to include heuristic evidence.")
+    include_source_excerpts: bool = Field(
+        True,
+        description="Whether to transmit source code excerpts to external provider. Set False for metadata-only transmission.",
+    )
+    max_output_tokens: Optional[int] = Field(
+        4096,
+        ge=100,
+        le=8192,
+        description="Maximum generation token budget requested from provider.",
+    )
 
 
 class GroundedClaim(BaseModel):
@@ -157,7 +206,7 @@ class GroundedClaim(BaseModel):
     )
     grounding_status: GroundingStatus = Field(
         GroundingStatus.GROUNDED,
-        description="Verification status against the retrieved EvidenceBundle.",
+        description="Citation referential integrity status against the retrieved EvidenceBundle.",
     )
     validation_notes: List[str] = Field(
         default_factory=list,
@@ -187,6 +236,9 @@ class GroundedResponse(BaseModel):
     total_citations: int = Field(..., ge=0, description="Total evidence citations across all claims.")
     grounded_claims_count: int = Field(..., ge=0, description="Count of fully grounded claims.")
     flagged_claims_count: int = Field(..., ge=0, description="Count of flagged or ungrounded claims.")
+    token_usage: Optional[TokenUsage] = Field(None, description="Reported token consumption if provided.")
+    latency_ms: Optional[float] = Field(None, ge=0.0, description="Round-trip inference duration in milliseconds.")
+    source_excerpts_transmitted: bool = Field(True, description="Whether raw source code was transmitted.")
     created_at: str = Field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat(),
         description="ISO 8601 generation timestamp.",
