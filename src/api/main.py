@@ -244,7 +244,13 @@ def create_app() -> FastAPI:
     # Mount static frontend files if public directory exists
     public_dir = Path(__file__).resolve().parent.parent.parent / "public"
     if public_dir.exists():
-        application.mount("/", StaticFiles(directory=str(public_dir), html=True), name="static")
+        class NoCacheStaticFiles(StaticFiles):
+            def file_response(self, *args, **kwargs):
+                response = super().file_response(*args, **kwargs)
+                response.headers["Cache-Control"] = "no-cache, must-revalidate"
+                return response
+
+        application.mount("/", NoCacheStaticFiles(directory=str(public_dir), html=True), name="static")
 
     return application
 
