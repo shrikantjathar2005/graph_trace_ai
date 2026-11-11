@@ -227,6 +227,20 @@ def test_health_endpoint_degraded(client, mock_driver_factory):
 # ==================== Repositories Endpoints Tests ====================
 
 
+def test_get_ingestion_configuration(client):
+    response = client.get("/api/v1/repositories/config")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["max_archive_size_bytes"] == 100 * 1024 * 1024
+    assert data["max_archive_size_mb"] == 100.0
+    assert data["max_extracted_size_bytes"] == 250 * 1024 * 1024
+    assert data["max_archive_entries"] == 100000
+    assert data["max_accepted_files"] == 5000
+    assert data["max_compression_ratio"] == 100.0
+    assert ".git" in data["ignored_directories"]
+    assert "node_modules" in data["ignored_directories"]
+
+
 def test_list_repositories(client, mock_reader):
     mock_reader.list_repositories.return_value = [
         RepositoryInfo(

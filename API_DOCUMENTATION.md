@@ -37,6 +37,43 @@ Verifies application process health, configuration, and Neo4j database connectiv
 
 ## 2. Repository Ingestion & Snapshot Management
 
+### `GET /api/v1/repositories/config`
+Retrieves authoritative active ingestion limits, storage budgets, and exclusion rules directly from the backend `IngestionConfig`:
+
+* **Content-Type**: `application/json`
+* **Status Codes**:
+  - `200 OK`: Active configuration returned.
+
+#### Example Response
+```json
+{
+  "max_archive_size_bytes": 104857600,
+  "max_archive_size_mb": 100.0,
+  "max_extracted_size_bytes": 262144000,
+  "max_extracted_size_mb": 250.0,
+  "max_single_file_size_bytes": 10485760,
+  "max_single_file_size_mb": 10.0,
+  "max_archive_entries": 100000,
+  "max_accepted_files": 5000,
+  "max_compression_ratio": 100.0,
+  "stream_chunk_size": 65536,
+  "ignored_directories": [
+    ".git", ".svn", ".hg", ".bzr",
+    "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".coverage", "htmlcov",
+    "node_modules", ".npm", ".yarn",
+    ".venv", "venv", "env", "ENV", ".env",
+    ".gradle", ".m2", "target", "build", "dist", "out",
+    ".idea", ".vscode", ".tox", "caches", ".cache",
+    "generated", ".generated", "bin", "obj", "binaries"
+  ],
+  "ignored_file_names": [
+    ".DS_Store", "Thumbs.db"
+  ]
+}
+```
+
+---
+
 ### `POST /api/v1/repositories/upload`
 Uploads a repository ZIP archive and coordinates the end-to-end processing pipeline:
 1. Secure sandbox archive extraction & zip bomb validation

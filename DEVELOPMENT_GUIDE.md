@@ -6,7 +6,7 @@ This guide describes local development, testing, coding standards, and debugging
 
 ## 1. Prerequisites & Environment Setup
 
-* **Python**: Python 3.11+ (Python 3.14+ supported)
+* **Python**: Python 3.14.2 (Tested & verified in test suites on macOS Apple Silicon). Intended target support: Python 3.11–3.14. (Note: Alternative runtimes such as PyPy are untested and not officially supported).
 * **Neo4j**: Neo4j 5.x Community Edition (Local or Docker container, free open-source)
 * **Ollama**: Local AI runner for open-weight models (`llama3.2`, `qwen2.5-coder`)
 * **Node.js**: (Optional for frontend tooling if using Next.js, or serve `public/` directly)
@@ -239,6 +239,28 @@ The Ingestion Engine implements mandatory defense-in-depth controls:
 * **Structured Upload Error Diagnostics**: When archive extraction limits are exceeded, `ZipExtractionError` yields structured metadata: `raw_entry_count`, `accepted_file_count`, `max_archive_entries`, `max_accepted_files`, `ignored_by_reason`, and actionable remediation recommendations without leaking server filesystem paths.
 * **Deterministic Reproducibility**: Computes canonical `content_hash` over sorted entries, strictly excluding variable metadata (timestamps, snapshot IDs, host absolute paths).
 * **Domain Immutability**: All collections in `SnapshotManifest` and `IngestionConfig` use frozen tuples (`Tuple[T, ...]`) preventing in-place mutations.
+
+### Authoritative Ingestion Limits Specification
+
+| Scope | Parameter | Authoritative Value | Primary Source | Enforcement Location |
+|---|---|---|---|---|
+| **Compressed Upload Bytes** | `max_archive_size_bytes` | **100 MB** ($104,857,600$ bytes) | `IngestionConfig` | Bounded streaming copy in `upload_repository_archive` and pre-extraction stat |
+| **Cumulative Extracted Size** | `max_extracted_size_bytes` | **250 MB** ($262,144,000$ bytes) | `IngestionConfig` | Active byte accounting in `SecureZipExtractor` stream chunks |
+| **Individual Extracted File** | `max_single_file_size_bytes` | **10 MB** ($10,485,760$ bytes) | `IngestionConfig` | Checked per uncompressed member stream in `SecureZipExtractor` |
+| **Raw Archive Entries** | `max_archive_entries` | **100,000** entries | `IngestionConfig` | Fast Central Directory preflight seek check before `ZipFile` initialization |
+| **Accepted Code Files** | `max_accepted_files` | **5,000** files | `IngestionConfig` | Bounded counter for eligible files after noise directory pruning |
+| **Legacy File Count Alias** | `max_file_count` | **5,000** files | `IngestionConfig` | Bidirectional alias synchronized with `max_accepted_files` |
+| **Compression Ratio Guard** | `max_compression_ratio` | **100.0:1** | `IngestionConfig` | Ratio of decompressed to compressed bytes during streaming |
+| **Stream Chunk Size** | `stream_chunk_size` | **64 KB** ($65,536$ bytes) | `IngestionConfig` | I/O buffer size across file copies and chunked decompression |
+| **Graph Traversal / Impact Depth** | `max_depth` | **1 to 10 hops** (default 3) | Cypher filters | Clamped via `clamp_depth(max_depth)` in query generators |
+
+### Python Compatibility & CPython zipfile Internal APIs
+
+- **Verified Environment**: CPython **3.14.2** on macOS Apple Silicon (Darwin arm64). All 389 automated unit and live integration tests run against this environment.
+- **Intended Target Range**: Python 3.11, 3.12, 3.13, 3.14.
+- **Private API Reliance**: GraphTrace AI's preflight scanner references CPython internal `zipfile` structures (`_EndRecData`, `_handle_prepended_data`, and `_ECD_*` / `_CD_*` offsets) to scan ZIP directory headers with raw seeks without inflating entries into memory.
+- **Fallback Guarantee**: In environments where `_handle_prepended_data` is unavailable, `concat = endrec[zipfile._ECD_LOCATION] - cd_size - raw_cd_offset` is executed.
+- **Cross-Version / Alternative Runtimes**: PyPy and non-CPython runtimes have **not** been tested and must not be claimed as supported without dedicated test coverage.
 
 ---
 

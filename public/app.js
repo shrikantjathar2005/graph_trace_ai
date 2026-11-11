@@ -4527,6 +4527,24 @@ function wireAssistant() {
   }));
 }
 
+async function refreshUploadLimits() {
+  try {
+    const cfg = await window.GraphTraceAPI.getIngestionConfig();
+    if (cfg) {
+      const archEl = $("#limit-archive-size");
+      const filesEl = $("#limit-accepted-files");
+      const entriesEl = $("#limit-raw-entries");
+      const extEl = $("#limit-extracted-size");
+      if (archEl && cfg.max_archive_size_mb) archEl.textContent = `${cfg.max_archive_size_mb} MB`;
+      if (filesEl && cfg.max_accepted_files) filesEl.textContent = cfg.max_accepted_files.toLocaleString();
+      if (entriesEl && cfg.max_archive_entries) entriesEl.textContent = cfg.max_archive_entries.toLocaleString();
+      if (extEl && cfg.max_extracted_size_mb) extEl.textContent = `${cfg.max_extracted_size_mb} MB`;
+    }
+  } catch (_) {
+    // Non-blocking fallback to default values
+  }
+}
+
 function openUploadDialog() {
   const dialog = $("#upload-dialog");
   if (dialog) {
@@ -4538,6 +4556,7 @@ function openUploadDialog() {
     if (label) label.textContent = "";
     if (repoName) repoName.value = "";
     if (progress) { progress.hidden = true; progress.textContent = ""; }
+    refreshUploadLimits();
     dialog.showModal();
   }
 }

@@ -70,6 +70,11 @@ const GraphTraceAPI = (() => {
     getRepositories: () => request("/repositories"),
 
     /**
+     * Get active repository ingestion configuration and safety limits.
+     */
+    getIngestionConfig: () => request("/repositories/config"),
+
+    /**
      * List all completed/historical snapshots for a specific repository.
      */
     getRepositorySnapshots: (repoId) => request(`/repositories/${encodeURIComponent(repoId)}/snapshots`),

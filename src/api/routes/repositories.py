@@ -11,6 +11,7 @@ import logging
 from typing import List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
+from src.domain.models import IngestionConfig
 from src.infrastructure.security import PathSecurityError
 from src.services.zip_extractor import ZipExtractionError
 from src.graph.graph_reader import GraphReader
@@ -25,6 +26,36 @@ from src.api.schemas.response import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/repositories", tags=["Repositories"])
+
+
+@router.get(
+    "/config",
+    summary="Get active repository ingestion configuration and safety limits",
+    description="Returns authoritative security thresholds, maximum archive/file sizes, and exclusion rules.",
+)
+def get_ingestion_configuration(
+    pipeline_service: PipelineService = Depends(get_pipeline_service),
+) -> dict:
+    """Retrieve authoritative active ingestion limits and exclusions from IngestionConfig."""
+    ingestion_svc = getattr(pipeline_service, "ingestion_service", None)
+    if ingestion_svc and hasattr(ingestion_svc, "config") and isinstance(ingestion_svc.config, IngestionConfig):
+        cfg = ingestion_svc.config
+    else:
+        cfg = IngestionConfig()
+    return {
+        "max_archive_size_bytes": cfg.max_archive_size_bytes,
+        "max_archive_size_mb": round(cfg.max_archive_size_bytes / (1024 * 1024), 1),
+        "max_extracted_size_bytes": cfg.max_extracted_size_bytes,
+        "max_extracted_size_mb": round(cfg.max_extracted_size_bytes / (1024 * 1024), 1),
+        "max_single_file_size_bytes": cfg.max_single_file_size_bytes,
+        "max_single_file_size_mb": round(cfg.max_single_file_size_bytes / (1024 * 1024), 1),
+        "max_archive_entries": cfg.max_archive_entries,
+        "max_accepted_files": cfg.max_accepted_files,
+        "max_compression_ratio": cfg.max_compression_ratio,
+        "stream_chunk_size": cfg.stream_chunk_size,
+        "ignored_directories": list(cfg.ignored_directories),
+        "ignored_file_names": list(cfg.ignored_file_names),
+    }
 
 
 @router.post(
@@ -64,13 +95,33 @@ async def upload_repository_archive(
             detail="Invalid file format. Uploaded file must be a .zip archive.",
         )
 
-    # Save to temporary file securely
+    # Save to temporary file securely while enforcing maximum upload size bound
     tmp_path: Optional[Path] = None
+    ingestion_svc = getattr(pipeline_service, "ingestion_service", None)
+    if ingestion_svc and hasattr(ingestion_svc, "config") and isinstance(ingestion_svc.config, IngestionConfig):
+        cfg = ingestion_svc.config
+    else:
+        cfg = IngestionConfig()
+    max_bytes = cfg.max_archive_size_bytes
+    chunk_size = cfg.stream_chunk_size
+    total_copied = 0
+
+    if isinstance(file.size, (int, float)) and file.size > max_bytes:
+        raise ZipExtractionError(
+            f"ZIP archive size ({file.size} bytes) exceeds maximum limit of {max_bytes} bytes."
+        )
+
     try:
         suffix = Path(file.filename).suffix
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp_file:
             tmp_path = Path(tmp_file.name)
-            shutil.copyfileobj(file.file, tmp_file)
+            while chunk := file.file.read(chunk_size):
+                total_copied += len(chunk)
+                if total_copied > max_bytes:
+                    raise ZipExtractionError(
+                        f"ZIP archive size ({total_copied} bytes) exceeds maximum limit of {max_bytes} bytes."
+                    )
+                tmp_file.write(chunk)
 
         repo_label = repository_name.strip() if repository_name and repository_name.strip() else Path(file.filename).stem
 

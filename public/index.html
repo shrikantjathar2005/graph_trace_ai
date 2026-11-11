@@ -103,6 +103,13 @@
     <input type="text" id="repo-name-input" class="form-input" placeholder="e.g. my-python-service (defaults to filename)">
   </div>
 
+  <div class="upload-limits-callout" id="upload-limits-callout" style="margin: 8px 0; padding: 6px 10px; background: var(--panel-soft); border: 1px solid var(--line); border-radius: 8px; font-size: 10px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px;">
+    <span>Archive Cap: <strong id="limit-archive-size">100 MB</strong></span>
+    <span>Max Files: <strong id="limit-accepted-files">5,000</strong></span>
+    <span>Max Entries: <strong id="limit-raw-entries">100,000</strong></span>
+    <span>Max Extracted: <strong id="limit-extracted-size">250 MB</strong></span>
+  </div>
+
   <div id="upload-status" class="upload-status"></div>
 
   <div style="display: flex; gap: 8px; margin-top: 14px;">
