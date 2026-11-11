@@ -222,11 +222,15 @@ To uphold the mandatory **₹0 development budget constraint**:
 
 The Ingestion Engine implements mandatory defense-in-depth controls:
 * **Separated Archive Safety vs Accepted File Limits**:
-  - `max_archive_entries` ($100,000$ default): Safeguards against archive decompression bombs with massive raw entry counts, including directory markers and noise files.
-  - `max_accepted_files` ($5,000$ default): Governs eligible source and project files retained for extraction, AST parsing, and knowledge graph persistence.
-  - `max_file_count` ($5,000$ default): Maintained as a synchronized legacy alias for `max_accepted_files`.
+  - `max_archive_entries` ($100,000$ default, `gt=0`): Safeguards against archive decompression bombs with massive raw entry counts, including directory markers and noise files. Must be $\ge \text{max\_accepted\_files}$.
+  - `max_accepted_files` ($5,000$ default, `gt=0`): Governs eligible source and project files retained for extraction, AST parsing, and knowledge graph persistence. Authoritative over legacy alias when both are supplied.
+  - `max_file_count` ($5,000$ default, `gt=0`): Synchronized legacy alias for `max_accepted_files`.
+* **Central Directory Preflight Inspection**:
+  - Validates End-of-Central-Directory (EOCD and ZIP64 EOCD) headers and scans 46-byte directory record headers with fast seeks *before* calling `zipfile.ZipFile`.
+  - Aborts immediately if declared or actual entry counts exceed `max_archive_entries`, preventing heap allocation of millions of `ZipInfo` objects.
 * **Streaming Extraction & Noise Directory Pruning**:
-  - Excluded directories (`.git`, `node_modules`, `.venv`, `venv`, `target`, `build`, `dist`, `caches`, `generated`, `bin`, `obj`, etc.) and noise files (`.DS_Store`, `package-lock.json`, `poetry.lock`, etc.) are identified and skipped *during streaming archive iteration*.
+  - Excluded directories (`.git`, `node_modules`, `.venv`, `venv`, `target`, `build`, `dist`, `caches`, `generated`, `bin`, `obj`, etc.) and OS desktop junk files (`.DS_Store`, `Thumbs.db`) are identified and skipped *during streaming archive iteration*.
+  - Meaningful repository artifacts (dependency lockfiles `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock` and project configuration files `.gitignore`, `.gitattributes`, `.editorconfig`, `.pylintrc`) are **preserved by default**.
   - Ignored entries do **not** consume the accepted-file budget and are **never decompressed or written to disk**, bounding memory and disk usage.
 * **Path Traversal & Zip Slip**: Rejects absolute paths (`/`), Windows drive letters (`C:`), UNC network shares (`\\`), and directory traversal sequences (`..`).
 * **Decompression Bombs**: Enforces strict compression ratio limits ($< 100:1$), individual file size caps ($10\text{ MB}$), and cumulative extracted size caps ($250\text{ MB}$) actively checked during chunked stream decompression.

@@ -2,14 +2,54 @@
 
 ## Project Status
 
-Current Milestone: Repository Ingestion Limits & Workspace Status Hardening (Verified)  
-Status: Completed (369 tests collected, 369 passed, 0 skipped, 0 failures, 0 warnings)  
+Current Milestone: Post-Implementation Validation & Security Preflight Hardening (Verified)  
+Status: Completed (381 tests collected, 381 passed, 0 skipped, 0 failures, 0 warnings)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
-Last Updated: 11 November 2026  
+Last Updated: 12 November 2026  
 
 ---
 
 ## Development History
+
+### Entry 030 — Post-Implementation Validation: Archive Preflight Security, Lockfile Preservation, and Configuration Compatibility
+Date: 12 November 2026  
+Status: Completed  
+Objective:
+Perform comprehensive post-implementation correctness and reliability audit of commit 814d2ac. Audit directory/file exclusions, preserve dependency lockfiles and repository configurations, evaluate archive-entry heap memory safety before `ZipFile.infolist()` parsing, test dual-limit configuration compatibility, validate synthetic 13,358-entry archive performance, and verify workspace state isolation.
+
+Audit & Remediation Summary:
+1. Exclusion Audit & Lockfile Preservation (`src/domain/models.py`):
+   - Audited all entries in `ignored_directories` and `ignored_file_names`.
+   - Classified items into: (a) Definitely generated/disposable, (b) Dependency/cache directories, (c) Potentially meaningful source/config, and (d) Configurable exclusions.
+   - Removed dependency lockfiles (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`) and useful configuration files (`.gitignore`, `.gitattributes`, `.editorconfig`, `.pylintrc`) from default `ignored_file_names`. Default exclusions now solely target desktop OS metadata junk (`.DS_Store`, `Thumbs.db`).
+2. Archive-Entry Memory Safety & Central Directory Preflight (`src/services/zip_extractor.py`):
+   - Identified that `zipfile.ZipFile(path)`'s `__init__` reads the central directory table and eagerly instantiates a `ZipInfo` Python object for every single entry into memory (`filelist` and `NameToInfo`) before `infolist()` is returned. For an archive with millions of entries, this would allocate hundreds of megabytes in heap RAM.
+   - Discovered that spoofed EOCD declared entry counts do not bound `ZipFile`, which loops until `total >= cd_size`.
+   - Implemented `_preflight_check_central_directory(zip_path, archive_size)`:
+     * Parses End-of-Central-Directory (EOCD and ZIP64 EOCD via standard library `zipfile._EndRecData`) reading only trailing bytes.
+     * Validates declared entry count $\le \text{max\_archive\_entries}$.
+     * Bounds central directory size and verifies offset within file bounds.
+     * Executes fast bounded preflight jump scan through 46-byte record headers without decoding filenames or allocating `ZipInfo` objects, aborting immediately if actual entry count exceeds `max_archive_entries`.
+3. Configuration Compatibility & Validation (`src/domain/models.py`):
+   - Validated dual-limit behavior: `max_accepted_files` is canonical and authoritative over legacy `max_file_count` when conflicting values are passed.
+   - Synchronized alias when either is passed in isolation or both with identical values.
+   - Enforced `gt=0` constraints on all size, count, ratio, and chunk parameters.
+   - Enforced invariant: `max_archive_entries` cannot be less than `max_accepted_files`.
+4. Empirical Validation of 13,358-Entry Archive:
+   - Evaluated 13,358-entry synthetic benchmark repository (10,000 `.git/objects/`, 3,300 `node_modules/`, and 58 project files).
+   - Extracted cleanly in **0.09s**, accepted 56 files, ignored 13,302 noise items. Zero ignored entries written to disk; lockfiles and configs preserved.
+   - Explicitly noted that the original uploaded user file was unlinked during route cleanup, so actual-archive verification on that exact file remains pending.
+5. Workspace State Verification (`public/app.js`, `public/index.html`, `public/styles.css`):
+   - Verified 6 discrete workspace states: `live`, `connected_no_snapshot`, `ingesting`, `ingestion_failed`, `degraded`, `offline`.
+   - Verified that sample data (6 entities, 5 relationships) is explicitly labeled as illustrative demo preview and never claims live intelligence.
+   - Confirmed only Python AST analysis is supported (no Java / Spring Boot parser claims).
+6. Testing:
+   - Added unit tests for central directory preflight guards, spoofed EOCD detection, and corrupted CD offsets in `tests/unit/test_zip_extractor.py`.
+   - Added unit tests for all 5 configuration compatibility cases in `tests/unit/test_ingestion.py`.
+   - Added integration tests for workspace states and disclaimers in `tests/integration/test_frontend_integration.py`.
+   - Test suite: **381 passed out of 381 tests** (317 unit, 64 integration, 0 skipped, 0 failed).
+
+---
 
 ### Entry 029 — Repository Ingestion Safety Limit Separation, Noise Pruning, and Workspace Status Hardening
 Date: 11 November 2026  

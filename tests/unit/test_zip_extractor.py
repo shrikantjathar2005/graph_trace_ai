@@ -203,7 +203,7 @@ class TestSecureZipExtractor:
         assert stats["ignored_by_reason"]["ignored directory 'node_modules'"] == 20
 
     def test_extracts_archive_with_deeply_nested_excluded_directories(self, tmp_path: Path):
-        """Verify deeply nested excluded directories (.venv, target, build, caches) are skipped."""
+        """Verify deeply nested excluded directories (.venv, target, build, caches) and noise files are skipped."""
         zip_path = tmp_path / "nested_repo.zip"
         dest_dir = tmp_path / "out"
 
@@ -213,18 +213,21 @@ class TestSecureZipExtractor:
             zf.writestr("modules/backend/target/classes/App.class", "bytecode")
             zf.writestr("modules/frontend/build/static/bundle.js", "bundle")
             zf.writestr("lib/deep/path/caches/data.bin", "cache data")
+            zf.writestr(".DS_Store", "desktop junk")
             zf.writestr("package-lock.json", '{"name": "test"}')
 
         config = IngestionConfig(max_accepted_files=5)
         extractor = SecureZipExtractor(config)
         extracted = extractor.extract(zip_path, dest_dir)
 
-        assert len(extracted) == 1
+        # 2 accepted files: app/services/worker.py and preserved lockfile package-lock.json
+        assert len(extracted) == 2
         assert (dest_dir / "app" / "services" / "worker.py").exists()
+        assert (dest_dir / "package-lock.json").exists()
+        assert not (dest_dir / ".DS_Store").exists()
         assert not (dest_dir / "app" / "nested" / "subsystem" / ".venv").exists()
         assert not (dest_dir / "modules" / "backend" / "target").exists()
         assert not (dest_dir / "modules" / "frontend" / "build").exists()
-        assert not (dest_dir / "package-lock.json").exists()
 
     def test_rejects_archive_exceeding_accepted_file_limit_with_breakdown_and_recommendation(self, tmp_path: Path):
         """Verify that exceeding accepted file limit raises ZipExtractionError with metadata & recommendation."""
@@ -289,3 +292,58 @@ class TestSecureZipExtractor:
         assert len(extracted) == 1
         assert (dest_dir / "src" / "app.py").exists()
         assert not (dest_dir / ".venv").exists()
+
+    def test_preflight_blocks_spoofed_eocd_entry_count(self, tmp_path: Path):
+        """
+        Verify that even if an attacker tampers with the EOCD record to falsely claim
+        a small entry count (e.g. 1 entry), the preflight fast scanner still counts the
+        actual central directory records and aborts before zipfile.ZipFile parses the archive.
+        """
+        import struct
+
+        zip_path = tmp_path / "spoofed_eocd.zip"
+        dest_dir = tmp_path / "out"
+
+        # Create a valid zip with 6 entries
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            for i in range(6):
+                zf.writestr(f"file_{i}.txt", f"data {i}")
+
+        # Tamper with EOCD: set declared entries on disk and total entries to 1
+        raw_bytes = bytearray(zip_path.read_bytes())
+        eocd_sig_pos = raw_bytes.rfind(b"PK\x05\x06")
+        assert eocd_sig_pos != -1
+        # Offset 8: entries on this disk (uint16), Offset 10: total entries (uint16)
+        struct.pack_into("<H", raw_bytes, eocd_sig_pos + 8, 1)
+        struct.pack_into("<H", raw_bytes, eocd_sig_pos + 10, 1)
+        zip_path.write_bytes(raw_bytes)
+
+        # Config: limit = 3 entries
+        config = IngestionConfig(max_archive_entries=3, max_accepted_files=3)
+        extractor = SecureZipExtractor(config)
+
+        with pytest.raises(ZipExtractionError) as exc_info:
+            extractor.extract(zip_path, dest_dir)
+
+        assert "safety limit of 3" in str(exc_info.value)
+        assert exc_info.value.max_archive_entries == 3
+
+    def test_preflight_rejects_corrupted_central_directory_offsets(self, tmp_path: Path):
+        """Verify preflight rejects central directory pointing outside the file bounds."""
+        import struct
+
+        zip_path = tmp_path / "corrupt_cd.zip"
+        dest_dir = tmp_path / "out"
+
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("test.txt", "content")
+
+        raw_bytes = bytearray(zip_path.read_bytes())
+        eocd_sig_pos = raw_bytes.rfind(b"PK\x05\x06")
+        # Offset 16: central directory offset (uint32) - set to offset outside file size
+        struct.pack_into("<I", raw_bytes, eocd_sig_pos + 16, len(raw_bytes) + 1000)
+        zip_path.write_bytes(raw_bytes)
+
+        extractor = SecureZipExtractor(IngestionConfig())
+        with pytest.raises(ZipExtractionError, match="out of file bounds"):
+            extractor.extract(zip_path, dest_dir)

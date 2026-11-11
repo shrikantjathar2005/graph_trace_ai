@@ -78,32 +78,39 @@ class IngestionConfig(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     # Security & resource bounds (in bytes)
-    max_archive_size_bytes: int = Field(default=100 * 1024 * 1024, description="Maximum ZIP archive size (100 MB).")
-    max_extracted_size_bytes: int = Field(default=250 * 1024 * 1024, description="Maximum total extracted size (250 MB).")
-    max_single_file_size_bytes: int = Field(default=10 * 1024 * 1024, description="Maximum individual file size (10 MB).")
-    max_archive_entries: int = Field(default=100_000, description="Maximum raw ZIP archive entries (including directories and ignored entries).")
-    max_accepted_files: int = Field(default=5000, description="Maximum total accepted project files permitted for extraction, parsing, and ingestion.")
-    max_file_count: int = Field(default=5000, description="Legacy alias for max_accepted_files.")
-    max_compression_ratio: float = Field(default=100.0, description="Maximum compression ratio before triggering zip-bomb guard.")
-    stream_chunk_size: int = Field(default=64 * 1024, description="Chunk size for streaming I/O operations (64 KB).")
+    max_archive_size_bytes: int = Field(default=100 * 1024 * 1024, gt=0, description="Maximum ZIP archive size (100 MB).")
+    max_extracted_size_bytes: int = Field(default=250 * 1024 * 1024, gt=0, description="Maximum total extracted size (250 MB).")
+    max_single_file_size_bytes: int = Field(default=10 * 1024 * 1024, gt=0, description="Maximum individual file size (10 MB).")
+    max_archive_entries: int = Field(default=100_000, gt=0, description="Maximum raw ZIP archive entries (including directories and ignored entries).")
+    max_accepted_files: int = Field(default=5000, gt=0, description="Maximum total accepted project files permitted for extraction, parsing, and ingestion.")
+    max_file_count: int = Field(default=5000, gt=0, description="Legacy alias for max_accepted_files.")
+    max_compression_ratio: float = Field(default=100.0, gt=0.0, description="Maximum compression ratio before triggering zip-bomb guard.")
+    stream_chunk_size: int = Field(default=64 * 1024, gt=0, description="Chunk size for streaming I/O operations (64 KB).")
 
     @model_validator(mode="before")
     @classmethod
     def _sync_file_count_limits(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            # If max_file_count is explicitly provided and max_accepted_files is not, synchronize
-            if "max_file_count" in data and data["max_file_count"] is not None:
-                if "max_accepted_files" not in data or data["max_accepted_files"] is None:
-                    data["max_accepted_files"] = data["max_file_count"]
-            elif "max_accepted_files" in data and data["max_accepted_files"] is not None:
-                if "max_file_count" not in data or data["max_file_count"] is None:
-                    data["max_file_count"] = data["max_accepted_files"]
-            # Ensure max_archive_entries is at least max_accepted_files
-            acc = data.get("max_accepted_files") or data.get("max_file_count")
-            if acc is not None and "max_archive_entries" in data and data["max_archive_entries"] is not None:
-                pass
-            elif acc is not None and acc > 100_000:
-                data["max_archive_entries"] = acc * 2
+            has_accepted = "max_accepted_files" in data and data["max_accepted_files"] is not None
+            has_legacy = "max_file_count" in data and data["max_file_count"] is not None
+
+            # Deterministic alias rule: canonical max_accepted_files is authoritative if both are supplied
+            if has_accepted and has_legacy:
+                data["max_file_count"] = data["max_accepted_files"]
+            elif has_legacy and not has_accepted:
+                data["max_accepted_files"] = data["max_file_count"]
+            elif has_accepted and not has_legacy:
+                data["max_file_count"] = data["max_accepted_files"]
+
+            # If max_archive_entries is specified, ensure it is not less than accepted file budget
+            acc = data.get("max_accepted_files")
+            if acc is not None:
+                if "max_archive_entries" not in data or data["max_archive_entries"] is None:
+                    data["max_archive_entries"] = max(100_000, acc)
+                elif data["max_archive_entries"] < acc:
+                    raise ValueError(
+                        f"max_archive_entries ({data['max_archive_entries']}) cannot be smaller than max_accepted_files ({acc})."
+                    )
         return data
 
     # Noise directory exclusions - strictly immutable Tuple
@@ -122,12 +129,11 @@ class IngestionConfig(BaseModel):
         description="Directory names to skip unconditionally."
     )
 
-    # Noise file patterns - strictly immutable Tuple
+    # Noise file patterns - strictly immutable Tuple.
+    # Note: Dependency lockfiles and project configs are preserved by default.
     ignored_file_names: Tuple[str, ...] = Field(
         default=(
-            ".DS_Store", "Thumbs.db", ".gitignore", ".gitattributes",
-            "package-lock.json", "yarn.lock", "poetry.lock", "pnpm-lock.yaml",
-            ".pylintrc", ".editorconfig"
+            ".DS_Store", "Thumbs.db"
         ),
         description="Exact file basenames to ignore as noise."
     )

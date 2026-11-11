@@ -254,3 +254,47 @@ class TestFrontendAPIWorkflowEmulation:
             },
         )
         assert missing_resp.status_code == 404
+
+
+class TestWorkspaceStateServing:
+    """Verifies that static assets correctly implement and serve all 6 workspace states and disclaimers."""
+
+    def test_workspace_states_in_styles_css(self, app_client: TestClient):
+        response = app_client.get("/styles.css")
+        assert response.status_code == 200
+        css = response.text
+        # Verify classes for all 6 discrete workspace states
+        assert ".live-status" in css
+        assert ".connected-status" in css
+        assert ".ingesting-status" in css
+        assert ".failed-status" in css
+        assert ".degraded-status" in css
+        assert ".offline-status" in css
+
+    def test_workspace_states_in_app_js(self, app_client: TestClient):
+        response = app_client.get("/app.js")
+        assert response.status_code == 200
+        js = response.text
+        # Verify state machine logic handles all 6 states
+        assert "function updateWorkspaceStatus" in js
+        assert 'case "live":' in js
+        assert 'case "connected_no_snapshot":' in js
+        assert 'case "ingesting":' in js
+        assert 'case "ingestion_failed":' in js
+        assert 'case "degraded":' in js
+        assert 'case "offline":' in js
+
+        # Verify demo metrics disclaimer prevents sample data from claiming real intelligence
+        assert "Sample entities" in js
+        assert "Illustrative demo nodes" in js
+        assert "Sample relationships" in js
+        assert "Illustrative demo links" in js
+
+    def test_initial_index_html_disclaimer(self, app_client: TestClient):
+        response = app_client.get("/")
+        assert response.status_code == 200
+        html = response.text
+        # Verify initial placeholder is "Sample Project" and "Illustrative Preview" (never spring-boot)
+        assert "Sample Project" in html
+        assert "Illustrative Preview" in html
+        assert "spring-boot" not in html

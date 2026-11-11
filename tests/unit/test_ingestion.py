@@ -233,3 +233,70 @@ class TestIngestionService:
         entry = file_map["symlink_to_outside.txt"]
         assert entry.status == FileStatus.SKIPPED_ERROR
         assert "outside repository root" in (entry.skip_reason or "")
+
+
+class TestIngestionConfigCompatibility:
+    """Verifies dual-limit alias synchronization, precedence, and boundary validation in IngestionConfig."""
+
+    def test_only_max_file_count_supplied(self):
+        """Supplying only legacy max_file_count synchronizes max_accepted_files and max_archive_entries."""
+        cfg = IngestionConfig(max_file_count=2500)
+        assert cfg.max_file_count == 2500
+        assert cfg.max_accepted_files == 2500
+        assert cfg.max_archive_entries == 100_000
+
+    def test_only_max_accepted_files_supplied(self):
+        """Supplying only canonical max_accepted_files synchronizes max_file_count."""
+        cfg = IngestionConfig(max_accepted_files=3200)
+        assert cfg.max_accepted_files == 3200
+        assert cfg.max_file_count == 3200
+        assert cfg.max_archive_entries == 100_000
+
+    def test_both_supplied_with_identical_values(self):
+        """Supplying both identical values maintains consistent limit state."""
+        cfg = IngestionConfig(max_accepted_files=4000, max_file_count=4000)
+        assert cfg.max_accepted_files == 4000
+        assert cfg.max_file_count == 4000
+
+    def test_both_supplied_with_conflicting_values_precedence(self):
+        """When both are supplied with conflicting values, canonical max_accepted_files is authoritative."""
+        cfg = IngestionConfig(max_accepted_files=1500, max_file_count=6000)
+        assert cfg.max_accepted_files == 1500
+        assert cfg.max_file_count == 1500
+
+    def test_invalid_negative_or_zero_limits_rejected(self):
+        """Non-positive limits must be rejected with Pydantic validation error."""
+        with pytest.raises(Exception):
+            IngestionConfig(max_accepted_files=0)
+
+        with pytest.raises(Exception):
+            IngestionConfig(max_accepted_files=-5)
+
+        with pytest.raises(Exception):
+            IngestionConfig(max_file_count=0)
+
+        with pytest.raises(Exception):
+            IngestionConfig(max_file_count=-100)
+
+        with pytest.raises(Exception):
+            IngestionConfig(max_archive_entries=0)
+
+    def test_max_archive_entries_cannot_be_less_than_max_accepted_files(self):
+        """Ensures raw entry safety ceiling cannot be configured smaller than accepted project file budget."""
+        with pytest.raises(ValueError, match="cannot be smaller than max_accepted_files"):
+            IngestionConfig(max_accepted_files=5000, max_archive_entries=1000)
+
+    def test_preserves_lockfiles_and_configs_by_default(self):
+        """Verify lockfiles, .gitignore, and linters are NOT ignored by default."""
+        cfg = IngestionConfig()
+        assert ".DS_Store" in cfg.ignored_file_names
+        assert "Thumbs.db" in cfg.ignored_file_names
+        # Meaningful project artifacts are preserved
+        assert "package-lock.json" not in cfg.ignored_file_names
+        assert "yarn.lock" not in cfg.ignored_file_names
+        assert "poetry.lock" not in cfg.ignored_file_names
+        assert "pnpm-lock.yaml" not in cfg.ignored_file_names
+        assert ".gitignore" not in cfg.ignored_file_names
+        assert ".gitattributes" not in cfg.ignored_file_names
+        assert ".editorconfig" not in cfg.ignored_file_names
+        assert ".pylintrc" not in cfg.ignored_file_names

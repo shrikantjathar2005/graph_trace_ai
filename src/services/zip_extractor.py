@@ -9,6 +9,7 @@ Separates raw archive entry safety limits from accepted project file budgets.
 import os
 import shutil
 import stat
+import struct
 import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -149,6 +150,9 @@ class SecureZipExtractor:
                 f"ZIP archive size ({archive_size} bytes) exceeds limit of {self.config.max_archive_size_bytes} bytes."
             )
 
+        # Preflight central directory check before ZipFile allocates memory for entry objects
+        self._preflight_check_central_directory(zip_path, archive_size)
+
         destination_dir.mkdir(parents=True, exist_ok=True)
         extracted_paths: List[Path] = []
         seen_normalized_destinations: Set[Path] = set()
@@ -288,3 +292,82 @@ class SecureZipExtractor:
         }
 
         return extracted_paths
+
+    def _preflight_check_central_directory(self, zip_path: Path, archive_size: int) -> None:
+        """
+        Fast bounded preflight check on ZIP central directory to defend against entry-count zip bombs.
+
+        Inspects the End of Central Directory (EOCD) record (including ZIP64 EOCD if present)
+        and validates that entry counts and central directory byte bounds do not exceed
+        configured safety limits BEFORE zipfile.ZipFile parses the entire table of contents.
+        This prevents massive heap allocations of ZipInfo objects from archives with millions of entries.
+
+        Raises:
+            ZipExtractionError: If entry count limits are exceeded or central directory is corrupt.
+        """
+        try:
+            with open(zip_path, "rb") as fp:
+                endrec = zipfile._EndRecData(fp)
+                if not endrec:
+                    raise ZipExtractionError("File is not a valid ZIP archive (missing End of Central Directory record).")
+
+                declared_entries = endrec[zipfile._ECD_ENTRIES_TOTAL]
+                cd_size = endrec[zipfile._ECD_SIZE]
+                cd_offset = endrec[zipfile._ECD_OFFSET]
+
+                # 1. Reject if declared entries in EOCD/ZIP64 header exceed max_archive_entries
+                if declared_entries > self.config.max_archive_entries:
+                    raise ZipExtractionError(
+                        f"ZIP archive contains {declared_entries} entries, exceeding safety limit of {self.config.max_archive_entries}.",
+                        raw_entry_count=declared_entries,
+                        max_archive_entries=self.config.max_archive_entries,
+                        max_accepted_files=self.config.max_accepted_files,
+                        recommendation="Exclude generated or dependency directories (e.g. node_modules, .git, .venv, target, build, dist) before archiving."
+                    )
+
+                # 2. Validate central directory size bounds
+                if cd_size > self.config.max_archive_size_bytes or cd_size > archive_size:
+                    raise ZipExtractionError(
+                        f"ZIP central directory size ({cd_size} bytes) exceeds safety limit ({self.config.max_archive_size_bytes} bytes)."
+                    )
+
+                if cd_offset < 0 or (cd_offset + cd_size) > archive_size:
+                    raise ZipExtractionError("Corrupt ZIP archive: central directory offset or size out of file bounds.")
+
+                # 3. Fast bounded jump through central directory headers to verify true entry count
+                # without allocating ZipInfo objects or decoding file names into memory.
+                fp.seek(cd_offset, 0)
+                read_bytes = 0
+                actual_entries = 0
+
+                while read_bytes < cd_size:
+                    header = fp.read(46)
+                    if len(header) < 46:
+                        raise ZipExtractionError("Truncated central directory in ZIP archive.")
+                    read_bytes += 46
+
+                    if header[:4] != b"PK\x01\x02":
+                        raise ZipExtractionError("Corrupt central directory record signature.")
+
+                    actual_entries += 1
+                    if actual_entries > self.config.max_archive_entries:
+                        raise ZipExtractionError(
+                            f"ZIP archive contains at least {actual_entries} entries, exceeding safety limit of {self.config.max_archive_entries}.",
+                            raw_entry_count=actual_entries,
+                            max_archive_entries=self.config.max_archive_entries,
+                            max_accepted_files=self.config.max_accepted_files,
+                            recommendation="Exclude generated or dependency directories (e.g. node_modules, .git, .venv, target, build, dist) before archiving."
+                        )
+
+                    # Extract fn_len (offset 28), extra_len (offset 30), comment_len (offset 32)
+                    fn_len, extra_len, comment_len = struct.unpack_from("<HHH", header, 28)
+                    skip = fn_len + extra_len + comment_len
+                    read_bytes += skip
+                    if read_bytes > cd_size:
+                        raise ZipExtractionError("Corrupt central directory entry lengths exceed total directory size.")
+                    fp.seek(skip, 1)
+
+        except ZipExtractionError:
+            raise
+        except (zipfile.BadZipFile, struct.error, OSError) as err:
+            raise ZipExtractionError(f"Malformed or unreadable ZIP archive: {err}") from err
