@@ -4623,11 +4623,11 @@ function setupUploadListeners() {
         }
 
         let statsHtml = "";
-        if (rawEntries !== undefined || acceptedFiles !== undefined) {
+        if (rawEntries != null || acceptedFiles != null) {
           statsHtml = `
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0;font-size:10px;">
-              ${rawEntries !== undefined ? `<div style="padding:6px;background:rgba(0,0,0,0.03);border-radius:6px;"><span>Total Archive Entries:</span><br><strong>${rawEntries.toLocaleString()}</strong> <small style="opacity:0.7;">(limit: ${maxEntries.toLocaleString()})</small></div>` : ""}
-              ${acceptedFiles !== undefined ? `<div style="padding:6px;background:rgba(0,0,0,0.03);border-radius:6px;"><span>Accepted Code Files:</span><br><strong>${acceptedFiles.toLocaleString()}</strong> <small style="opacity:0.7;">(limit: ${maxAccepted.toLocaleString()})</small></div>` : ""}
+              ${rawEntries != null ? `<div style="padding:6px;background:rgba(0,0,0,0.03);border-radius:6px;"><span>Total Archive Entries:</span><br><strong>${rawEntries.toLocaleString()}</strong> <small style="opacity:0.7;">(limit: ${maxEntries.toLocaleString()})</small></div>` : ""}
+              ${acceptedFiles != null ? `<div style="padding:6px;background:rgba(0,0,0,0.03);border-radius:6px;"><span>Accepted Code Files:</span><br><strong>${acceptedFiles.toLocaleString()}</strong> <small style="opacity:0.7;">(limit: ${maxAccepted.toLocaleString()})</small></div>` : ""}
             </div>`;
         }
 
@@ -4707,7 +4707,7 @@ async function openRepoDialog() {
         btn.disabled = true;
         try {
           const snaps = await window.GraphTraceAPI.getSnapshots(rId);
-          const snapDiv = $(`#snap-list-${rId}`);
+          const snapDiv = document.getElementById(`snap-list-${rId}`);
           snapDiv.innerHTML = snaps.map(s => `
             <button class="button button-dark button-small" data-select-snap="${s.snapshot_id}" data-repo-name="${esc(rName)}">
               Load ${s.snapshot_id.slice(0, 8)}... (${new Date(s.created_at).toLocaleTimeString()})
@@ -5188,6 +5188,7 @@ window.addEventListener("resize", () => {
 setupUploadListeners();
 loadLatestOrSampleRepository();
 loadLLMProviderStatus();
+setInterval(checkBackendHealth, 4000);
 
 const validViews = ["overview", "graph", "architecture", "impact", "tests", "assistant", "setup", "code", "tours", "traceability", "evidence"];
 const hashView = (location.hash || "").replace("#workspace-", "");
