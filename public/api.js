@@ -73,6 +73,7 @@ const GraphTraceAPI = (() => {
      * List all completed/historical snapshots for a specific repository.
      */
     getRepositorySnapshots: (repoId) => request(`/repositories/${encodeURIComponent(repoId)}/snapshots`),
+    getSnapshots: (repoId) => request(`/repositories/${encodeURIComponent(repoId)}/snapshots`),
 
     /**
      * Upload repository ZIP archive to initiate ingestion, AST parsing, and Neo4j graph persistence.
