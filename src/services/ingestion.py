@@ -40,8 +40,19 @@ class IngestionService:
         Args:
             config (Optional[IngestionConfig]): Custom thresholds or filters. Defaults to standard.
         """
-        self.config = config or IngestionConfig()
-        self.zip_extractor = SecureZipExtractor(self.config)
+        self._config = config or IngestionConfig()
+        self.zip_extractor = SecureZipExtractor(self._config)
+
+    @property
+    def config(self) -> IngestionConfig:
+        """Active ingestion configuration."""
+        return self._config
+
+    @config.setter
+    def config(self, new_config: IngestionConfig) -> None:
+        """Sets new configuration and synchronizes extractor."""
+        self._config = new_config
+        self.zip_extractor = SecureZipExtractor(self._config)
 
     def ingest_zip(
         self,

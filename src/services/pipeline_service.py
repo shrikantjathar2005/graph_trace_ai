@@ -70,6 +70,7 @@ class PipelineService:
         repository: Neo4jRepository,
         storage_base_dir: Optional[Path] = None,
         source_store: Optional[SourceStore] = None,
+        ingestion_service: Optional[IngestionService] = None,
     ):
         """
         Initialize PipelineService with database access and persistent source storage.
@@ -80,6 +81,7 @@ class PipelineService:
             repository: Neo4jRepository instance for transactional graph persistence.
             storage_base_dir: Base directory on local disk for temporary extraction staging.
             source_store: Optional SourceStore instance for persistent source-code storage.
+            ingestion_service: Optional IngestionService instance with custom limits or configuration.
         Return Value:
             None.
         Exceptions Raised:
@@ -93,7 +95,7 @@ class PipelineService:
         self.storage_base_dir = storage_base_dir or (Path("data/snapshots")).resolve()
         self.storage_base_dir.mkdir(parents=True, exist_ok=True)
         self.source_store = source_store or SourceStore(self.storage_base_dir)
-        self.ingestion_service = IngestionService()
+        self.ingestion_service = ingestion_service or IngestionService()
         self.orchestrator = ParsingOrchestrator([PythonAstParser()])
         self.relationship_builder = RelationshipBuilder()
         self.graph_writer = GraphWriter(repository)

@@ -3963,47 +3963,6 @@ function wireAISettings() {
       }
     });
   }
-
-      if (!rawApiKey && (!llmConfig || !llmConfig.is_configured)) {
-        notify("Please enter an API key.");
-        return;
-      }
-
-      if (provider === "openai_compatible" && !baseUrl) {
-        notify("Generic OpenAI-compatible provider requires a Base URL.");
-        return;
-      }
-
-      try {
-        saveBtn.disabled = true;
-        saveBtn.textContent = "Saving...";
-        const payload = {
-          provider_type: provider,
-          api_key: rawApiKey || "KEEP_EXISTING",
-          model,
-          base_url: baseUrl,
-          timeout_seconds: timeout,
-        };
-        llmConfig = await window.GraphTraceAPI.configureLLMProvider(payload);
-        updateTopbarAIStatus();
-        populateAISettingsForm();
-        notify(`Configured ${llmConfig.provider_type} (${llmConfig.model}) successfully in RAM.`);
-        const d = $("#ai-settings-dialog");
-        if (d) d.close();
-        if (view === "evidence") render("evidence");
-      } catch (err) {
-        notify("Configuration error: " + ((err.payload && err.payload.detail) || err.message));
-        if (statusMsg) {
-          statusMsg.hidden = false;
-          statusMsg.textContent = `⚠️ ${(err.payload && err.payload.detail) || err.message}`;
-          statusMsg.style.color = "#dc2626";
-        }
-      } finally {
-        saveBtn.disabled = false;
-        saveBtn.textContent = "Save Configuration →";
-      }
-    });
-  }
 }
 
 

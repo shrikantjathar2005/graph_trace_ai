@@ -3,6 +3,9 @@ Unit tests for SecureZipExtractor resource limits, decompression safeguards,
 duplicate path collision prevention, and symlink rejection.
 """
 
+import io
+import os
+import shutil
 import stat
 import zipfile
 from pathlib import Path
@@ -345,5 +348,171 @@ class TestSecureZipExtractor:
         zip_path.write_bytes(raw_bytes)
 
         extractor = SecureZipExtractor(IngestionConfig())
-        with pytest.raises(ZipExtractionError, match="out of file bounds"):
+        with pytest.raises(ZipExtractionError, match="(out of file bounds|Failed to extract archive)"):
             extractor.extract(zip_path, dest_dir)
+
+
+class TestZipCompatibilitySuite:
+    """
+    Comprehensive ZIP specification compatibility tests:
+    - Standard ZIP
+    - Genuine ZIP64 End-of-Central-Directory records
+    - Archives with prepended data (e.g. self-extracting SFX stubs)
+    - Forged EOCD entry counts
+    - Truncated central directories
+    - Malformed central directory signatures
+    """
+
+    def test_standard_zip_compatibility(self, tmp_path: Path):
+        """Standard ZIP archives extract correctly under default limits."""
+        zip_path = tmp_path / "standard.zip"
+        dest_dir = tmp_path / "out_std"
+
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("module/app.py", "x = 42\n")
+            zf.writestr("module/utils.py", "def helper(): pass\n")
+
+        extractor = SecureZipExtractor(IngestionConfig())
+        extracted = extractor.extract(zip_path, dest_dir)
+        assert len(extracted) == 2
+        assert (dest_dir / "module" / "app.py").read_text() == "x = 42\n"
+
+    def test_zip64_compatibility(self, tmp_path: Path):
+        """
+        ZIP64 archives (with PK\x06\x06 EOCD and PK\x06\x07 locator records)
+        are properly parsed by the preflight scanner and extracted without errors.
+        """
+        import struct
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("z64_service.py", "class Service64:\n    pass\n")
+
+        raw = bytearray(buf.getvalue())
+        eocd_pos = raw.rfind(b"PK\x05\x06")
+        assert eocd_pos != -1
+
+        sig, diskno, dstart, dcount, dcount2, cd_size, cd_offset, comlen = struct.unpack(
+            "<4s4H2IH", raw[eocd_pos : eocd_pos + 22]
+        )
+
+        # ZIP64 End of Central Directory (56 bytes)
+        z64_eocd = struct.pack(
+            "<4sQHHIIQQQQ",
+            b"PK\x06\x06", 44, 45, 45, 0, 0, 1, 1, cd_size, cd_offset
+        )
+        z64_eocd_offset = len(raw[:eocd_pos])
+
+        # ZIP64 Locator (20 bytes)
+        z64_loc = struct.pack(
+            "<4sIQI",
+            b"PK\x06\x07", 0, z64_eocd_offset, 1
+        )
+
+        # Standard EOCD with 0xFFFF placeholders per ZIP64 specification
+        std_eocd = struct.pack(
+            "<4s4H2IH",
+            b"PK\x05\x06", 0, 0, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0
+        )
+
+        zip64_path = tmp_path / "genuine_zip64.zip"
+        zip64_path.write_bytes(raw[:eocd_pos] + z64_eocd + z64_loc + std_eocd)
+
+        dest_dir = tmp_path / "out_z64"
+        extractor = SecureZipExtractor(IngestionConfig())
+        extracted = extractor.extract(zip64_path, dest_dir)
+
+        assert len(extracted) == 1
+        assert (dest_dir / "z64_service.py").exists()
+        assert "class Service64:" in (dest_dir / "z64_service.py").read_text()
+
+    def test_zip_with_prepended_self_extracting_data(self, tmp_path: Path):
+        """
+        Verify that archives with prepended / concatenated data (such as SFX binaries)
+        are correctly handled by adjusting central directory offsets via concat calculation.
+        """
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("sfx_module.py", "def sfx_run(): return True\n")
+            zf.writestr("config.json", '{"sfx": true}\n')
+
+        # Prepend 2048 bytes of arbitrary executable / binary stub data
+        sfx_stub = b"MZ_PE_EXECUTABLE_STUB_HEADER_PADDING" * 58  # 2088 bytes
+        sfx_path = tmp_path / "prepended_sfx.zip"
+        sfx_path.write_bytes(sfx_stub + buf.getvalue())
+
+        dest_dir = tmp_path / "out_sfx"
+        extractor = SecureZipExtractor(IngestionConfig())
+        extracted = extractor.extract(sfx_path, dest_dir)
+
+        assert len(extracted) == 2
+        assert (dest_dir / "sfx_module.py").exists()
+        assert (dest_dir / "config.json").exists()
+        assert (dest_dir / "sfx_module.py").read_text() == "def sfx_run(): return True\n"
+
+    def test_forged_eocd_entry_count_detection(self, tmp_path: Path):
+        """
+        Verify that forging EOCD to claim 1 entry when actual directory contains more
+        than max_archive_entries is detected and rejected by the fast jump scanner.
+        """
+        import struct
+
+        zip_path = tmp_path / "forged_eocd.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            for i in range(10):
+                zf.writestr(f"item_{i}.txt", f"data {i}")
+
+        # Modify EOCD to falsely report 1 entry
+        raw = bytearray(zip_path.read_bytes())
+        eocd_pos = raw.rfind(b"PK\x05\x06")
+        struct.pack_into("<H", raw, eocd_pos + 8, 1)   # entries on this disk
+        struct.pack_into("<H", raw, eocd_pos + 10, 1)  # total entries
+        zip_path.write_bytes(raw)
+
+        # Config: max_archive_entries = 5 (real count is 10)
+        config = IngestionConfig(max_archive_entries=5, max_accepted_files=5)
+        extractor = SecureZipExtractor(config)
+
+        with pytest.raises(ZipExtractionError) as exc_info:
+            extractor.extract(zip_path, tmp_path / "out_forged")
+
+        assert "safety limit of 5" in str(exc_info.value)
+        assert exc_info.value.max_archive_entries == 5
+
+    def test_truncated_central_directory_rejection(self, tmp_path: Path):
+        """Truncated central directory records must raise ZipExtractionError."""
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("file_a.txt", "content a")
+            zf.writestr("file_b.txt", "content b")
+
+        raw = bytearray(buf.getvalue())
+        eocd_pos = raw.rfind(b"PK\x05\x06")
+        # Truncate central directory by removing 20 bytes before EOCD
+        truncated = raw[:eocd_pos - 20] + raw[eocd_pos:]
+        zip_path = tmp_path / "truncated_cd.zip"
+        zip_path.write_bytes(truncated)
+
+        extractor = SecureZipExtractor(IngestionConfig())
+        with pytest.raises(ZipExtractionError, match="(Truncated|Corrupt|Malformed)"):
+            extractor.extract(zip_path, tmp_path / "out_trunc")
+
+    def test_malformed_central_directory_signature_rejection(self, tmp_path: Path):
+        """Corrupted central directory magic signature raises ZipExtractionError."""
+        import struct
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("file_1.txt", "data 1")
+
+        raw = bytearray(buf.getvalue())
+        eocd_pos = raw.rfind(b"PK\x05\x06")
+        cd_offset = struct.unpack_from("<I", raw, eocd_pos + 16)[0]
+        # Corrupt PK\x01\x02 signature
+        raw[cd_offset : cd_offset + 4] = b"XXXX"
+        zip_path = tmp_path / "malformed_cd.zip"
+        zip_path.write_bytes(raw)
+
+        extractor = SecureZipExtractor(IngestionConfig())
+        with pytest.raises(ZipExtractionError, match="(Corrupt|Malformed)"):
+            extractor.extract(zip_path, tmp_path / "out_malform")

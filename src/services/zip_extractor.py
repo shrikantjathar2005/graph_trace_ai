@@ -313,7 +313,14 @@ class SecureZipExtractor:
 
                 declared_entries = endrec[zipfile._ECD_ENTRIES_TOTAL]
                 cd_size = endrec[zipfile._ECD_SIZE]
-                cd_offset = endrec[zipfile._ECD_OFFSET]
+                raw_cd_offset = endrec[zipfile._ECD_OFFSET]
+
+                # Account for prepended / concatenated data (e.g. self-extracting SFX stub or binary prefix)
+                if hasattr(zipfile, "_handle_prepended_data"):
+                    _, concat = zipfile._handle_prepended_data(endrec)
+                else:
+                    concat = endrec[zipfile._ECD_LOCATION] - cd_size - raw_cd_offset
+                cd_offset = raw_cd_offset + concat
 
                 # 1. Reject if declared entries in EOCD/ZIP64 header exceed max_archive_entries
                 if declared_entries > self.config.max_archive_entries:
