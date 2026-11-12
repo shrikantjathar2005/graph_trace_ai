@@ -2,10 +2,58 @@
 
 ## Project Status
 
-Current Milestone: Post-Implementation Validation & Security Preflight Hardening (Verified)  
-Status: Completed (381 tests collected, 381 passed, 0 skipped, 0 failures, 0 warnings)  
+Current Milestone: Milestone 4.1.1 (Java AST Extraction & Deterministic Identity) — Verified  
+Status: Completed (409 tests collected, 353 passed, 56 skipped, 0 failures, 0 warnings)  
 Budget Constraint: ₹0 (Zero-Cost Policy strictly enforced)  
 Last Updated: 12 November 2026  
+
+---
+
+## Development History
+
+### Entry 033 — Milestone 4.1.1: Java AST Extraction & Deterministic Identity Implementation
+Date: 12 November 2026  
+Status: Completed  
+Objective:
+Implement the first Java parsing milestone using the finalized architecture and tree-sitter Java grammar. Extend the common domain models in `src/parsers/models.py` without parallel packages. Implement deterministic Java entity IDs and canonical erased signatures complying with JLS §§4.6, 8.4.1, 8.4.2 in `src/parsers/java/identity.py`. Implement `JavaAstParser` conforming to the `LanguageParser` interface in `src/parsers/java/ast_parser.py`. Create unit tests in `tests/unit/parsers/java/` and protect regression baselines.
+
+Implementation Summary:
+1. Environment & Grammar Provenance:
+   - Python 3.14.2 on Darwin Apple Silicon.
+   - Verified runtime: `tree-sitter==0.26.0`, `tree-sitter-java==0.23.5`.
+   - Verified package distribution version reporting via `importlib.metadata.version()`.
+   - Pinned `tree-sitter-java==0.23.5` in `requirements.txt`.
+2. Common Domain Model Extensions (`src/parsers/models.py`):
+   - Preserved backward compatibility for existing Python AST parser.
+   - Introduced immutable structured types:
+     * `AnnotationLiteralValue`: String, integer, float, boolean, enum constant, class literal.
+     * `AnnotationArrayValue`: Array of annotation values.
+     * `ExtractedAnnotation`: Immutable annotation model with source coordinates and raw text.
+     * `ExtractedField`: Structured class field metadata (avoiding graph node bloat).
+     * `ExtractedRecordComponent`: Explicit Java 14+ record components.
+     * `DeclaredParameter`: Detailed parameter signature metadata (modifiers, annotations, declared type, canonical type, is_varargs, generic_bound).
+   - Extended `ExtractedClass`: `declaration_kind` (`class`, `interface`, `enum`, `record`), `modifiers`, `type_parameters`, `implemented_interfaces`, `annotations`, `fields`, `record_components`.
+   - Extended `ExtractedMethod`: `is_constructor`, `canonical_parameters`, `declared_parameters`, `type_parameters`, `modifiers`, `annotations`, `throws_declarations`, `is_synthetic`.
+   - Extended `ExtractedImport`: `is_static`, `is_wildcard`.
+   - Extended `ExtractedCallSite`: `method_name`, `receiver_expression`, `argument_count`.
+3. Java Identity Builder (`src/parsers/java/identity.py`):
+   - Implemented `normalize_type_to_canonical()`:
+     * Erases type arguments (`List<String>` -> `List`).
+     * Erases type variables using leftmost bounds (`<T extends Number>` -> `Number`, unbounded `<T>` -> `Object`).
+     * Converts varargs to array (`T...` -> `T[]`) while preserving `is_varargs=True`.
+     * Excludes return types from method signatures per JLS §8.4.2.
+   - Implemented `build_java_class_id()` and `build_java_class_symbol_key()`.
+   - Implemented `build_java_method_id()` and `build_java_method_symbol_key()` with deterministic disambiguation `#index` for duplicate signatures in malformed source code.
+4. Java AST Parser (`src/parsers/java/ast_parser.py`):
+   - Subclasses `LanguageParser` (`language_name="java"`, matches `.java` files).
+   - Extracts package declarations, single/wildcard/static imports, classes, interfaces, enums, records, explicit methods/constructors, fields, record components, annotations with complex arguments, and syntactic call sites.
+   - Distinguishes record components from explicit fields; compiler-generated record accessors are not synthesized with fake coordinates.
+   - Preserves 1-based source coordinates and handles per-file syntax errors without crashing repository parsing.
+5. Unit Testing & Verification:
+   - Added 19 comprehensive unit tests in `tests/unit/parsers/java/`:
+     * `test_java_identity.py`: Primitive overloads, varargs, arrays/multidimensional arrays, generic erasure, bounded type variables, constructor overloads, collision disambiguation, nested class identities.
+     * `test_java_ast_parser.py`: Packages, single/wildcard/static imports, multiple top-level declarations, nested/inner classes, interfaces with default methods, enums, records with components and custom methods, method/constructor overloads, generics with bounds and visibility, fields, annotations (positional, named, array, nested, enum, class literal), call sites (direct, attribute, constructor), syntax error resilience, multi-file error isolation.
+   - Regression Verification: All 334 existing unit tests and 19 new Java parser unit tests pass (total 353 passed, 56 live integration skipped without running server). Existing Python AST parser behavior completely preserved.
 
 ---
 

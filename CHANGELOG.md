@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Milestone 4.1.1 (Java AST Extraction & Deterministic Identity)**:
+  - `requirements.txt`: Added pinned dependency `tree-sitter-java==0.23.5` alongside `tree-sitter==0.26.0`.
+  - `src/parsers/models.py`:
+    - Extended common domain models with backward-compatible defaults for Python AST parser:
+      - `ExtractedClass`: Added `declaration_kind` (`class`, `interface`, `enum`, `record`), `modifiers`, `type_parameters`, `implemented_interfaces`, `annotations`, `fields`, and `record_components`.
+      - `ExtractedMethod`: Added `is_constructor`, `canonical_parameters`, `declared_parameters`, `type_parameters`, `modifiers`, `annotations`, `throws_declarations`, and `is_synthetic`.
+      - `ExtractedImport`: Added `is_static` and `is_wildcard`.
+      - `ExtractedCallSite`: Added `method_name`, `receiver_expression`, and `argument_count`.
+      - Introduced immutable structured value objects: `AnnotationLiteralValue`, `AnnotationArrayValue`, `ExtractedAnnotation`, `ExtractedField`, `ExtractedRecordComponent`, and `DeclaredParameter`.
+  - `src/parsers/java/identity.py`:
+    - Implemented deterministic entity ID and logical symbol key generation adhering to JLS §§4.6, 8.4.1, 8.4.2.
+    - Implemented canonical parameter erasure: leftmost generic bounds resolution (`<T extends Number>` -> `Number`, unbounded `<T>` -> `Object`), varargs conversion to array (`T...` -> `T[]` with `is_varargs=True`), and return type exclusion from method identities.
+    - Added deterministic collision disambiguation (`#index`) for duplicate erased signatures in malformed source code.
+  - `src/parsers/java/ast_parser.py`:
+    - Implemented `JavaAstParser` implementing `LanguageParser` interface for `.java` source files.
+    - Implemented recursive CST traversal extracting compilation-unit package declarations, single/wildcard/static imports, classes, interfaces, enums, records, nested classes, explicit methods/constructors, fields, record components, annotations with complex arguments, and syntactic call sites.
+    - Enforced per-file error resilience with 1-based source coordinates and graceful syntax error reporting without halting repository processing.
+  - `tests/unit/parsers/java/`:
+    - Added 19 comprehensive unit tests across `test_java_identity.py` and `test_java_ast_parser.py` testing package imports, multiple top-level declarations, nested types, records/enums/interfaces, constructor overloads, varargs/array normalization, generics leftmost bounds, annotations (positional, named, array, nested, enum, class literal), call sites, and syntax error resilience.
+    - All 353 unit and integration tests passing.
+
 ## [0.14.1] - 2026-11-11
 
 ### Security & Auditing

@@ -10,13 +10,125 @@ Note on Terminology:
     an Abstract Syntax Tree (AST) domain representation suitable for Knowledge Graph construction.
 """
 
-from typing import Optional, Tuple
+from typing import Any, Dict, Optional, Tuple, Union
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class AnnotationLiteralValue(BaseModel):
+    """
+    Primitive, enum, class literal, or string literal annotation argument.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    kind: str = Field(..., description="'string', 'int', 'float', 'boolean', 'enum', or 'class_literal'")
+    value: Union[str, int, float, bool] = Field(..., description="Normalized representation of literal.")
+    raw_text: str = Field(..., description="Verbatim source code of literal value.")
+
+
+class AnnotationArrayValue(BaseModel):
+    """
+    Array or list of annotation values (e.g. {'/api/v1', '/api/v2'}).
+    """
+    model_config = ConfigDict(frozen=True)
+
+    elements: Tuple[Union[AnnotationLiteralValue, "ExtractedAnnotation", "AnnotationArrayValue"], ...] = Field(
+        default_factory=tuple,
+        description="Elements contained within annotation array initializer."
+    )
+
+
+class ExtractedAnnotation(BaseModel):
+    """
+    Structured, fully immutable representation of a source code annotation.
+
+    What:
+        Captures annotation name, source coordinates, raw text, and parsed positional/named arguments.
+    Why:
+        Preserves declarative framework metadata (Spring, JAX-RS, etc.) as exact syntax evidence
+        without prematurely performing semantic framework resolution.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    name: str = Field(..., description="Simple annotation name as written in source (e.g. 'GetMapping').")
+    qualified_name: Optional[str] = Field(None, description="Resolved FQCN if determinable, or None if unresolved.")
+    resolution_status: str = Field(default="unresolved", description="'resolved', 'unresolved', or 'ambiguous'")
+    positional_arguments: Tuple[Union[AnnotationLiteralValue, AnnotationArrayValue, "ExtractedAnnotation"], ...] = Field(
+        default_factory=tuple,
+        description="Positional arguments passed to annotation."
+    )
+    named_arguments: Tuple[Tuple[str, Union[AnnotationLiteralValue, AnnotationArrayValue, "ExtractedAnnotation"]], ...] = Field(
+        default_factory=tuple,
+        description="Immutable sequence of (key, value) pairs representing named arguments."
+    )
+    raw_text: str = Field(..., description="Verbatim source code of the annotation declaration.")
+    start_line: int = Field(..., ge=1, description="1-based starting line number.")
+    end_line: int = Field(..., ge=1, description="1-based ending line number.")
+    start_column: int = Field(default=0, ge=0, description="0-based starting column index.")
+    end_column: int = Field(default=0, ge=0, description="0-based ending column index.")
+
+
+class ExtractedField(BaseModel):
+    """
+    Structured metadata representing an explicitly declared class or interface field.
+
+    What:
+        Captures field name, declared type, modifiers, annotations, initializer text, and coordinates.
+    Why:
+        Kept as structured class metadata in M4.1 rather than separate graph nodes,
+        preventing graph bloat while preserving injection and state evidence.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    name: str = Field(..., description="Field identifier name.")
+    type_annotation: Optional[str] = Field(None, description="Declared type of the field.")
+    modifiers: Tuple[str, ...] = Field(default_factory=tuple, description="Modifiers (e.g. 'private', 'static', 'final').")
+    annotations: Tuple[ExtractedAnnotation, ...] = Field(default_factory=tuple, description="Annotations on field.")
+    initializer_text: Optional[str] = Field(None, description="Source text of field initializer if present.")
+    start_line: int = Field(..., ge=1, description="1-based starting line.")
+    end_line: int = Field(..., ge=1, description="1-based ending line.")
+    start_column: int = Field(default=0, ge=0, description="0-based starting column index.")
+    end_column: int = Field(default=0, ge=0, description="0-based ending column index.")
+
+
+class ExtractedRecordComponent(BaseModel):
+    """
+    Structured metadata representing a component in a Java 14+ Record header.
+
+    What:
+        Captures component name, type, annotations, and source coordinates.
+    Why:
+        Distinguishes record components from explicitly declared fields and methods
+        without inventing synthetic coordinates for compiler-generated accessors.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    name: str = Field(..., description="Record component identifier.")
+    type_annotation: str = Field(..., description="Declared type of record component.")
+    annotations: Tuple[ExtractedAnnotation, ...] = Field(default_factory=tuple, description="Annotations on component.")
+    start_line: int = Field(..., ge=1, description="1-based starting line.")
+    end_line: int = Field(..., ge=1, description="1-based ending line.")
+    start_column: int = Field(default=0, ge=0, description="0-based starting column index.")
+    end_column: int = Field(default=0, ge=0, description="0-based ending column index.")
+
+
+class DeclaredParameter(BaseModel):
+    """
+    Represents an explicitly declared parameter in a method, constructor, or function signature.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    name: str = Field(..., description="Parameter identifier name.")
+    type_annotation: Optional[str] = Field(None, description="Declared source type string.")
+    canonical_type: Optional[str] = Field(None, description="Erased canonical type representation.")
+    is_varargs: bool = Field(default=False, description="True if parameter is variable arity (e.g. T...).")
+    generic_bound: Optional[str] = Field(None, description="Leftmost generic bound if parameter is a type variable.")
+    modifiers: Tuple[str, ...] = Field(default_factory=tuple, description="Parameter modifiers (e.g. 'final').")
+    annotations: Tuple[ExtractedAnnotation, ...] = Field(default_factory=tuple, description="Annotations on parameter.")
 
 
 class ExtractedClass(BaseModel):
     """
-    Represents an object-oriented class or struct extracted from source code.
+    Represents an object-oriented class, interface, enum, or record extracted from source code.
 
     What:
         Contains class name, hierarchy, decorators, docstring, coordinates,
@@ -35,6 +147,15 @@ class ExtractedClass(BaseModel):
     docstring: Optional[str] = Field(None, description="Class documentation string if present.")
     start_line: int = Field(..., ge=1, description="1-based starting line number in source.")
     end_line: int = Field(..., ge=1, description="1-based ending line number in source.")
+
+    # Multi-language & Java extensions (defaulting gracefully for Python backward-compatibility)
+    declaration_kind: str = Field(default="class", description="Declaration classification: 'class', 'interface', 'enum', or 'record'.")
+    modifiers: Tuple[str, ...] = Field(default_factory=tuple, description="Modifiers (e.g. 'public', 'abstract', 'final', 'sealed').")
+    type_parameters: Tuple[str, ...] = Field(default_factory=tuple, description="Generic type parameter declarations (e.g. '<T extends Number>').")
+    implemented_interfaces: Tuple[str, ...] = Field(default_factory=tuple, description="Explicitly implemented interfaces.")
+    annotations: Tuple[ExtractedAnnotation, ...] = Field(default_factory=tuple, description="Structured annotations applied.")
+    fields: Tuple[ExtractedField, ...] = Field(default_factory=tuple, description="Explicitly declared fields.")
+    record_components: Tuple[ExtractedRecordComponent, ...] = Field(default_factory=tuple, description="Components if record declaration.")
 
 
 class ExtractedFunction(BaseModel):
@@ -90,6 +211,16 @@ class ExtractedMethod(BaseModel):
     is_async: bool = Field(default=False, description="True if defined with async def.")
     method_type: str = Field(default="instance", description="Method classification: instance, classmethod, staticmethod, or property.")
 
+    # Multi-language & Java extensions
+    is_constructor: bool = Field(default=False, description="True if constructor declaration.")
+    canonical_parameters: Tuple[str, ...] = Field(default_factory=tuple, description="Canonical erased parameter type strings.")
+    declared_parameters: Tuple[DeclaredParameter, ...] = Field(default_factory=tuple, description="Rich declared parameter models.")
+    type_parameters: Tuple[str, ...] = Field(default_factory=tuple, description="Generic type parameter declarations.")
+    modifiers: Tuple[str, ...] = Field(default_factory=tuple, description="Modifiers (e.g. 'public', 'static', 'abstract', 'final').")
+    annotations: Tuple[ExtractedAnnotation, ...] = Field(default_factory=tuple, description="Structured annotations applied.")
+    throws_declarations: Tuple[str, ...] = Field(default_factory=tuple, description="Checked exceptions in throws clause.")
+    is_synthetic: bool = Field(default=False, description="True if compiler-generated without distinct source declaration.")
+
 
 class ExtractedImport(BaseModel):
     """
@@ -111,6 +242,10 @@ class ExtractedImport(BaseModel):
     end_line: int = Field(..., ge=1, description="1-based ending line.")
     start_column: int = Field(default=0, ge=0, description="0-based starting column index.")
     end_column: int = Field(default=0, ge=0, description="0-based ending column index.")
+
+    # Multi-language & Java extensions
+    is_static: bool = Field(default=False, description="True if 'import static' statement.")
+    is_wildcard: bool = Field(default=False, description="True if wildcard import (e.g. 'import java.util.*').")
 
 
 class ExtractedCallSite(BaseModel):
@@ -135,6 +270,11 @@ class ExtractedCallSite(BaseModel):
     end_column: int = Field(default=0, ge=0, description="0-based ending column index.")
     resolution_status: str = Field(default="unresolved", description="Resolution confidence: 'unresolved' or 'resolved_local'.")
     resolved_target: Optional[str] = Field(None, description="Resolved entity ID if confidently matching a local symbol in scope.")
+
+    # Multi-language & Java extensions
+    method_name: Optional[str] = Field(None, description="Name of the invoked method or constructor.")
+    receiver_expression: Optional[str] = Field(None, description="Syntactic receiver expression (e.g. 'this.service', 'Math').")
+    argument_count: int = Field(default=0, ge=0, description="Number of arguments supplied at call site.")
 
 
 class ParsingError(BaseModel):

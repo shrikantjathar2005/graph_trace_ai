@@ -51,15 +51,17 @@ This guide explains the internal modules of GraphTrace AI, their specific respon
 ## 2. Module Specifications
 
 ### Module 1: Artifact Intelligence (`Member 1`)
-* **Package**: `src/parsers` (`src/parsers/python/`, `src/parsers/base.py`, `src/parsers/models.py`)
+* **Package**: `src/parsers` (`src/parsers/python/`, `src/parsers/java/`, `src/parsers/base.py`, `src/parsers/models.py`)
 * **Key Components**:
   - `ParsingOrchestrator`: Routes indexed files from `SnapshotManifest` to language parsers without re-scanning disk.
   - `PythonAstParser`: Tree-sitter implementation extracting Python AST entities.
   - `PythonAstVisitor`: Recursively walks CSTs, maintains scope hierarchies, and extracts coordinates.
   - `PythonAttributeExtractor`: Heuristic extraction for docstrings, decorators, annotations, method types, and call types.
+  - `JavaAstParser`: Tree-sitter implementation extracting Java AST entities (M4.1.1).
+  - `identity.py` (`src/parsers/java/`): Deterministic entity ID generation and canonical erased signature normalizer complying with JLS §§4.6, 8.4.1, 8.4.2.
 * **Responsibilities**:
-  1. Parse source code without executing it using AST / Tree-sitter parsers.
-  2. Identify classes, interfaces, methods, functions, imports, calls, and inheritance.
+  1. Parse source code without executing it using AST / Tree-sitter parsers (Python, Java).
+  2. Identify classes, interfaces, enums, records, methods, constructors, functions, imports, calls, fields, record components, and annotations.
   3. Extract requirements from SRS documents (IDs, titles, descriptions).
   4. Detect test suites (pytest/unittest/jest) and map assertion targets.
   5. Parse markdown docs and associate sections with architectural modules.

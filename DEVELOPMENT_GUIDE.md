@@ -745,6 +745,34 @@ GraphTrace AI allows developers to connect their own API keys and select their p
    curl -X DELETE http://127.0.0.1:8000/api/v1/llm/providers/configure
    ```
 
+---
+
+## 16. Java AST Parser & Identity (Milestone 4.1.1)
+
+### 16.1 Supported Capabilities
+* **Grammar & Engine**: Tree-sitter Java (`tree-sitter==0.26.0`, `tree-sitter-java==0.23.5`).
+* **Entity Extraction**:
+  - Class declarations: `class`, `interface`, `enum`, `record`.
+  - Nested, inner, and multiple top-level declarations.
+  - Method and constructor declarations.
+  - Record components (distinguished from explicit fields; compiler accessors are not synthesized with fake coordinates).
+  - Explicit fields with type annotations, modifiers, annotations, and initializers.
+  - Annotations: simple name, verbatim source, positional arguments, named key-value arguments, array initializers, nested annotations, enum constants, and class literals.
+  - Syntactic call sites: unqualified calls, receiver attribute calls, constructor creations (marked `unresolved`).
+* **Deterministic Identity Grammar (JLS §§4.6, 8.4.1, 8.4.2)**:
+  - Class: `class:<snap>:<file>:<fully_qualified_name>`
+  - Method: `method:<snap>:<file>:<qualname>:<member_name>(<canonical_param_signatures>)[#disambig]`
+  - Constructor: `method:<snap>:<file>:<qualname>:<simple_class_name>(<canonical_param_signatures>)[#disambig]`
+  - Parameter Normalization:
+    - Varargs `T...` canonicalized to `T[]` with `is_varargs=True` preserved in metadata.
+    - Generic erasure: type arguments stripped (`List<String>` -> `List`).
+    - Type variables: leftmost bound used (`T extends Number` -> `Number`, unbounded `T` -> `Object`).
+    - Duplicate malformed signatures disambiguated with deterministic `#index` suffix and syntax diagnostics.
+* **Scope & Boundaries**:
+  - M4.1.1 is strictly limited to **syntax extraction**.
+  - Semantic cross-file resolution (`CALLS` target linking, import target resolution, Spring stereotype classification, endpoint synthesis) is reserved for subsequent milestones (M4.1.2, M4.1.3).
+
+
 
 
 
