@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GraphTrace AI · Repository Explorer</title>
+<meta name="description" content="Explore the GraphTrace AI repository, inspect source evidence and trace connections between components.">
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css">
+<script defer src="current.js"></script><script defer src="graph.js"></script><script defer src="app.js"></script>
+</head>
+<body>
+<header>
+  <button class="brand" id="home" aria-label="Repository overview"><img src="mark.svg" alt=""><span>GraphTrace <b>AI</b></span></button>
+  <span class="divider first"></span>
+  <div class="project"><span data-i="github"></span><span id="reponame">GraphTrace-AI</span></div>
+  <button class="branch" id="snapshot" aria-label="Repository snapshot details" aria-expanded="false"><span data-i="branch"></span><span id="version">main</span><span data-i="down"></span></button>
+  <div class="spacer"></div>
+  <button class="search" id="search" aria-label="Search repository"><span data-i="search"></span><span>Search files, modules, routes…</span><kbd>⌘ K</kbd></button>
+  <button class="primary" id="trace"><span data-i="route"></span><span>Trace path</span></button>
+  <span class="divider"></span>
+  <button class="icon" id="theme" title="Dark mode" aria-label="Dark mode"><span data-i="moon"></span></button>
+  <button class="icon" id="help" title="Explorer guide" aria-label="Explorer guide"><span data-i="help"></span></button>
+</header>
+<main>
+  <section id="work" aria-label="Repository explorer">
+    <div id="map" tabindex="0" aria-label="Interactive repository graph">
+      <div id="world"><svg id="links" aria-hidden="true"></svg><div id="bubbles"></div></div>
+    </div>
+    <div id="list" hidden></div>
+    <div class="toolbar">
+      <div class="modes float">
+        <button id="graphmode" class="active" aria-pressed="true"><span data-i="network"></span>Graph</button>
+        <button id="treemode" aria-pressed="false"><span data-i="tree"></span>Tree</button>
+      </div>
+      <button id="filters" aria-label="Filters" class="float" aria-expanded="false"><span data-i="filter"></span><span>Filters</span><span data-i="down"></span></button>
+      <button class="float" id="allfiles" aria-label="Toggle all files" aria-pressed="false">All files</button>
+      <div class="spacer"></div>
+      <button class="float icon" id="reset" title="Reset to repository overview" aria-label="Reset to repository overview"><span data-i="reset"></span></button>
+      <button class="float icon" id="expand" title="Focus mode" aria-label="Focus mode"><span data-i="expand"></span></button>
+      <button class="float icon" id="showpanel" title="Show node details" aria-label="Show node details"><span data-i="panel"></span></button>
+    </div>
+    <div id="crumbs"></div>
+    <div id="pagetools"></div>
+    <div id="hud">
+      <div class="float legend"><button id="legend" aria-expanded="false">Legend<span data-i="up"></span></button><span class="divider"></span><span><i></i>Verified</span><span><i class="dashed"></i>Inferred</span></div>
+      <div class="float zoom">
+        <button class="icon" id="less" title="Zoom out" aria-label="Zoom out"><span data-i="minus"></span></button>
+        <button id="scale" title="Reset zoom">100%</button>
+        <button class="icon" id="more" title="Zoom in" aria-label="Zoom in"><span data-i="plus"></span></button>
+        <span class="divider"></span><button class="icon" id="fit" title="Fit graph" aria-label="Fit graph"><span data-i="fit"></span></button>
+      </div>
+    </div>
+    <div id="hover" role="tooltip" hidden></div>
+    <div id="empty" hidden></div>
+  </section>
+  <aside id="details" aria-label="Node details"></aside>
+</main>
+<footer>
+  <div class="status"><span class="dot"></span><span id="totals"></span></div>
+  <div class="hints"><span data-i="mouse"></span>Scroll to zoom<span>·</span>Drag to pan<span>·</span>Double-click to expand</div>
+  <div class="secure"><span data-i="branch"></span>Snapshot<span class="divider"></span><span data-i="commit"></span><span id="hash"></span></div>
+</footer>
+<div id="pop" class="float" hidden></div>
+<dialog id="modal"></dialog>
+<div role="status" id="notice" hidden></div>
+</body></html>

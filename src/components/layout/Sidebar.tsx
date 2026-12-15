@@ -63,6 +63,14 @@ export function Sidebar() {
       <nav>
         {navPrimary.map(renderItem)}
         <div className="nav-rule" />
+        <a
+          className="control nav-item"
+          href="/repository-explorer/index.html"
+          title="Explore the GraphTrace-AI repository snapshot"
+        >
+          <Icon name="branch" size={16} />
+          <span className="flex-1 text-left">Repo Explorer</span>
+        </a>
         {navSecondary.map(renderItem)}
       </nav>
 
