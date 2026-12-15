@@ -343,8 +343,8 @@ export default function OverviewPage() {
         <section className="graph-panel panel">
           <div className="panel-header graph-header">
             <div>
-              <h2>System Architecture Map</h2>
-              <p>Visualize the structure, dependencies, and blast radius in your codebase</p>
+              <h2>Dependency graph</h2>
+              <p>Select a node to inspect its connections</p>
             </div>
             <div className="panel-actions">
               <div className="search-box">

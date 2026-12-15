@@ -107,6 +107,7 @@
   align-items: center;
   gap: 8px;
   min-height: 56px;
+  height: 100%;
   padding: 7px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -203,6 +204,10 @@
 
 .workspace .canvas :global(.graph-node) {
   transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease, opacity 160ms ease;
+}
+
+.workspace .canvas :global(.graph-node.faded) {
+  opacity: .55;
 }
 
 @media (prefers-reduced-motion: no-preference) {
