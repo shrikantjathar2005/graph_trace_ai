@@ -187,6 +187,11 @@
 .canvas {
   isolation: isolate;
   background-color: color-mix(in srgb, var(--surface-solid) 55%, transparent);
+}
+
+.graphContent {
+  position: absolute;
+  inset: 0;
   transition: transform 240ms ease;
 }
 

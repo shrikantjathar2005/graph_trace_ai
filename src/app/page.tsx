@@ -375,129 +375,131 @@ export default function OverviewPage() {
             </div>
           </div>
 
-          <div
-            className={`graph-canvas ${motion.canvas}`}
-            style={{
-              transform:
-                zoomLevel === "1.25x"
-                  ? "scale(1.08)"
-                  : zoomLevel === "0.75x"
-                  ? "scale(0.92)"
-                  : "scale(1)",
-            }}
-          >
-            {/* SVG Connecting Edges with Arrowheads */}
-            <svg
-              className="edges"
-              viewBox="0 0 800 390"
-              preserveAspectRatio="none"
-              aria-hidden="true"
+          <div className={`graph-canvas ${motion.canvas}`}>
+            <div
+              className={motion.graphContent}
+              style={{
+                transform:
+                  zoomLevel === "1.25x"
+                    ? "scale(1.08)"
+                    : zoomLevel === "0.75x"
+                    ? "scale(0.92)"
+                    : "scale(1)",
+              }}
             >
-              <defs>
-                <marker
-                  id="arrowhead"
-                  markerWidth="8"
-                  markerHeight="8"
-                  refX="7"
-                  refY="3"
-                  orient="auto"
-                >
-                  <path d="M0,0 L0,6 L7,3 z" />
-                </marker>
-              </defs>
+              {/* SVG Connecting Edges with Arrowheads */}
+              <svg
+                className="edges"
+                viewBox="0 0 800 390"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                <defs>
+                  <marker
+                    id="arrowhead"
+                    markerWidth="8"
+                    markerHeight="8"
+                    refX="7"
+                    refY="3"
+                    orient="auto"
+                  >
+                    <path d="M0,0 L0,6 L7,3 z" />
+                  </marker>
+                </defs>
 
-              <path
-                className={
-                  selected === "Frontend" || selected === "API Gateway"
-                    ? "edge active"
-                    : "edge"
-                }
-                d="M400 65V108"
-              />
-              <path
-                className={
-                  selected === "API Gateway" || selected === "Auth Service"
-                    ? "edge active"
-                    : "edge"
-                }
-                d="M400 165V190H190V225"
-              />
-              <path
-                className={
-                  selected === "API Gateway" || selected === "Order Service"
-                    ? "edge active"
-                    : "edge"
-                }
-                d="M400 165V225"
-              />
-              <path
-                className={
-                  selected === "API Gateway" || selected === "Payment"
-                    ? "edge active"
-                    : "edge"
-                }
-                d="M400 165V190H610V225"
-              />
-              <path
-                className={
-                  selected === "Auth Service" || selected === "PostgreSQL"
-                    ? "edge active"
-                    : "edge"
-                }
-                d="M190 282V310H400V345"
-              />
-              <path
-                className={
-                  selected === "Order Service" || selected === "PostgreSQL"
-                    ? "edge active"
-                    : "edge"
-                }
-                d="M400 282V345"
-              />
-              <path
-                className={
-                  selected === "Payment" || selected === "PostgreSQL"
-                    ? "edge active"
-                    : "edge"
-                }
-                d="M610 282V310H400V345"
-              />
-            </svg>
+                <path
+                  className={
+                    selected === "Frontend" || selected === "API Gateway"
+                      ? "edge active"
+                      : "edge"
+                  }
+                  d="M400 65V108"
+                />
+                <path
+                  className={
+                    selected === "API Gateway" || selected === "Auth Service"
+                      ? "edge active"
+                      : "edge"
+                  }
+                  d="M400 165V190H190V225"
+                />
+                <path
+                  className={
+                    selected === "API Gateway" || selected === "Order Service"
+                      ? "edge active"
+                      : "edge"
+                  }
+                  d="M400 165V225"
+                />
+                <path
+                  className={
+                    selected === "API Gateway" || selected === "Payment"
+                      ? "edge active"
+                      : "edge"
+                  }
+                  d="M400 165V190H610V225"
+                />
+                <path
+                  className={
+                    selected === "Auth Service" || selected === "PostgreSQL"
+                      ? "edge active"
+                      : "edge"
+                  }
+                  d="M190 282V310H400V345"
+                />
+                <path
+                  className={
+                    selected === "Order Service" || selected === "PostgreSQL"
+                      ? "edge active"
+                      : "edge"
+                  }
+                  d="M400 282V345"
+                />
+                <path
+                  className={
+                    selected === "Payment" || selected === "PostgreSQL"
+                      ? "edge active"
+                      : "edge"
+                  }
+                  d="M610 282V310H400V345"
+                />
+              </svg>
 
-            {/* Interactive Graph Nodes */}
-            {(Object.keys(nodeDetailsMap) as NodeName[]).map((name) => {
-              const details = nodeDetailsMap[name];
-              const isSelected = selected === name;
-              const isFaded =
-                selected !== name && !relatedGraph[selected].includes(name);
-              const nodeClass = `node-${name.toLowerCase().replaceAll(" ", "-")}`;
+              {/* Interactive Graph Nodes */}
+              {(Object.keys(nodeDetailsMap) as NodeName[]).map((name) => {
+                const details = nodeDetailsMap[name];
+                const isSelected = selected === name;
+                const isFaded =
+                  selected !== name && !relatedGraph[selected].includes(name);
+                const nodeClass = `node-${name.toLowerCase().replaceAll(" ", "-")}`;
 
-              // If search is active, highlight matching
-              const isMatch =
-                !graphSearch ||
-                name.toLowerCase().includes(graphSearch.toLowerCase()) ||
-                details.meta.toLowerCase().includes(graphSearch.toLowerCase());
+                // If search is active, highlight matching
+                const isMatch =
+                  !graphSearch ||
+                  name.toLowerCase().includes(graphSearch.toLowerCase()) ||
+                  details.meta.toLowerCase().includes(graphSearch.toLowerCase());
 
-              return (
-                <button
-                  type="button"
-                  key={name}
-                  className={`control graph-node ${nodeClass} ${
-                    isSelected ? "selected" : ""
-                  } ${isFaded || !isMatch ? "faded" : ""}`}
-                  aria-pressed={isSelected}
-                  onClick={() => setSelected(name)}
-                >
-                  <span className="node-icon">
-                    <Icon name={details.icon} size={16} />
-                  </span>
-                  <span className="node-copy">
-                    <b>{name}</b>
-                    <small>{details.meta}</small>
-                  </span>
-                </button>
-              );
-            })}
+                return (
+                  <button
+                    type="button"
+                    key={name}
+                    className={`control graph-node ${nodeClass} ${
+                      isSelected ? "selected" : ""
+                    } ${isFaded || !isMatch ? "faded" : ""}`}
+                    aria-pressed={isSelected}
+                    onClick={() => setSelected(name)}
+                  >
+                    <span className="node-icon">
+                      <Icon name={details.icon} size={16} />
+                    </span>
+                    <span className="node-copy">
+                      <b>{name}</b>
+                      <small>{details.meta}</small>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
 
             {/* Zoom Controls */}
             <div className="zoom-controls">
