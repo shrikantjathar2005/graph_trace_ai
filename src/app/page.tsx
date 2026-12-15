@@ -266,61 +266,77 @@ const kpis: [IconName, string, string][] = [
   ["trace", "24", "Requirements"],
 ];
 
-const relatedGraph: Record<NodeName, NodeName[]> = {
-  Frontend: ["API Gateway"],
-  "API Gateway": ["Frontend", "Auth Service", "Order Service", "Payment"],
-  "Auth Service": ["API Gateway", "PostgreSQL"],
-  "Order Service": ["API Gateway", "PostgreSQL"],
-  Payment: ["API Gateway", "PostgreSQL"],
-  PostgreSQL: ["Auth Service", "Order Service", "Payment"],
-};
+const nodeNames = Object.keys(nodeDetailsMap) as NodeName[];
+
+const connections: { source: NodeName; target: NodeName; path: string }[] = [
+  { source: "Frontend", target: "API Gateway", path: "M400 65V108" },
+  { source: "API Gateway", target: "Auth Service", path: "M400 165V190H190V225" },
+  { source: "API Gateway", target: "Order Service", path: "M400 165V225" },
+  { source: "API Gateway", target: "Payment", path: "M400 165V190H610V225" },
+  { source: "Auth Service", target: "PostgreSQL", path: "M190 282V310H400V345" },
+  { source: "Order Service", target: "PostgreSQL", path: "M400 282V345" },
+  { source: "Payment", target: "PostgreSQL", path: "M610 282V310H400V345" },
+];
+
+const zoomSteps = [90, 100, 110] as const;
 
 export default function OverviewPage() {
   const router = useRouter();
-  const [mode, setMode] = useState("Graph");
+  const [focusPath, setFocusPath] = useState(false);
   const [selected, setSelected] = useState<NodeName>("Auth Service");
   const [inspectorTab, setInspectorTab] = useState("Overview");
   const [evidenceVisible, setEvidenceVisible] = useState(true);
   const [graphSearch, setGraphSearch] = useState("");
-  const [zoomLevel, setZoomLevel] = useState("1:1");
+  const [zoomIndex, setZoomIndex] = useState(1);
 
   const current = nodeDetailsMap[selected];
+  const zoom = zoomSteps[zoomIndex];
+  const query = graphSearch.trim().toLowerCase();
+  const isActiveConnection = ({ source, target }: (typeof connections)[number]) =>
+    source === selected || target === selected;
+  const activeConnections = connections.filter(isActiveConnection);
+  const showFocusedPath = focusPath && !query;
+  const visibleConnections = showFocusedPath ? activeConnections : connections;
+  const visibleNodes = showFocusedPath
+    ? nodeNames.filter((name) => activeConnections.some(({ source, target }) => name === source || name === target))
+    : nodeNames;
+  const matches = query
+    ? nodeNames.filter((name) => {
+        const { meta, display, filePath } = nodeDetailsMap[name];
+        return [name, meta, display, filePath].some((value) => value.toLowerCase().includes(query));
+      })
+    : [];
+  const graphStatus = query
+    ? matches.length === 0
+      ? "No matching components"
+      : `${matches.length} ${matches.length === 1 ? "match" : "matches"} · Enter to inspect`
+    : `${visibleNodes.length} components · ${visibleConnections.length} connections`;
 
-  const handleZoomIn = () => setZoomLevel("1.25x");
-  const handleZoomReset = () => setZoomLevel("1:1");
-  const handleZoomOut = () => setZoomLevel("0.75x");
+  const handleSearchSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const match = matches[0];
+    if (!match) return;
+    setSelected(match);
+    setGraphSearch("");
+  };
 
   return (
     <>
       {/* Central Workspace */}
       <main className={`workspace ${motion.workspace}`}>
-        {/* Workspace Toolbar */}
-        <div className="workspace-toolbar">
+        <header className={motion.overviewHeader}>
           <div>
-            <h1 className={motion.heading}>System Architecture Map</h1>
-            <span className={motion.sampleLabel}>Sample data</span>
+            <div className={motion.titleRow}>
+              <h1 className={motion.heading}>System architecture</h1>
+              <span className={motion.sampleLabel}>Sample data</span>
+            </div>
+            <p>Trace dependencies, read evidence, and assess the impact of a change.</p>
           </div>
-
-          <div className="mode-switch">
-            {["Graph", "Blueprint", "Layers"].map((x) => (
-              <button
-                key={x}
-                type="button"
-                className={`control ${mode === x ? "active" : ""}`}
-                onClick={() => setMode(x)}
-              >
-                {x}
-              </button>
-            ))}
-            <Link
-              href="/graph"
-              className="control px-2 hover:text-white"
-              title="Open full 8-tier knowledge graph explorer"
-            >
-              <Icon name="maximize" size={14} />
-            </Link>
-          </div>
-        </div>
+          <Link href="/graph" className={motion.mapLink}>
+            <Icon name="map" size={16} />
+            Open System Map
+          </Link>
+        </header>
 
         {/* 5 Glass KPI Cards */}
         <div className="kpi-row">
@@ -337,56 +353,42 @@ export default function OverviewPage() {
           ))}
         </div>
 
-        <WorkspaceShortcuts />
-
         {/* Graph Panel Canvas */}
         <section className="graph-panel panel">
-          <div className="panel-header graph-header">
+          <div className={`panel-header graph-header ${motion.graphHeader}`}>
             <div>
               <h2>Dependency graph</h2>
-              <p>Select a node to inspect its connections</p>
+              <p id="graph-search-status" role="status">{graphStatus}</p>
             </div>
-            <div className="panel-actions">
-              <div className="search-box">
-                <Icon name="search" size={14} />
+            <div className={`panel-actions ${motion.graphActions}`}>
+              <form className={`search-box ${motion.graphSearch}`} role="search" onSubmit={handleSearchSubmit}>
+                <Icon name="search" size={15} />
                 <input
-                  aria-label="Search in graph..."
-                  placeholder="Search in graph..."
+                  type="search"
+                  aria-label="Find a component"
+                  aria-describedby="graph-search-status"
+                  placeholder="Find a component"
                   value={graphSearch}
-                  onChange={(e) => setGraphSearch(e.target.value)}
+                  onChange={(event) => setGraphSearch(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") setGraphSearch("");
+                  }}
                 />
-              </div>
+              </form>
               <button
                 type="button"
-                className="control small-button"
-                onClick={() => router.push("/graph")}
+                className={`control small-button ${motion.focusButton}`}
+                aria-pressed={focusPath}
+                onClick={() => setFocusPath((active) => !active)}
               >
-                <Icon name="filter" size={13} />
-                Filters
-              </button>
-              <button
-                type="button"
-                className="control icon-button"
-                aria-label="More options"
-                onClick={() => alert("Architecture Map mode: " + mode)}
-              >
-                <Icon name="more" size={15} />
+                <Icon name="trace" size={15} />
+                Focus path
               </button>
             </div>
           </div>
 
           <div className={`graph-canvas ${motion.canvas}`}>
-            <div
-              className={motion.graphContent}
-              style={{
-                transform:
-                  zoomLevel === "1.25x"
-                    ? "scale(1.08)"
-                    : zoomLevel === "0.75x"
-                    ? "scale(0.92)"
-                    : "scale(1)",
-              }}
-            >
+            <div className={motion.graphContent} style={{ transform: `scale(${zoom / 100})` }}>
               {/* SVG Connecting Edges with Arrowheads */}
               <svg
                 className="edges"
@@ -407,77 +409,20 @@ export default function OverviewPage() {
                   </marker>
                 </defs>
 
-                <path
-                  className={
-                    selected === "Frontend" || selected === "API Gateway"
-                      ? "edge active"
-                      : "edge"
-                  }
-                  d="M400 65V108"
-                />
-                <path
-                  className={
-                    selected === "API Gateway" || selected === "Auth Service"
-                      ? "edge active"
-                      : "edge"
-                  }
-                  d="M400 165V190H190V225"
-                />
-                <path
-                  className={
-                    selected === "API Gateway" || selected === "Order Service"
-                      ? "edge active"
-                      : "edge"
-                  }
-                  d="M400 165V225"
-                />
-                <path
-                  className={
-                    selected === "API Gateway" || selected === "Payment"
-                      ? "edge active"
-                      : "edge"
-                  }
-                  d="M400 165V190H610V225"
-                />
-                <path
-                  className={
-                    selected === "Auth Service" || selected === "PostgreSQL"
-                      ? "edge active"
-                      : "edge"
-                  }
-                  d="M190 282V310H400V345"
-                />
-                <path
-                  className={
-                    selected === "Order Service" || selected === "PostgreSQL"
-                      ? "edge active"
-                      : "edge"
-                  }
-                  d="M400 282V345"
-                />
-                <path
-                  className={
-                    selected === "Payment" || selected === "PostgreSQL"
-                      ? "edge active"
-                      : "edge"
-                  }
-                  d="M610 282V310H400V345"
-                />
+                {visibleConnections.map((connection) => (
+                  <path
+                    key={`${connection.source}-${connection.target}`}
+                    className={isActiveConnection(connection) ? "edge active" : "edge"}
+                    d={connection.path}
+                  />
+                ))}
               </svg>
 
-              {/* Interactive Graph Nodes */}
-              {(Object.keys(nodeDetailsMap) as NodeName[]).map((name) => {
+              {visibleNodes.map((name) => {
                 const details = nodeDetailsMap[name];
                 const isSelected = selected === name;
-                const isFaded =
-                  selected !== name && !relatedGraph[selected].includes(name);
+                const isMatch = matches.includes(name);
                 const nodeClass = `node-${name.toLowerCase().replaceAll(" ", "-")}`;
-
-                // If search is active, highlight matching
-                const isMatch =
-                  !graphSearch ||
-                  name.toLowerCase().includes(graphSearch.toLowerCase()) ||
-                  details.meta.toLowerCase().includes(graphSearch.toLowerCase());
 
                 return (
                   <button
@@ -485,7 +430,7 @@ export default function OverviewPage() {
                     key={name}
                     className={`control graph-node ${nodeClass} ${
                       isSelected ? "selected" : ""
-                    } ${isFaded || !isMatch ? "faded" : ""}`}
+                    } ${query && !isMatch ? "faded" : ""} ${isMatch ? motion.searchMatch : ""}`}
                     aria-pressed={isSelected}
                     onClick={() => setSelected(name)}
                   >
@@ -506,7 +451,8 @@ export default function OverviewPage() {
               <button
                 type="button"
                 className="control"
-                onClick={handleZoomIn}
+                onClick={() => setZoomIndex((index) => Math.min(index + 1, zoomSteps.length - 1))}
+                disabled={zoomIndex === zoomSteps.length - 1}
                 aria-label="Zoom in"
                 title="Zoom in"
               >
@@ -515,16 +461,17 @@ export default function OverviewPage() {
               <button
                 type="button"
                 className="control"
-                onClick={handleZoomReset}
+                onClick={() => setZoomIndex(1)}
                 aria-label="Reset zoom"
                 title="Reset zoom"
               >
-                {zoomLevel}
+                {zoom}%
               </button>
               <button
                 type="button"
                 className="control"
-                onClick={handleZoomOut}
+                onClick={() => setZoomIndex((index) => Math.max(index - 1, 0))}
+                disabled={zoomIndex === 0}
                 aria-label="Zoom out"
                 title="Zoom out"
               >
@@ -536,19 +483,17 @@ export default function OverviewPage() {
             <div className="graph-legend">
               <span>
                 <i className="legend-line solid" />
-                Calls
-              </span>
-              <span>
-                <i className="legend-line dashed" />
-                Depends on
+                Connection
               </span>
               <span>
                 <i className="legend-line active" />
-                Active path
+                Selected path
               </span>
             </div>
           </div>
         </section>
+
+        <WorkspaceShortcuts />
       </main>
 
       {/* Right Inspector Panel */}
