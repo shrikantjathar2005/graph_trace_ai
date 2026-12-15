@@ -4,6 +4,8 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Icon, IconName } from "@/components/ui/Icons";
+import { WorkspaceShortcuts } from "./WorkspaceShortcuts";
+import motion from "./overview-motion.module.css";
 
 type NodeName =
   | "Frontend"
@@ -291,15 +293,12 @@ export default function OverviewPage() {
   return (
     <>
       {/* Central Workspace */}
-      <main className="workspace">
+      <main className={`workspace ${motion.workspace}`}>
         {/* Workspace Toolbar */}
         <div className="workspace-toolbar">
           <div>
-            <h1>System Architecture Map</h1>
-            <span className="live-status">
-              <i />
-              Repository synced 2 min ago
-            </span>
+            <h1 className={motion.heading}>System Architecture Map</h1>
+            <span className={motion.sampleLabel}>Sample data</span>
           </div>
 
           <div className="mode-switch">
@@ -338,6 +337,8 @@ export default function OverviewPage() {
           ))}
         </div>
 
+        <WorkspaceShortcuts />
+
         {/* Graph Panel Canvas */}
         <section className="graph-panel panel">
           <div className="panel-header graph-header">
@@ -375,7 +376,7 @@ export default function OverviewPage() {
           </div>
 
           <div
-            className="graph-canvas"
+            className={`graph-canvas ${motion.canvas}`}
             style={{
               transform:
                 zoomLevel === "1.25x"
@@ -383,7 +384,6 @@ export default function OverviewPage() {
                   : zoomLevel === "0.75x"
                   ? "scale(0.92)"
                   : "scale(1)",
-              transition: "transform 240ms ease",
             }}
           >
             {/* SVG Connecting Edges with Arrowheads */}
@@ -485,6 +485,7 @@ export default function OverviewPage() {
                   className={`control graph-node ${nodeClass} ${
                     isSelected ? "selected" : ""
                   } ${isFaded || !isMatch ? "faded" : ""}`}
+                  aria-pressed={isSelected}
                   onClick={() => setSelected(name)}
                 >
                   <span className="node-icon">

@@ -1,0 +1,417 @@
+.workspace:global(.workspace) {
+  min-width: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.workspace > :global(.workspace-toolbar),
+.workspace > :global(.kpi-row) {
+  flex: none;
+}
+
+.workspace > :global(.graph-panel) {
+  min-height: 330px;
+}
+
+.heading {
+  color: var(--text-primary);
+  background: linear-gradient(105deg, var(--text-primary) 36%, var(--primary-bright) 58%, var(--text-primary) 78%);
+  background-size: 240% 100%;
+  background-position: 100% 0;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.sampleLabel {
+  align-self: center;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  font: 10px var(--font-mono);
+}
+
+.gallery {
+  flex: none;
+  min-width: 0;
+}
+
+.galleryHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-bottom: 5px;
+}
+
+.galleryHeader h2 {
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.filters {
+  display: flex;
+  gap: 4px;
+}
+
+.filters button {
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 11px;
+  transition: background-color 170ms ease, border-color 170ms ease;
+}
+
+.filters button:hover,
+.filters button[aria-pressed="true"] {
+  color: var(--text-primary);
+  background-color: var(--glass-selected);
+  border-color: color-mix(in srgb, var(--primary-bright) 40%, transparent);
+}
+
+.filters button:focus-visible,
+.card:focus-visible,
+.workspace :global(.graph-node:focus-visible) {
+  outline: 2px solid var(--primary-bright);
+  outline-offset: 2px;
+}
+
+.cards {
+  display: flex;
+  gap: 8px;
+  padding: 3px 3px 6px;
+  margin: 0;
+  list-style: none;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 3px;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--primary-bright) 38%, transparent) transparent;
+}
+
+.cardItem {
+  flex: 1 0 164px;
+  max-width: 260px;
+  min-width: 0;
+  scroll-snap-align: start;
+}
+
+.card {
+  --card-accent: var(--primary-bright);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 56px;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: linear-gradient(120deg, color-mix(in srgb, var(--card-accent) 11%, var(--surface-solid)), var(--surface-solid) 76%);
+  color: var(--text-primary);
+  text-decoration: none;
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.card:hover,
+.card:focus-visible {
+  border-color: color-mix(in srgb, var(--card-accent) 62%, transparent);
+}
+
+.card::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  content: "";
+  background: repeating-linear-gradient(105deg, transparent 0 5px, color-mix(in srgb, var(--card-accent) 30%, transparent) 6px 7px);
+  mask-image: linear-gradient(105deg, #0008, transparent 56%);
+  opacity: .45;
+  transition: opacity 180ms ease;
+}
+
+.card:hover::before,
+.card:focus-visible::before {
+  opacity: 1;
+}
+
+.preview {
+  display: grid;
+  width: 32px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--card-accent) 34%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--card-accent) 9%, var(--surface-solid));
+  color: var(--card-accent);
+  transition: transform 230ms ease, box-shadow 230ms ease;
+}
+
+.card:hover .preview,
+.card:focus-visible .preview {
+  transform: perspective(160px) rotateY(-16deg) translateY(-2px);
+  box-shadow: 0 5px 14px color-mix(in srgb, var(--card-accent) 27%, transparent);
+}
+
+.cardCopy {
+  display: grid;
+  gap: 2px;
+  line-height: 1.25;
+}
+
+.cardCopy strong {
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.cardCopy small {
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.cardArrow {
+  color: var(--card-accent);
+  transition: transform 180ms ease;
+}
+
+.card:hover .cardArrow,
+.card:focus-visible .cardArrow {
+  transform: translateX(2px);
+}
+
+.canvas {
+  isolation: isolate;
+  background-color: color-mix(in srgb, var(--surface-solid) 55%, transparent);
+  transition: transform 240ms ease;
+}
+
+.workspace .canvas::before {
+  inset: -18% 0 0;
+  z-index: -1;
+  background:
+    radial-gradient(ellipse at 45% 25%, color-mix(in srgb, var(--primary) 18%, transparent), transparent 56%),
+    repeating-linear-gradient(96deg, transparent 0 8px, color-mix(in srgb, var(--primary-bright) 18%, transparent) 9px 10px, transparent 11px 13px);
+  mask-image: radial-gradient(ellipse 58% 60% at 50% 20%, #000, transparent 94%);
+  transform-origin: top center;
+  transform: perspective(500px) rotateX(14deg);
+  opacity: .85;
+}
+
+.workspace .canvas :global(.graph-node) {
+  transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease, opacity 160ms ease;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .heading {
+    animation: title-sweep 1150ms ease-out 1;
+  }
+
+  .workspace .canvas::before {
+    animation: wave-in 1650ms ease-out 1;
+  }
+
+  .workspace .canvas :global(.edge.active) {
+    animation: path-highlight 620ms ease-out 1;
+  }
+}
+
+@keyframes title-sweep {
+  from { background-position: 0 0; }
+  to { background-position: 100% 0; }
+}
+
+@keyframes wave-in {
+  from { transform: perspective(500px) rotateX(25deg) translateY(-12px); opacity: .4; }
+  to { transform: perspective(500px) rotateX(14deg); opacity: .85; }
+}
+
+@keyframes path-highlight {
+  from { stroke-width: 3; }
+  to { stroke-width: 1.7; }
+}
+
+@media (forced-colors: active) {
+  .heading {
+    background: none;
+    -webkit-text-fill-color: CanvasText;
+  }
+
+  .filters button[aria-pressed="true"] {
+    border-color: Highlight;
+  }
+}
+
+@media (max-width: 1179px) {
+  :global(body):has(.workspace) {
+    display: block;
+    min-width: 0;
+    overflow: auto;
+  }
+
+  :global(.app-shell):has(> .workspace) {
+    width: auto;
+    height: auto;
+    min-height: 0;
+    grid-template: auto auto auto auto / minmax(0, 1fr) 258px;
+  }
+
+  :global(.app-shell):has(> .workspace) > :global(.topbar) {
+    grid-area: 1 / 1 / 2 / -1;
+    height: auto;
+    min-height: 54px;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px;
+  }
+
+  :global(.app-shell):has(> .workspace) :global(.window-controls) {
+    display: none;
+  }
+
+  :global(.app-shell):has(> .workspace) > :global(.sidebar) {
+    grid-area: 2 / 1 / 3 / -1;
+    flex-direction: row;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 5px 8px;
+    scrollbar-width: thin;
+  }
+
+  :global(.sidebar):has(~ .workspace) :global(nav),
+  :global(.sidebar):has(~ .workspace) :global(.sidebar-bottom) {
+    flex: none;
+    flex-direction: row;
+    margin-top: 0;
+  }
+
+  :global(.sidebar):has(~ .workspace) :global(.nav-item) {
+    width: auto;
+    white-space: nowrap;
+  }
+
+  :global(.sidebar):has(~ .workspace) :global(.nav-rule) {
+    display: none;
+  }
+
+  .workspace:global(.workspace) {
+    grid-area: 3 / 1 / 4 / 2;
+    overflow: visible;
+  }
+
+  .workspace + :global(.inspector) {
+    grid-area: 3 / 2 / 4 / 3;
+  }
+
+  .workspace ~ :global(.bottom-dock) {
+    grid-area: 4 / 1 / 5 / -1;
+  }
+}
+
+@media (max-width: 760px) {
+  :global(.app-shell):has(> .workspace) {
+    margin: 0;
+    border-radius: 0;
+    grid-template: auto auto auto auto auto / minmax(0, 1fr);
+  }
+
+  :global(.app-shell):has(> .workspace) :global(.repo-controls) {
+    order: 1;
+    width: 100%;
+  }
+
+  :global(.app-shell):has(> .workspace) :global(.global-search) {
+    width: 36px;
+    flex: none;
+    justify-content: center;
+    margin: 0 0 0 auto;
+    padding: 0;
+  }
+
+  :global(.app-shell):has(> .workspace) :global(.global-search span),
+  :global(.app-shell):has(> .workspace) :global(.global-search kbd) {
+    display: none;
+  }
+
+  .workspace :global(.workspace-toolbar) {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .workspace :global(.workspace-toolbar > div:first-child) {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+
+  .workspace :global(.kpi-row) {
+    height: auto;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .workspace :global(.kpi-card) {
+    gap: 5px;
+    padding: 6px;
+  }
+
+  .workspace :global(.graph-panel) {
+    height: 385px;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .workspace :global(.graph-header) {
+    height: auto;
+    min-height: 59px;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+
+  .workspace .canvas {
+    flex: 1;
+    height: auto;
+  }
+
+  .workspace :global(.graph-legend) {
+    top: 10px;
+    bottom: auto;
+  }
+
+  .workspace + :global(.inspector) {
+    grid-area: 4 / 1 / 5 / -1;
+    margin: 0 14px 12px;
+  }
+
+  .workspace ~ :global(.bottom-dock) {
+    grid-area: 5 / 1 / 6 / -1;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 530px) {
+  .workspace :global(.graph-node) {
+    width: clamp(66px, 21vw, 110px);
+    height: 42px;
+    gap: 3px;
+    justify-content: center;
+    padding: 4px;
+    text-align: center;
+  }
+
+  .workspace :global(.graph-node .node-icon),
+  .workspace :global(.graph-node .node-copy small) {
+    display: none;
+  }
+
+  .workspace :global(.graph-node .node-copy b) {
+    white-space: normal;
+  }
+
+  .workspace :global(.graph-legend) {
+    gap: 6px;
+  }
+}
