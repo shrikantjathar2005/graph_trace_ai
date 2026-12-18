@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GraphTrace · Source explorer</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b111d;color:#edf4ff;font:15px/1.55 system-ui}header,nav,footer{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{border-bottom:1px solid #28344a;padding:18px 4%;font-size:21px}b,small{color:#64e3cb}small{font:12px monospace;letter-spacing:1px}main{max-width:1480px;margin:auto;padding:3% 4%}h1{font-size:clamp(26px,4vw,44px);letter-spacing:-1.6px;margin:0}p,footer{color:#afbed4}input,button,select{background:#17243a;color:inherit;font:inherit;border:1px solid #334662;padding:10px 14px;border-radius:9px;max-width:100%}button,select{cursor:pointer}button:hover,button:focus{border-color:#64e3cb}input{flex:1;min-width:140px}section{display:grid;grid-template-columns:235px 1fr 300px;gap:1px;background:#2a364c;border:1px solid #2a364c;border-radius:16px;overflow:hidden;margin:18px 0}aside,article,figure{background:#101a2b;padding:16px;margin:0;height:520px;overflow:auto;overflow-wrap:anywhere}figure{background:radial-gradient(#293750 1px,transparent 1px) 0 0/22px 22px #0b1424;padding:0}aside button,article button{width:100%;text-align:left;margin:4px 0;font:13px/1.6 monospace;overflow-wrap:anywhere}svg{width:100%;height:100%;touch-action:none}g[role]{cursor:pointer}g[role]:hover circle,g[role]:focus circle{stroke:white;stroke-width:3}text{fill:#edf4ff;font:14px monospace}#compare{white-space:pre-wrap;overflow-wrap:anywhere}#go{background:#64e3cb;color:#071d20;font-weight:bold}@media(max-width:950px){section{grid-template-columns:1fr}aside,article{height:200px}figure{height:380px}}
+</style>
+<header><b>◈</b> GraphTrace AI <small> / SOURCE EXPLORER</small></header>
+<main><h1>Trace a dependency</h1><p id="status">Reading Git history…</p>
+<nav><input id="q" type="search" placeholder="Search a module or symbol" aria-label="Search"><select id="mode" aria-label="Direction"><option value="both">All links</option><option value="in">Who uses this?</option><option value="out">What does it use?</option><option value="impact">Transitive impact</option></select><label><input type="checkbox" id="strict"> Deterministic only</label><button id="go">Compare revisions</button></nav>
+<form id="ask" style="display:flex;gap:10px;margin-top:14px"><input id="question" required placeholder="Which modules depend on src.api.main?" aria-label="Ask about a module"><button>Trace answer</button></form>
+<p id="answer" role="status"></p>
+<p id="compare" role="status"></p>
+<section><aside id="list"></aside><figure><svg id="map" viewBox="0 0 640 520" aria-label="Dependency graph"></svg></figure><article id="info"></article></section>
+<footer><b>● Selected</b> <span style="color:#95aaff">● Incoming</span> <span style="color:#ffbd86">● Outgoing</span> · Dashed lines indicate inferred or unknown links · Scroll to zoom, drag to pan <button id="reset">Reset view</button></footer>
+<nav style="margin-top:24px"><input id="sid" placeholder="Neo4j snapshot ID on the FastAPI server" aria-label="Snapshot ID"><button id="load">Open snapshot</button></nav>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+let data,index,active,zoom=1,x=0,y=0,drag
+function el(parent,tag,label,attrs={}){
+ const node=parent.namespaceURI==='http://www.w3.org/2000/svg'?document.createElementNS(parent.namespaceURI,tag):document.createElement(tag)
+ for(const [k,v] of Object.entries(attrs))node.setAttribute(k,v)
+ node.textContent=label;parent.append(node);return node
+}
+async function read(url){
+ const response=await fetch(url)
+ if(!response.ok)throw Error('Could not open '+url+' ('+response.status+')')
+ return response.json()
+}
+function openGraph(d){
+ $('answer').textContent='';data=d;index=new Map(d.nodes.map(n=>[n.id,n]))
+ $('status').textContent=d.snapshot_id.slice(0,12)+'  /  '+index.size+' nodes · '+d.edges.length+' edges in view · '+(d.skipped?'Skipped files: '+(d.skipped.join(', ')||'none'):'Bounded API sample')
+ $('compare').textContent='';$('go').disabled=!d.skipped;$('q').value=''
+ active=d.edges[0]?.source_id||d.nodes[0]?.id
+ render()
+}
+function choose(id){active=id;reset();render()}
+function certain(e){return e.relationship_nature==='deterministic'}
+function render(){
+ const list=$('list'),info=$('info'),map=$('map'),mode=$('mode').value
+ list.replaceChildren();info.replaceChildren();map.replaceChildren()
+ const query=$('q').value.toLowerCase().trim()
+ const matches=data.nodes.filter(n=>[n.name,n.file_path,...(n.symbols||[])].join(' ').toLowerCase().includes(query))
+ el(list,'small',matches.length+' MATCHES')
+ for(const n of matches)el(list,'button',n.name).onclick=()=>choose(n.id)
+ const n=index.get(active)
+ if(!n)return
+ el(info,'small',n.type.toUpperCase());el(info,'h3',n.name);el(info,'p',n.file_path+(n.start_line?':'+n.start_line:''))
+ if(n.symbols?.length)el(info,'p',n.symbols.join(' · '))
+ const edges=data.edges.filter(e=>index.has(e.source_id)&&index.has(e.target_id)&&(!$('strict').checked||certain(e)))
+ const queue=[active],seen=new Set(queue),links=[]
+ for(const id of queue){
+  for(const e of edges){
+   const incoming=e.target_id===id
+   if(!(incoming?mode!=='out':e.source_id===id&&['both','out'].includes(mode)))continue
+   const other=incoming?e.source_id:e.target_id
+   if(mode==='impact'&&seen.has(other))continue
+   links.push({other,incoming,e,id});seen.add(other)
+   if(mode==='impact')queue.push(other)
+  }
+ }
+ el(info,'small',links.length+(mode==='impact'?' POTENTIALLY AFFECTED':' LINKS'))
+ for(const {other,e,incoming} of links){
+  el(info,'button',(incoming?'← ':'→ ')+index.get(other).name+' · '+e.type+' · '+(e.relationship_nature||'unknown')+' · '+(e.source_file||index.get(e.source_id).file_path)+':'+(e.start_line||'?')).onclick=()=>choose(other)
+ }
+ const group=el(map,'g','',{id:'scene'})
+ const points=new Map([[active,[320,260]]])
+ const visible=[...seen].slice(1,11)
+ if(seen.size>11)el(map,'text','First 10 neighbors · full list in details',{x:12,y:24})
+ visible.forEach((id,i)=>{let a=i*2*Math.PI/visible.length;points.set(id,[320+212*Math.cos(a),260+185*Math.sin(a)])})
+ for(const {id,other,e} of links){
+  if(!points.has(other)||!points.has(id))continue
+  const [x1,y1]=points.get(id),[x2,y2]=points.get(other)
+  el(group,'line','',{x1,y1,x2,y2,stroke:'#62799c','stroke-width':2,'stroke-dasharray':certain(e)?'none':'6 5'})
+ }
+ for(const [id,[cx,cy]] of points){
+  const name=index.get(id).name,g=el(group,'g','',{role:'button',tabindex:0,'aria-label':name})
+  el(g,'title',name);el(g,'circle','',{cx,cy,r:id===active?26:16,fill:id===active?'#64e3cb':links.find(l=>l.other===id)?.incoming?'#95aaff':'#ffbd86'})
+  el(g,'text',name.split('.').pop().slice(0,21),{x:cx,y:cy+46,'text-anchor':'middle'})
+  g.onclick=()=>choose(id);g.onkeydown=e=>{if(e.key==='Enter')choose(id)}
+ }
+ transform()
+}
+function transform(){$('scene')?.setAttribute('transform','translate('+x+' '+y+') translate(320 260) scale('+zoom+') translate(-320 -260)')}
+function reset(){x=y=0;zoom=1;transform()}
+$('reset').onclick=reset
+$('map').onwheel=e=>{e.preventDefault();zoom=Math.min(4,Math.max(.4,zoom*Math.exp(-e.deltaY*.001)));transform()}
+$('map').onpointerdown=e=>{drag=[e.clientX,e.clientY,x,y]}
+window.onpointerup=()=>drag=null
+window.onpointermove=e=>{if(drag){const scale=$('map').getScreenCTM().a;x=drag[2]+(e.clientX-drag[0])/scale;y=drag[3]+(e.clientY-drag[1])/scale;transform()}}
+$('q').oninput=$('mode').onchange=$('strict').onchange=()=>{if(data)render()}
+$('go').onclick=async()=>{
+ try{
+ const old=await read('/previous'),before=new Map(old.nodes.map(n=>[n.id,n.digest]))
+ const changes=data.nodes.filter(n=>before.get(n.id)!==n.digest).map(n=>(before.has(n.id)?'Modified ':'Added ')+n.id)
+ for(const id of before.keys())if(!index.has(id))changes.push('Removed '+id)
+ $('compare').textContent='Since '+old.snapshot_id.slice(0,10)+' (before latest src change) · '+(changes.join(' | ')||'No parsed file changes')+(old.skipped.length||data.skipped.length?' · Partial comparison, parse errors present':'')
+ }catch(e){$('compare').textContent=e.message}
+}
+$('load').onclick=async()=>{
+ const id=$('sid').value.trim()
+ if(!id)return
+ try{openGraph(await read('/api/v1/snapshots/'+encodeURIComponent(id)+'/graph'))}catch(e){$('compare').textContent=e.message}
+}
+$('ask').onsubmit=event=>{
+ event.preventDefault()
+ if(!data)return
+ const question=$('question').value.toLowerCase()
+ const terms=question.match(/[a-z0-9_.\/]+/g)||[]
+ const candidates=data.nodes.filter(n=>[n.name,n.file_path,...(n.symbols||[])].some(key=>key&&terms.includes(key.toLowerCase())))
+ const answer=$('answer')
+ if(candidates.length!==1){
+  answer.textContent=candidates.length?'Ambiguous symbol. Enter the full module name or path.':'No exact match in this view. Include a module name, symbol or path.'
+  return
+ }
+ const mode=/impact|affected|break/.test(question)?'impact':/depends on what|what does|imports|uses what|callees/.test(question)?'out':'in'
+ $('mode').value=mode
+ choose(candidates[0].id)
+ const links=[...$('info').querySelectorAll('button')]
+ answer.textContent=candidates[0].name+' · '+$('mode').selectedOptions[0].textContent+' · '+links.length+' results within the current filters. '+links.slice(0,2).map(b=>b.textContent).join(' | ')
+}
+const local=location.pathname==='/'
+$('sid').hidden=$('load').hidden=local
+$('go').disabled=true
+if(local)read('/current').then(openGraph).catch(e=>$('status').textContent=e.message)
+else $('status').textContent='Enter a snapshot ID below to explore the stored graph.'
+</script></html>
